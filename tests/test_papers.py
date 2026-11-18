@@ -9,6 +9,12 @@ from reproproof import papers
 
 
 class PaperTests(unittest.TestCase):
+    def setUp(self):
+        blocker = patch("urllib.request.OpenerDirector.open",
+                        side_effect=AssertionError("unexpected real network request"))
+        blocker.start()
+        self.addCleanup(blocker.stop)
+
     def test_metadata_and_abstract_are_not_prematurely_marked_fulltext(self):
         records = papers.parse_europepmc({"resultList": {"result": [
             {"title": "Thermal conductivity", "doi": "10.1234/test", "pmcid": "PMC123", "pubYear": "2025", "isOpenAccess": "Y", "abstractText": "<p>Measured conductivity.</p>"},
@@ -28,7 +34,7 @@ class PaperTests(unittest.TestCase):
         self.assertEqual(selected[0]["authors"], ["Alice"])
 
     def test_pmc_fulltext_is_written_with_digest_and_license(self):
-        article = b'<article><front><article-meta><title-group><article-title>Test</article-title></title-group><permissions><license>CC BY</license></permissions></article-meta></front><body><sec><title>Results</title><p>' + b'Conductivity measured under fixed temperature. ' * 5 + b'</p></sec></body></article>'
+        article = b'<article><front><article-meta><article-id pub-id-type="pmc">PMC123</article-id><title-group><article-title>Test</article-title></title-group><permissions><license>CC BY</license></permissions></article-meta></front><body><sec><title>Results</title><p>' + b'Conductivity measured under fixed temperature. ' * 5 + b'</p></sec></body></article>'
         paper = papers.parse_europepmc({"resultList": {"result": [{"title": "Test", "pmcid": "PMC123", "isOpenAccess": "Y", "abstractText": "Abstract only"}]}})[0]
         with TemporaryDirectory() as temp, patch.object(papers, "_read_url", return_value=article):
             result = papers.fetch_paper(paper, Path(temp))
@@ -85,13 +91,16 @@ class PaperTests(unittest.TestCase):
     def test_arxiv_html_requires_article_and_drops_active_page_content(self):
         paper = papers._paper("arxiv", "Title", [], 2025, None, "https://arxiv.org/abs/2501.12345",
                               "Abstract", arxiv_id="2501.12345")
-        raw = ('<html><nav>Navigation not evidence</nav><article><h1>Title</h1><p>'
+        raw = ('<html><head><meta name="citation_arxiv_id" content="2501.12345"></head>'
+               '<nav>Navigation not evidence</nav><article><h1>Title</h1><p>'
                + 'Measured polymer conductivity. ' * 30 + '</p><script>malicious()</script></article></html>').encode()
-        with TemporaryDirectory() as temp, patch.object(papers, "_read_url", return_value=raw):
+        with TemporaryDirectory() as temp, patch.object(papers, "_read_url", return_value=raw), \
+                patch("reproproof.paper_input._pdf") as pdf:
             result = papers.fetch_paper(paper, Path(temp))
             self.assertEqual(result["access_level"], "fulltext")
             self.assertNotIn("malicious", result["text"])
             self.assertNotIn("Navigation", result["text"])
+            pdf.assert_not_called()
         with TemporaryDirectory() as temp, patch.object(papers, "_read_url", return_value=b'<html><h1>Access denied</h1></html>'), \
                 patch("reproproof.paper_input._pdf", side_effect=papers.PaperError("PDF unavailable")):
             result = papers.fetch_paper(paper, Path(temp))

@@ -91,15 +91,53 @@ oa = lookup_open_access("10.1234/your-actual-doi")
 
 ## 5. 全文怎样取得
 
-全文获取先使用原有的 PMC XML、arXiv HTML 路线。对已确认的 arXiv 标识，HTML 无法提供可核验正文时，可回退官方 arXiv PDF。遇到同主机限流不会立即反复重试。
+### 5.1 正文与身份都要验证
 
-搜索结果已有 `oa_locations` 时，获取器复用这些候选；需要按 DOI 补充时先查 OpenAlex。仍无可用位置且已配置真实联系邮箱时，才调用 Unpaywall DOI 查询。两个 DOI 接口都会核对返回的 DOI：缺失/无效为 `invalid_response`，与请求冲突为 `identity_mismatch`，对应位置不会进入后续正文获取。
+全文获取先使用原有的 PMC XML、arXiv HTML 路线。对已确认的 arXiv 标识，HTML 无法提供可核验正文时，可回退官方 arXiv PDF。HTTP 200、文件存在、预置的 `fulltext` 标签和足够长的 `<article>` 均不能单独证明已获得目标论文。
 
-OA 位置最多检查四个，自动尝试最多两个可识别的 arXiv/PMC 仓库候选。程序从官方标识重建已审核端点，不任意抓取候选 host。其他网站保留为人工链接；安全的 HTTPS 查询参数可保留，含用户凭据、签名令牌、学校会话或私网字面量的位置会被拒绝。
+HTML/XML 身份检查必须取得正向匹配：返回的稳定论文标识与所选论文一致；没有可比的稳定标识时，则要求标题明确一致。标题按 NFKC、大小写折叠和词序列规范化，至少包含三个词、合计十二个字母数字字符，并要求完整词序一致。标点、大小写和空白变化可以通过；词序重排或大部分词重叠不能代替匹配。HTML 可以使用 `citation_title`，也可以使用 `<article>` 内、导航／表单等区域之外的可信 `<h1>`，所以缺少 `citation_*` 元标签本身不会导致无条件拒绝。明确的 DOI、arXiv ID、版本或标题冲突一律拒绝，标题匹配不能覆盖标识冲突。
 
-成功获取还必须满足正文格式、提取和论文身份检查。只有 PDF 响应、只有题名、或把已知摘要重复一遍，都不能证明已取得全文。失败时保留已有摘要/题录及失败原因。
+身份通过后仍需满足字节上限、原始响应哈希、真实正文、原始文件与提取文本一致性等检查。只有 PDF 响应、只有题名，或把已知摘要重复一遍，都不能证明已取得全文。PDF 解析依赖 pypdf，当前不自动对扫描件做 OCR。
 
-`oa_locations` 保存位置的 `format`、`provider`、`version` 和 `license`；成功采用该位置时保留其版本信息。预印本、接收稿和出版社正式版本应按实际标注区分；未知许可不补写推测值。PDF 解析依赖 pypdf，当前不自动对扫描件做 OCR。
+### 5.2 OA 候选、补充查询与有限重试
+
+OpenAlex 搜索明确请求 `locations` 字段，同时读取 best/primary OA 位置，清洗、去重并优先保留可识别的 PMC/arXiv 仓库候选。只列出出版社落地页时，这些地址仍保留供人工访问，不会向这些网站发送正文请求。
+
+获取器先复用已有 `oa_locations`。如果这些位置尚未产生任何已验证全文，且论文有有效 DOI，则允许本次获取中进行一次补充 DOI 查询：先查 OpenAlex；未找到可自动获取的仓库位置时，包括只有人工出版社链接的情形，若已配置真实联系邮箱，再最多查一次 Unpaywall。两个 DOI 接口都会核对返回 DOI：缺失／无效为 `invalid_response`，冲突为 `identity_mismatch`，对应回包的候选被拒绝；其他来源的合法候选仍可独立核验。
+
+元数据适配每批最多检查 100 个位置对象，清洗后最多保存 20 条位置；这不是下载预算。自动获取始终只使用 `_repository_location()` 可识别、能从标识符重建官方端点的候选。先考虑不同仓库论文的代表位置，再保留同一论文的 URL／版本别名及人工链接，防止前四条人工链接或大量别名遮住另一份合法仓库副本。
+
+初始候选和 DOI 补充候选共享 `MAX_LOCATIONS=4` 个仓库候选及 `MAX_REPOSITORY_FETCHES=2` 次补充仓库尝试预算，常量未提高；超出部分记录预算限制。同一 arXiv 论文的 `/abs`、`/html`、`/pdf` 地址及不同版本号共用一次尝试身份，不会靠换版本反复获取。某一仓库来源明确返回 HTTP 429 后，本次获取不再请求该来源；arXiv 的 API、HTML、PDF 一并停止，保留限流原因。401/403、404、正常无候选、格式错误与身份冲突仍分别记录。
+
+安全的 HTTPS 查询参数可保留为人工入口，含用户凭据、签名令牌、学校会话或私网字面量的位置会被拒绝。没有任意 URL 抓取，也不会把候选地址的存在当作订阅权限。
+
+### 5.3 副本版本、许可与降级清理
+
+`oa_locations[].version/license` 描述对应候选链接。顶层 `version/license` 只描述实际选中并验证的正文：搜索或仅有摘要／题录时保持未知，不从第一条出版社候选推断。arXiv 版本标签必须能对应实际获取的精确版本；PMC XML 中的许可优先使用这份已验证响应本身的许可。候选标签冲突、来源不对应或没有可靠信息时保留 `None`。
+
+验证失败会退回真实摘要或题录，并清空失败正文的 `raw_path/raw_sha256/acquired_url`、`pages/line_map/page_map`、`fulltext_url` 及旧 `local_text_path/local_source_path` 等正文引用字段。程序为最终可用的摘要／题录重新写 `source.txt` 和 `content_sha256`，不会把失败响应作为 RAG 正文或引用来源。清理的是结果中的引用，不会删除用户原始文件或仓库资产；失败类型以不含完整敏感 URL、原异常内容的诊断分类保留在 `acquisition.attempts`。
+
+文库以所选正文为单位维护内容哈希、路径、来源、公开性、获取状态、版本和许可。弱记录及未选中的另一份全文不会补入该正文缺失的版本或许可；新正文胜出时，相应字段更新或清空，来源历史保留。`raw_path/raw_sha256/acquired_url` 作为受验证的既有可选 JSON 字段保存到文库和 JSON 导出中；没有新增数据库列，缺少这些字段的旧记录仍可读取。
+
+旧版本已经保存的摘要／题录记录，如果仍带有正文版本、许可或 raw 引用，读取和 JSON 导出时会将这些顶层副本字段呈现为未知。纯读取不回写数据库；后续正常合并才清理相应顶层字段。原 `content_sha256`、摘要快照路径、公开性和历史 `provenance` 不会被改写为新的验证结论。
+
+### 5.4 每篇论文的请求预算与超时
+
+下面是标准化论文输入一次 `acquire_paper()` 的最坏实际 HTTP 请求数，不包含前序四源发现、Brave 搜索或显式 DOI／arXiv 标识解析；成功或限流通常使实际数量更少。
+
+| 初始论文来源 | 最大请求数 | 构成 |
+|---|---:|---|
+| Europe PMC | 9 | 初次 XML 1 次；两个 arXiv 补充候选各最多元数据、HTML、PDF 三次；OpenAlex／Unpaywall 合计最多 2 次 |
+| Crossref／OpenAlex | 8 | 初始仅元数据不发正文请求；两个补充仓库候选各最多 3 次；DOI/OA 查询最多 2 次 |
+| arXiv（有效 arXiv ID） | 6 | 初次 HTML、PDF 最多 2 次；两个补充仓库候选至多各 1 次，其他 arXiv ID 在元数据身份检查时即被拒绝；DOI/OA 查询最多 2 次 |
+
+| 网络路径 | HTTP 客户端超时参数 | 响应字节上限 |
+|---|---:|---:|
+| OpenAlex／Unpaywall | 15 秒 | 5 MiB |
+| 原有论文元数据 API、HTML、XML | 20 秒 | 5 MiB |
+| 官方 arXiv PDF | 25 秒 | 12 MiB |
+
+PDF 还限制为未加密、最多 200 页、提取文本最多 2 MiB。九次请求路径的单次超时参数之和为 `20 + 2 × (20 + 20 + 25) + 2 × 15 = 180` 秒，**这不是整个获取任务的硬截止时间**。实际耗时还受连接／读取行为、arXiv API 至少三秒的节流、并发锁等待及本地解析影响；本实现没有额外的总墙钟 deadline。没有循环重试、递归 DOI 查询或登录／重定向跟随。
 
 ## 6. 学校订阅资料的人工流程
 
@@ -164,7 +202,10 @@ python start.py ask --provider offline --intent-provider offline --embedding lex
 ~~~bash
 python -m unittest discover -s tests -p test_scholarly_sources.py -v
 python -m unittest discover -s tests -p test_paper_access.py -v
+python -m unittest discover -s tests -p 'test_*_review.py' -v
+python -m unittest discover -s tests -p test_resource_integration.py -v
 python -m unittest discover -s tests -p test_papers.py -v
+python -m unittest discover -s tests -p test_web_search.py -v
 python -m unittest discover -s tests -v
 ~~~
 
@@ -175,6 +216,12 @@ python -m unittest discover -s tests -v
 本次公开探测中的匿名 OpenAlex 请求遇到 HTTP 429，表示当时共享匿名额度不可用；没有据此宣称 OpenAlex 实际搜索成功。Brave 未配置可用 key，网页搜索没有完成真实成功验收。Unpaywall 没有使用用户真实邮箱完成成功的 DOI 联调。也没有登录学校、转移会话或实际下载学校订阅论文。
 
 因此，当前结论是接口与降级路径已实现、真实可用性仍受各服务网络/额度和用户配置影响。新增能力的最终代码回归以对应 PR 的 CI 为准，历史 2026-11-11 三源结果单独保留。配置自己的凭据后，可用上面的低预算正常入口复验，并检查实际生成的搜索、获取状态和正文证据，不必把测试替身的结果当作联网证据。
+
+本次独立审查修复只使用确定性的合成 HTML/XML/PDF 和 API 响应替身；新增真实联网功能仍标记为“未验证”。维护者可在自己的环境做少量 smoke-test，每项使用一个已知公开论文或一个查询，并记录实际结果：
+
+1. 使用自己的 OpenAlex 配置进行一次题名查询，核对返回的多个 OA 位置、DOI 和版本；若出现 429 或认证失败，按实际状态记录。
+2. 选择有出版社落地页及已知正规仓库副本的 DOI，配置自己的 Unpaywall 邮箱后运行一次低预算 `ask`，检查 `attempts`、`requests` 和成功正文的 `acquired_url/raw_sha256/version/license`；无全文时检查失败引用字段已清除。
+3. 配置 Brave key 做一次网页查询，检查线索单独展示，未进入论文正文；学校访问继续由用户在浏览器人工核验，取得的文件经私有本地流程导入。
 
 ## 10. 官方依据
 

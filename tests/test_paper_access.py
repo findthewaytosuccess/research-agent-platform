@@ -366,7 +366,8 @@ class PaperAccessTests(unittest.TestCase):
         ])["locations"]
         with TemporaryDirectory() as temp, patch.object(papers, "_read_url", return_value=xml_bytes()) as read:
             result = self.acquire(paper, temp)
-        self.lookup.assert_not_called()
+        self.lookup.assert_called_once_with(DOI)
+        self.assertEqual(result["requests"], paper_access.MAX_REPOSITORY_FETCHES + 1)
         self.assertEqual(read.call_count, paper_access.MAX_REPOSITORY_FETCHES)
         self.assertEqual(len([o for o in result["access_options"] if o["kind"] == "open_access"]), paper_access.MAX_LOCATIONS)
         self.assertTrue(any(a["status"] == "candidate_limit" for a in result["acquisition"]["attempts"]))

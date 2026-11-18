@@ -27,6 +27,10 @@ ACCESS = {"metadata": 0, "abstract": 1, "fulltext": 2}
 READING = {"unread", "reading", "reviewed"}
 ID = re.compile(r"lib_[a-f0-9]{24}\Z")
 SHA = re.compile(r"[a-f0-9]{64}\Z")
+_SELECTED_BODY_FIELDS = (
+    "access_level", "local_text_path", "content_sha256", "provider", "url", "public",
+    "license", "version", "acquisition", "raw_path", "raw_sha256", "acquired_url",
+)
 KNOWN_FIELDS = {
     "id", "title", "authors", "year", "doi", "url", "provider", "abstract", "fulltext_url",
     "access_level", "license", "arxiv_id", "pmcid", "is_open_access", "discovery_url", "retrieved_at",
@@ -122,6 +126,24 @@ def _resource_details(paper, level):
     for key, maximum in (("openalex_id", 200), ("oa_status", 100), ("version", 100), ("venue", 500)):
         if key in paper:
             result[key] = _text(paper[key], key, maximum, optional=True)
+    if level != "fulltext" and "version" in result:
+        # Candidate versions remain in oa_locations; this field describes only
+        # the selected body, never an unacquired publisher manifestation.
+        result["version"] = None
+    for key in ("raw_path", "raw_sha256", "acquired_url"):
+        if key not in paper:
+            continue
+        value = paper[key]
+        if key == "raw_path" and isinstance(value, Path):
+            value = str(value)
+        value = _text(value, key, 4096 if key != "raw_sha256" else 64, optional=True)
+        if key == "raw_sha256" and value and not SHA.fullmatch(value):
+            raise LibraryError("raw_sha256 must be a SHA-256 hexadecimal digest")
+        if key == "acquired_url" and value:
+            value = _safe_location_url(value)
+            if not value:
+                raise LibraryError("acquired_url requires a public HTTPS URL without credentials")
+        result[key] = value if level == "fulltext" else None
     if "cited_by_count" in paper:
         count = paper["cited_by_count"]
         if count is not None and (type(count) is not int or not 0 <= count < 2 ** 63):
@@ -162,6 +184,8 @@ def _resource_details(paper, level):
             raise LibraryError("invalid acquisition status")
         if status == "fulltext_acquired" and level != "fulltext":
             raise LibraryError("fulltext acquisition requires fulltext evidence")
+        if level == "fulltext" and status != "fulltext_acquired":
+            raise LibraryError("fulltext evidence conflicts with the acquisition status")
         normalized = {"status": status}
         for field in ("route", "verified_format", "reason"):
             if field in acquisition:
@@ -230,27 +254,32 @@ def _normalize(paper):
     if level == "abstract" and source_text is None and abstract and not path:
         digest = hashlib.sha256(abstract.encode("utf-8")).hexdigest()
     license_value = _text(paper.get("license"), "license", 10000, optional=True)
+    if level != "fulltext":
+        license_value = None
     source_id = _text(paper.get("id"), "source id", 600, optional=True)
     tags = _tags(paper.get("tags", []))
     notes = _text(paper.get("notes", ""), "notes", MAX_NOTES, optional=True) or ""
     reading = paper.get("reading_status", "unread")
     if not isinstance(reading, str) or reading not in READING:
         raise LibraryError("invalid reading status")
+    resources = _resource_details(paper, level)
     provenance = {"provider": provider, "source_id": source_id, "url": url, "access_level": level,
                   "content_sha256": digest, "local_text_path": path, "license": license_value, "public": public,
-                  "original_source_path": _text(paper.get("local_source_path") or paper.get("raw_path"), "source path", 4096, optional=True),
+                  "original_source_path": _text(paper.get("local_source_path") or resources.get("raw_path"), "source path", 4096, optional=True),
                   "fetched_at": _text(paper.get("fetched_at") or paper.get("retrieved_at"), "acquisition time", 100, optional=True)}
     record = {"title": title, "authors": authors, "year": year, "doi": doi, "arxiv_id": arxiv,
               "url": url, "provider": provider, "access_level": level, "license": license_value,
               "abstract": abstract, "local_text_path": path, "content_sha256": digest,
               "metadata_origin": origin, "publication_metadata_verified": False, "public": public,
               "tags": tags, "notes": notes, "reading_status": reading, "provenance": [provenance]}
-    resources = _resource_details(paper, level)
     record.update(resources)
     if resources.get("acquisition"):
         provenance["acquisition"] = resources["acquisition"]
     if resources.get("version"):
         provenance["version"] = resources["version"]
+    for field in ("raw_path", "raw_sha256", "acquired_url"):
+        if resources.get(field):
+            provenance[field] = resources[field]
     if doi:
         identity = "doi:" + doi
     elif arxiv:
@@ -267,22 +296,32 @@ def _normalize(paper):
     return record, identity
 
 
+def _clear_unacquired_copy_metadata(record):
+    """Normalize a non-fulltext view without changing evidence or its history.
+
+    Old schema-v1 JSON may predate copy-field validation. Read projections use
+    this only on decoded data; it never migrates or writes a stored row.
+    """
+    if record.get("access_level") != "fulltext":
+        for field in ("version", "license", "raw_path", "raw_sha256", "acquired_url",
+                      "fulltext_url", "pages", "line_map", "page_map", "extraction_note"):
+            if field in record:
+                record[field] = None
+    return record
+
+
 def _merge(previous, incoming):
     merged = dict(previous)
     rank_old, rank_new = ACCESS[previous["access_level"]], ACCESS[incoming["access_level"]]
-    for field in ("doi", "arxiv_id", "authors", "year", "url", "license", "abstract"):
+    for field in ("doi", "arxiv_id", "authors", "year", "abstract"):
         if not merged.get(field) and incoming.get(field):
             merged[field] = incoming[field]
     if rank_new > rank_old or rank_new == rank_old and incoming.get("local_text_path") and not previous.get("local_text_path"):
-        for field in ("access_level", "local_text_path", "content_sha256", "provider", "url", "license", "public"):
-            if field == "public":
-                merged[field] = incoming[field]
-                continue
-            merged[field] = incoming[field] or merged.get(field)
-        # Acquisition and version describe the selected text, not a previous
-        # manifestation with the same publication identifier.
-        for field in ("acquisition", "version"):
-            if incoming.get(field):
+        # Source, digest, availability and copy metadata form one selection.
+        # Missing metadata on the winning body stays unknown; borrowing it from
+        # another manifestation would mislabel this exact text and its license.
+        for field in _SELECTED_BODY_FIELDS:
+            if field in incoming:
                 merged[field] = incoming[field]
             else:
                 merged.pop(field, None)
@@ -298,19 +337,14 @@ def _merge(previous, incoming):
     if len(provenance) > 100:
         raise LibraryError("paper provenance exceeds 100 entries")
     merged["provenance"] = provenance
-    for field in ("openalex_id", "oa_status", "version", "venue", "cited_by_count"):
+    for field in ("openalex_id", "oa_status", "venue", "cited_by_count"):
         if merged.get(field) is None and field in incoming:
             merged[field] = incoming[field]
-    if incoming.get("acquisition") and rank_new >= rank_old:
-        # Keep acquisition attached to the text which actually won merging.
-        if (merged.get("content_sha256") == incoming.get("content_sha256")
-                or not merged.get("content_sha256")):
-            merged["acquisition"] = incoming["acquisition"]
     for field, maximum in (("oa_locations", 20), ("access_options", 24)):
         entries = {v["url"]: v for v in previous.get(field, []) + incoming.get(field, [])}
         if entries:
             merged[field] = list(entries.values())[:maximum]
-    return merged
+    return _clear_unacquired_copy_metadata(merged)
 
 
 class LiteratureLibrary:
@@ -354,7 +388,7 @@ class LiteratureLibrary:
 
     @staticmethod
     def _record(db, row):
-        value = json.loads(row["data_json"])
+        value = _clear_unacquired_copy_metadata(json.loads(row["data_json"]))
         collections = [r[0] for r in db.execute("SELECT name FROM collections WHERE paper_id=? ORDER BY name", (row["id"],))]
         return {**value, "public": value.get("public", False), "text_path": value.get("local_text_path"), "id": row["id"], "collections": collections, "collection": collections[0] if collections else None,
                 "created_at": row["created_at"], "updated_at": row["updated_at"]}

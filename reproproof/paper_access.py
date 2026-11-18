@@ -16,10 +16,13 @@ from urllib import parse
 
 MAX_LOCATIONS = 4
 MAX_REPOSITORY_FETCHES = 2
+MAX_LOCATION_INPUTS = 100
+MAX_SAVED_LOCATIONS = 20
 XJTU_WEBVPN = "https://webvpn.xjtu.edu.cn/"
 XJTU_DATABASES = "https://stat.lib.xjtu.edu.cn/next/resource/databases/navigation"
 _ARXIV = r"(?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?/\d{7})(?:v\d+)?"
 _BODY_FIELDS = ("text", "raw_path", "raw_sha256", "pages", "line_map", "extraction_note", "acquired_url")
+_BODY_REFERENCES = (*_BODY_FIELDS[1:], "page_map", "local_text_path", "local_source_path", "fulltext_url")
 
 
 def _doi(value):
@@ -79,10 +82,24 @@ def _failure(provider, exc):
                   404: "no_open_copy", 410: "no_open_copy"}.get(code)
         if not status:
             status = "connection_error" if re.search(r"connection|timed?\s*out|request failed", message, re.I) else "invalid_response"
-    # Only reviewed endpoint errors reach here. Never persist a transport URL
-    # containing API credentials or a browser session token.
-    message = re.sub(r"https?://\S+", "[source URL omitted]", message)
-    return _attempt(provider, status, message or type(exc).__name__, code)
+    if status == "invalid_response" and re.search(r"identity|identifiers? conflict|title conflicts", message, re.I):
+        status = "identity_mismatch"
+    # Store categories, not arbitrary exception strings, paths or URLs. Parser
+    # and transport errors can contain source bytes or credentials.
+    messages = {"rate_limited": "Public source rate limited this acquisition.",
+                "auth_required": "Public source requires authentication or valid API configuration.",
+                "access_denied": "Public source denied access.",
+                "not_found": "No public source record was found.",
+                "no_open_copy": "No readable copy was found at this reviewed endpoint.",
+                "connection_error": "Public source connection failed or timed out.",
+                "identity_mismatch": "Full-text identity did not positively match the selected publication.",
+                "invalid_response": "Source response failed format, body or digest validation."}
+    safe = messages.get(status, "Public source acquisition could not be verified.")
+    if status == "invalid_response" and "encrypted" in message.lower():
+        safe = "PDF must be unencrypted before its text can be verified."
+    if code:
+        safe += f" HTTP {code}."
+    return _attempt(provider, status, safe, code)
 
 
 def _repository_location(value):
@@ -115,28 +132,35 @@ def _repository_location(value):
 class _ArticleMetadata(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
-        self.meta, self.heading, self.in_heading = {}, [], False
+        self.meta, self.headings, self.stack, self.heading = {}, [], [], None
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
         if tag == "meta":
             name = (attrs.get("name") or attrs.get("property") or "").lower()
             if name in {"citation_title", "citation_doi", "citation_arxiv_id"}:
-                self.meta[name] = attrs.get("content", "")
-        if tag == "h1":
-            self.in_heading = True
+                self.meta.setdefault(name, []).append(attrs.get("content", ""))
+        if tag == "h1" and "article" in self.stack and not any(
+                item in self.stack for item in ("nav", "aside", "footer", "script", "style", "form")):
+            self.heading = []
+        if tag not in {"meta", "link", "br", "hr", "img", "input", "source", "wbr"}:
+            self.stack.append(tag)
 
     def handle_endtag(self, tag):
-        if tag == "h1":
-            self.in_heading = False
+        if tag == "h1" and self.heading is not None:
+            self.headings.append(" ".join(self.heading))
+            self.heading = None
+        if tag in self.stack:
+            self.stack = self.stack[:len(self.stack) - 1 - self.stack[::-1].index(tag)]
 
     def handle_data(self, data):
-        if self.in_heading:
+        if self.heading is not None and not any(
+                item in self.stack for item in ("script", "style", "nav", "aside", "footer", "form")):
             self.heading.append(data)
 
 
 def _xml_identity(raw):
-    from .papers import _xml
+    from .papers import PaperError, _xml
     article = _xml(raw)
     meta = article.find("./front/article-meta")
     if meta is None:
@@ -145,10 +169,15 @@ def _xml_identity(raw):
     for node in meta.findall("article-id"):
         kind, value = node.get("pub-id-type", "").lower(), "".join(node.itertext()).strip()
         if kind == "doi":
-            result["doi"] = _doi(value)
+            field, value = "doi", _doi(value)
         elif kind in {"pmc", "pmcid"}:
             value = value.upper()
-            result["pmcid"] = "PMC" + value if value.isdigit() else value
+            field, value = "pmcid", "PMC" + value if value.isdigit() else value
+        else:
+            continue
+        if result.get(field) and value and result[field] != value:
+            raise PaperError("Conflicting duplicate full-text identifiers", "identity_mismatch")
+        result[field] = value or result.get(field)
     result["authors"] = [" ".join(filter(None, [n.findtext("given-names"), n.findtext("surname")]))
                          for n in meta.findall("contrib-group/contrib/name")]
     year = meta.findtext("pub-date/year")
@@ -162,24 +191,62 @@ def _identity_matches(expected, observed):
     return not _conflicting_ids(first, second) and same_publication(expected, observed)
 
 
+def _arxiv_identity(paper):
+    value = str(paper.get("arxiv_id") or "").strip()
+    if not value:
+        repository = _repository_location(paper.get("url"))
+        value = repository[1] if repository and repository[0] == "arxiv" else ""
+    if not value:
+        doi = _doi(paper.get("doi")) or ""
+        value = doi.removeprefix("10.48550/arxiv.") if doi.startswith("10.48550/arxiv.") else ""
+    value = re.sub(r"^(?:arxiv:\s*|https?://(?:www\.)?arxiv\.org/(?:abs|html|pdf)/)", "", value, flags=re.I)
+    value = value.removesuffix(".pdf")
+    return value.casefold() if re.fullmatch(_ARXIV, value, re.I) else None
+
+
+def _arxiv_version_conflict(expected, observed):
+    return bool(expected and observed and re.search(r"v\d+$", expected)
+                and re.search(r"v\d+$", observed) and expected != observed)
+
+
 def _check_body_identity(paper, raw, fmt):
-    """Reject identifiers/titles that contradict a reviewed identifier endpoint."""
+    """Return positive identity evidence, rejecting every comparable conflict.
+
+    Title fallback requires the exact NFKC/casefold word sequence, at least
+    three words and twelve alphanumeric characters. Punctuation/spacing may
+    vary; reordered or mostly overlapping titles do not establish identity.
+    """
     from .papers import PaperError, _conflicting_ids, _publication_identifiers
     if fmt == "xml":
         observed = _xml_identity(raw)
+        observations = [observed]
+        titles = [observed.get("title")]
     else:
         parser = _ArticleMetadata()
         parser.feed(raw.decode("utf-8"))
-        observed = {"title": parser.meta.get("citation_title") or " ".join(parser.heading),
-                    "doi": _doi(parser.meta.get("citation_doi")),
-                    "arxiv_id": parser.meta.get("citation_arxiv_id")}
-    if _conflicting_ids(_publication_identifiers(paper), _publication_identifiers(observed)):
-        raise PaperError("Full-text identifiers conflict with the selected publication")
-    expected_title, observed_title = _words(paper.get("title")), _words(observed.get("title"))
-    if expected_title and observed_title:
-        overlap = len(set(expected_title) & set(observed_title)) / len(set(expected_title))
-        if overlap < 0.8:
-            raise PaperError("Full-text title conflicts with the selected publication")
+        observations = [{field: value} for name, field in (
+            ("citation_doi", "doi"), ("citation_arxiv_id", "arxiv_id"))
+            for value in parser.meta.get(name, []) if value.strip()]
+        titles = parser.meta.get("citation_title", []) + parser.headings
+    expected_ids = _publication_identifiers(paper)
+    observed_ids = set()
+    for observed in observations:
+        identifiers = _publication_identifiers(observed)
+        if (_conflicting_ids(expected_ids, identifiers) or _conflicting_ids(observed_ids, identifiers)
+                or _arxiv_version_conflict(_arxiv_identity(paper), _arxiv_identity(observed))):
+            raise PaperError("Full-text identifiers conflict with the selected publication", "identity_mismatch")
+        observed_ids.update(identifiers)
+    expected_title = _words(paper.get("title"))
+    normalized_titles = [_words(title) for title in titles if _words(title)]
+    if expected_title and any(title != expected_title for title in normalized_titles):
+        raise PaperError("Full-text title conflicts with the selected publication", "identity_mismatch")
+    matched_ids = expected_ids & observed_ids
+    if matched_ids:
+        return {"matched_by": "identifier", "identifiers": sorted(matched_ids)}
+    if (len(expected_title) >= 3 and len("".join(expected_title)) >= 12
+            and expected_title in normalized_titles):
+        return {"matched_by": "title"}
+    raise PaperError("Full-text identity has no positive identifier or distinctive title match", "identity_mismatch")
 
 
 def _has_body_beyond_abstract(paper, text):
@@ -250,8 +317,9 @@ def _pdf_result(paper, folder):
     title = " ".join(_words(paper.get("title")))
     arxiv_base = re.sub(r"v\d+$", "", identifier)
     printed_id = re.search(r"arxiv\s*:\s*(" + _ARXIV + r")", clean[:16000], re.I)
-    if printed_id and re.sub(r"v\d+$", "", printed_id.group(1)).casefold() != arxiv_base.casefold():
-        raise PaperError("PDF arXiv identifier conflicts with the selected publication")
+    if printed_id and (re.sub(r"v\d+$", "", printed_id.group(1)).casefold() != arxiv_base.casefold()
+                       or _arxiv_version_conflict(identifier.casefold(), printed_id.group(1).casefold())):
+        raise PaperError("PDF arXiv identifier conflicts with the selected publication", "identity_mismatch")
     identity = ((len(title) >= 12 and len(title.split()) >= 3 and title in header)
                 or bool(re.search(r"(?<![\w.])" + re.escape(arxiv_base) + r"(?:v\d+)?(?!\d)", clean[:16000]))
                 or bool(_doi(paper.get("doi")) and _doi(paper["doi"]) in clean[:16000].casefold()))
@@ -303,11 +371,70 @@ def _pmc_result(expected, pmcid, folder):
     return result
 
 
-def acquire_paper(paper, dest, *, legacy_fetch):
-    """Acquire approved public text, otherwise preserve evidence and manual routes.
+def _repository_key(repository):
+    """All arXiv versions/representations share one retry budget per acquisition."""
+    if not repository:
+        return None
+    source, identifier = repository
+    return source, re.sub(r"v\d+$", "", identifier).casefold() if source == "arxiv" else identifier
 
-    Called only by the existing network-enabled acquisition node. This function
-    never authenticates to a publisher or infers institutional entitlement.
+
+def _prepared_locations(items):
+    """Sanitize a bounded metadata set before prioritizing reviewed repositories."""
+    from .papers import PMC_ROOT
+    from .scholarly_sources import _prioritized_locations
+    if not isinstance(items, list):
+        return []
+    unique = {}
+    for item in items[:MAX_LOCATION_INPUTS]:
+        if not isinstance(item, dict):
+            continue
+        url = _safe_link(item.get("url"))
+        repository = _repository_location(item.get("url"))
+        if not url and repository:
+            # Legacy metadata sometimes uses HTTP for a known repository. Only
+            # its validated identifier is used to rebuild a canonical HTTPS URL.
+            source, identifier = repository
+            url = ("https://arxiv.org/pdf/" + identifier if source == "arxiv"
+                   else PMC_ROOT + identifier + "/fullTextXML")
+        if not url or url in unique:
+            continue
+        clean = {"url": url}
+        for field in ("provider", "format", "version", "license"):
+            value = item.get(field)
+            clean[field] = value[:300 if field == "license" else 100] if isinstance(value, str) else None
+        unique[url] = clean
+    return _prioritized_locations(list(unique.values()))[:MAX_SAVED_LOCATIONS]
+
+
+def _body_copy_details(acquired, fmt, locations):
+    """Bind version/license only to the exact repository copy actually read.
+
+    The PMC identifier denotes its XML/PDF manifestation; arXiv version suffixes
+    must also agree here even though retry deduplication ignores those suffixes.
+    Conflicting candidate labels remain unknown instead of choosing the first.
+    """
+    repository = _repository_location(acquired.get("acquired_url"))
+    matches = [item for item in locations if repository and _repository_location(item["url"]) == repository]
+    details = {}
+    for field in ("version", "license"):
+        values = {item[field] for item in matches if item.get(field)}
+        details[field] = next(iter(values)) if len(values) == 1 else None
+    if fmt == "xml":
+        # The license attached to these verified bytes is stronger evidence than
+        # a discovery record, and an unrelated publisher license is never used.
+        _, raw_license = _checked_pmc_text(Path(acquired["raw_path"]).read_bytes())
+        if raw_license:
+            details["license"] = raw_license
+    return details
+
+
+def acquire_paper(paper, dest, *, legacy_fetch):
+    """Acquire verified public bodies with one bounded supplemental DOI lookup.
+
+    Discovery and lookup share four considered repository locations and at most
+    two supplemental repository fetches. A rate-limited repository is blocked
+    for the remainder of this acquisition, including all arXiv versions.
     """
     from .papers import PaperError, plain_text
     if not isinstance(paper, dict) or not isinstance(paper.get("id"), str):
@@ -316,94 +443,102 @@ def acquire_paper(paper, dest, *, legacy_fetch):
     folder = dest / hashlib.sha256(paper["id"].encode()).hexdigest()[:24]
     folder.mkdir(parents=True, exist_ok=True)
     result = legacy_fetch(paper, dest)
-    attempts, locations, requests_used = [], [], int(result.get("requests", 0))
-    errors = list(result.get("errors", []))
-    verified_format, route = None, "manual_access"
+    requests_used = int(result.get("requests", 0))
+    attempts, errors, blocked, tried, considered, noted_manual = [], [], set(), set(), set(), set()
+    locations = _prepared_locations(paper.get("oa_locations"))
+    verified_format, route, repository_fetches = None, "manual_access", 0
     provider = paper.get("provider", "unknown")
+    public = paper.get("public") is not False and result.get("public") is not False
+
+    def clear_body_references():
+        for field in _BODY_REFERENCES:
+            result.pop(field, None)
+        result["version"], result["license"] = None, None
 
     def downgrade():
+        clear_body_references()
         result["text"] = plain_text(paper.get("abstract", ""))
         result["access_level"] = "abstract" if result["text"] else "metadata"
 
-    try:
-        verified_format = _verified_provider_result(result, paper)
-    except (ValueError, OSError, UnicodeError) as exc:
-        errors.append(str(exc))
-        attempts.append(_failure(provider, exc))
-        downgrade()
-    if verified_format:
-        route = provider + "_" + verified_format
-        result["public"] = True  # Only a reviewed public endpoint reaches this branch.
-        attempts.append(_attempt(provider, "fulltext_acquired", "Reviewed public body parsed and checked."))
-    else:
-        for message in result.get("errors", []):
+    def failure(source, exc):
+        entry = _failure(source, exc)
+        attempts.append(entry)
+        errors.append(entry["message"])
+        if entry["status"] == "rate_limited":
+            blocked.add(source)
+        return entry
+
+    def legacy_failures(record, source):
+        for message in record.get("errors", [])[:4]:
             if not str(message).startswith("Full text was not acquired"):
-                attempts.append(_failure(provider, PaperError(str(message))))
+                failure(source, PaperError(str(message)))
+
+    def accept(acquired, fmt, selected_route):
+        nonlocal verified_format, route
+        body = {key: acquired[key] for key in _BODY_FIELDS if key in acquired}
+        details = _body_copy_details(acquired, fmt, locations)
+        clear_body_references()
+        result.update(body)
+        if fmt != "pdf":
+            result.pop("pages", None)
+            result.pop("line_map", None)
+        for field in ("arxiv_id", "pmcid"):
+            if acquired.get(field) and not result.get(field):
+                result[field] = acquired[field]
+        result.update(details, access_level="fulltext", public=public and acquired.get("public") is not False)
+        result["fulltext_url"] = result.get("acquired_url")
+        verified_format, route = fmt, selected_route
+
+    try:
+        fmt = _verified_provider_result(result, paper)
+        if fmt:
+            accept(dict(result), fmt, provider + "_" + fmt)
+            attempts.append(_attempt(provider, "fulltext_acquired", "Reviewed public body parsed and positively matched."))
+    except (ValueError, OSError, UnicodeError) as exc:
+        failure(provider, exc)
+    if not verified_format:
+        legacy_failures(result, provider)
+        downgrade()
         if not attempts:
-            attempts.append(_attempt(provider, result.get("access_level", "metadata") + "_only",
+            attempts.append(_attempt(provider, result["access_level"] + "_only",
                                      "The discovery record does not establish full-text access."))
 
-    blocked_arxiv = provider == "arxiv" and any(a["status"] == "rate_limited" for a in attempts)
-    tried = set()
-    if not verified_format and provider == "arxiv" and not blocked_arxiv:
+    primary_id = paper.get("arxiv_id") if provider == "arxiv" else paper.get("pmcid")
+    if requests_used and provider in {"arxiv", "europepmc"} and primary_id:
+        tried.add(_repository_key((provider, primary_id)))
+    if not verified_format and provider == "arxiv" and provider not in blocked:
         identifier = paper.get("arxiv_id")
         if isinstance(identifier, str) and re.fullmatch(_ARXIV, identifier):
-            tried.add(("arxiv", identifier))
+            tried.add(_repository_key(("arxiv", identifier)))
             requests_used += 1
             try:
-                result.update(_pdf_result(paper, folder))
-                verified_format, route = "pdf", "arxiv_pdf"
+                accept(_pdf_result(paper, folder), "pdf", "arxiv_pdf")
                 attempts.append(_attempt("arxiv", "fulltext_acquired", "Official arXiv PDF parsed and identity checked."))
             except (ValueError, OSError, UnicodeError) as exc:
-                errors.append(str(exc))
-                failure = _failure("arxiv", exc)
-                attempts.append(failure)
-                blocked_arxiv = failure["status"] == "rate_limited"
+                failure("arxiv", exc)
 
-    doi = _doi(paper.get("doi"))
-    provided_locations = paper.get("oa_locations")
-    if not isinstance(provided_locations, list):
-        provided_locations = []
-    if not verified_format and (doi or provided_locations):
-        try:
-            if provided_locations:
-                candidate_locations = provided_locations
-                attempts.append(_attempt(provider, "candidates_found",
-                                         "Reusing discovery OA locations; candidate links do not establish full-text access."))
-            else:
-                from .scholarly_sources import lookup_open_access
-                lookup = lookup_open_access(doi)
-                if not isinstance(lookup, dict) or not isinstance(lookup.get("locations"), list):
-                    raise PaperError("Open-access lookup returned an invalid candidate response")
-                for item in lookup.get("attempts", [])[:8]:
-                    if isinstance(item, dict):
-                        attempts.append(_attempt(item.get("provider", "open_access"), item.get("status", "invalid_response"),
-                                                 item.get("message", ""), item.get("http_status")))
-                        if item.get("status") != "not_configured":
-                            requests_used += 1
-                candidate_locations = lookup["locations"]
-            locations = [item for item in candidate_locations[:MAX_LOCATIONS] if isinstance(item, dict)]
-            if len(candidate_locations) > MAX_LOCATIONS:
-                attempts.append(_attempt("open_access", "candidate_limit", "Only the first bounded set of OA locations was considered."))
-        except (ValueError, OSError, ImportError) as exc:
-            errors.append(str(exc))
-            attempts.append(_failure("open_access", exc))
-
-        fetched = 0
-        for location in locations:
-            repository = _repository_location(location.get("url"))
+    def try_locations(candidates):
+        nonlocal requests_used, repository_fetches
+        for location in candidates:
+            if verified_format:
+                break
+            repository = _repository_location(location["url"])
             if not repository:
-                attempts.append(_attempt(location.get("provider", "open_access"), "unsupported_host",
-                                         "Location is a manual candidate; this host/path is not approved for automatic retrieval."))
+                if location["url"] not in noted_manual and len(noted_manual) < MAX_LOCATIONS:
+                    noted_manual.add(location["url"])
+                    attempts.append(_attempt(location.get("provider") or "open_access", "unsupported_host",
+                                             "Manual candidate only; this host/path is not approved for automatic retrieval."))
                 continue
             source, identifier = repository
-            if repository in tried or (source == "arxiv" and blocked_arxiv):
+            key = _repository_key(repository)
+            if key in tried or source in blocked:
                 continue
-            if fetched >= MAX_REPOSITORY_FETCHES:
-                attempts.append(_attempt("open_access", "candidate_limit", "Automatic repository candidate limit reached."))
+            if len(considered) >= MAX_LOCATIONS or repository_fetches >= MAX_REPOSITORY_FETCHES:
+                attempts.append(_attempt("open_access", "candidate_limit", "Shared automatic repository budget reached."))
                 break
-            tried.add(repository)
-            fetched += 1
+            considered.add(key)
+            tried.add(key)
+            repository_fetches += 1
             try:
                 if source == "europepmc":
                     requests_used += 1
@@ -413,58 +548,71 @@ def acquire_paper(paper, dest, *, legacy_fetch):
                     requests_used += 1
                     candidate = _arxiv_metadata(identifier)
                     if not _identity_matches(paper, candidate):
-                        attempts.append(_attempt("arxiv", "identity_mismatch", "Candidate metadata does not match the selected publication."))
-                        continue
+                        raise PaperError("Candidate identity conflicts with the selected publication", "identity_mismatch")
                     acquired = legacy_fetch(candidate, dest / "open-access")
                     requests_used += int(acquired.get("requests", 0))
-                    fmt = _verified_provider_result(acquired, candidate)
+                    fmt = None
+                    try:
+                        fmt = _verified_provider_result(acquired, candidate)
+                    except (ValueError, OSError, UnicodeError) as exc:
+                        failure(source, exc)
                     if not fmt:
-                        failures = [_failure("arxiv", PaperError(str(e))) for e in acquired.get("errors", [])
-                                    if not str(e).startswith("Full text was not acquired")]
-                        attempts.extend(failures)
-                        if any(a["status"] == "rate_limited" for a in failures):
-                            blocked_arxiv = True
+                        legacy_failures(acquired, source)
+                        if source in blocked:
                             continue
                         requests_used += 1
                         acquired = {**candidate, **_pdf_result(candidate, folder)}
                         fmt = "pdf"
-                for field in _BODY_FIELDS:
-                    if field in acquired:
-                        result[field] = acquired[field]
-                for field in ("arxiv_id", "pmcid"):
-                    if acquired.get(field) and not result.get(field):
-                        result[field] = acquired[field]
-                if acquired.get("license") or location.get("license"):
-                    result["license"] = acquired.get("license") or location["license"]
-                if isinstance(location.get("version"), str) and location["version"]:
-                    result["version"] = location["version"][:100]
-                result.update(access_level="fulltext", public=True)
-                verified_format, route = fmt, "open_access_" + source + "_" + fmt
+                accept(acquired, fmt, "open_access_" + source + "_" + fmt)
                 attempts.append(_attempt(source, "fulltext_acquired", "Candidate identity matched and reviewed public body parsed."))
-                break
             except (ValueError, OSError, UnicodeError) as exc:
-                errors.append(str(exc))
-                failure = _failure(source, exc)
-                if "identity" in str(exc).lower() or "conflict" in str(exc).lower():
-                    failure["status"] = "identity_mismatch"
-                attempts.append(failure)
-                if source == "arxiv" and failure["status"] == "rate_limited":
-                    blocked_arxiv = True
+                failure(source, exc)
+
+    if not verified_format and locations:
+        attempts.append(_attempt(provider, "candidates_found", "Discovery OA links are candidates pending body verification."))
+        try_locations(locations)
+    doi = _doi(paper.get("doi"))
+    if not verified_format and doi:
+        try:
+            from .scholarly_sources import lookup_open_access
+            lookup = lookup_open_access(doi)
+            if not isinstance(lookup, dict) or not isinstance(lookup.get("locations"), list):
+                raise PaperError("Open-access lookup returned an invalid candidate response")
+            for item in lookup.get("attempts", [])[:8]:
+                if not isinstance(item, dict):
+                    continue
+                status = item.get("status", "invalid_response")
+                source = item.get("provider", "open_access")
+                if (status not in {"not_configured", "invalid_configuration"}
+                        and not (status == "auth_required" and item.get("http_status") is None)):
+                    requests_used += 1
+                if status in {"candidates_found", "no_open_access", "not_configured"}:
+                    attempts.append(_attempt(source, status, {
+                        "candidates_found": "DOI lookup returned unverified OA candidates.",
+                        "no_open_access": "This source returned no open-access candidates.",
+                        "not_configured": "Optional OA lookup is not configured."}[status]))
+                else:
+                    failure(source, PaperError("OA lookup failed", status, item.get("http_status")))
+            supplemental = _prepared_locations(lookup["locations"])
+            locations = _prepared_locations(locations + supplemental)
+            try_locations(supplemental)
+        except (ValueError, OSError, ImportError) as exc:
+            failure("open_access", exc)
 
     if verified_format:
         status = "fulltext_acquired"
         reason = "已从审核过的公开来源取得并解析正文；校验不代表公式、图表或全文阅读已完成。"
-        errors = [e for e in errors if not str(e).startswith("Full text was not acquired")]
     else:
         downgrade()
         failed = any(a["status"] in {"rate_limited", "auth_required", "access_denied", "connection_error",
                                      "invalid_response", "identity_mismatch"} for a in attempts)
         status = "abstract_only" if result["access_level"] == "abstract" else ("access_failed" if failed else "metadata_only")
         reason = "尚未取得可核验全文。可人工打开学术搜索、出版商或学校入口；学校登录与订阅权限尚未检查。取得文件后请通过私有上传入口导入。"
-        if not any(str(e).startswith("Full text was not acquired") for e in errors):
-            errors.append("Full text was not acquired; evidence is limited to " + result["access_level"] + ".")
+        errors.append("Full text was not acquired; evidence is limited to " + result["access_level"] + ".")
     result["acquisition"] = {"status": status, "route": route, "attempts": attempts,
                              "verified_format": verified_format, "reason": reason}
+    if locations or "oa_locations" in paper:
+        result["oa_locations"] = locations
     result["access_options"] = build_access_options(paper, locations)
     text_path = folder / "source.txt"
     text_path.write_text(result.get("text", ""), encoding="utf-8", newline="\n")

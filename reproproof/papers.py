@@ -481,14 +481,15 @@ def _fetch_provider_paper(paper: dict, dest: Path) -> dict:
     if level != "fulltext":
         errors.append("Full text was not acquired; evidence is limited to " + level + ".")
     text_path = folder / "source.txt"
-    text_path.write_text(text, encoding="utf-8", newline="\n")
     result.update({"text": text, "raw_path": str(raw_path) if raw_path else None, "raw_sha256": raw_sha256,
                    "text_path": str(text_path), "content_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
                    "access_level": level, "errors": errors, "requests": requests_used,
                    "fetched_at": datetime.now(timezone.utc).isoformat(),
                    "acquired_url": target if level == "fulltext" else paper.get("discovery_url"),
                    "extraction_note": "XML/HTML text extraction preserves paragraph order, not original PDF page numbers or table layout."})
-    (folder / "metadata.json").write_text(json.dumps({k: v for k, v in result.items() if k != "text"}, ensure_ascii=False, indent=2), encoding="utf-8")
+    # This internal fetcher has not verified publication identity. The public
+    # acquire_paper wrapper alone publishes the final source.txt/metadata.json
+    # after verification or downgrade, including for supplemental candidates.
     return result
 
 

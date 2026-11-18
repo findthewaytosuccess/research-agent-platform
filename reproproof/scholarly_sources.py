@@ -20,7 +20,7 @@ MAX_ABSTRACT_POSITIONS = 12000
 MAX_ABSTRACT_CHARS = 60000
 OPENALEX_ROOT = "https://api.openalex.org"
 UNPAYWALL_ROOT = "https://api.unpaywall.org"
-_SELECT = ("id,doi,title,publication_year,authorships,primary_location,"
+_SELECT = ("id,doi,title,publication_year,authorships,primary_location,locations,"
            "open_access,best_oa_location,cited_by_count,abstract_inverted_index")
 
 
@@ -173,6 +173,38 @@ def _safe_location_url(value):
         return None
 
 
+def _prioritized_locations(locations):
+    """Keep reviewed repositories visible within the existing output budget.
+
+    This classifies sanitized links only; the acquisition module still rebuilds
+    the official endpoint and validates publication identity before fetching.
+    """
+    from .paper_access import _repository_key, _repository_location
+
+    unique = {}
+    for location in locations:
+        unique.setdefault(location["url"], location)
+    representatives, aliases, manual, repositories = [], [], [], set()
+    for location in unique.values():
+        key = _repository_key(_repository_location(location["url"]))
+        if key is None:
+            manual.append(location)
+        elif key in repositories:
+            aliases.append(location)
+        else:
+            repositories.add(key)
+            representatives.append(location)
+    # Keep precise versions/representations for provenance, but do not let
+    # aliases of one paper crowd another reviewed repository out of the cap.
+    return (representatives + aliases + manual)[:MAX_LOCATIONS]
+
+
+def _has_reviewed_location(locations):
+    from .paper_access import _repository_location
+
+    return any(_repository_location(location["url"]) is not None for location in locations)
+
+
 def _locations(copies, provider):
     result, seen = [], set()
     for item in islice(copies, 100):
@@ -188,9 +220,10 @@ def _locations(copies, provider):
                            "version": _text(item.get("version"), 100) or None,
                            "license": _text(item.get("license"), 300) or None})
             seen.add(url)
-            if len(result) >= MAX_LOCATIONS:
-                return result
-    return result
+    # Inspect at most 100 metadata objects (two links each), then apply the
+    # unchanged 20-location cap. Early truncation can hide a valid repository
+    # behind publisher landing pages even though no extra requests are needed.
+    return _prioritized_locations(result)
 
 
 def _openalex_locations(work):
@@ -260,8 +293,7 @@ def search_openalex(query, limit=5):
             _abstract(item.get("abstract_inverted_index")), discovery_url=discovery_url,
             openalex_id=identifier, oa_locations=locations, is_open_access=oa.get("is_oa") is True,
             oa_status=_text(oa.get("oa_status"), 100) or None,
-            license=locations[0]["license"] if locations else None,
-            version=locations[0]["version"] if locations else None,
+            license=None, version=None,
             venue=_text(source.get("display_name"), 500) or None, cited_by_count=citations,
             retrieved_at=datetime.now(timezone.utc).isoformat()))
     return result
@@ -269,7 +301,9 @@ def search_openalex(query, limit=5):
 
 def _attempt(provider, locations):
     return {"provider": provider, "status": "candidates_found" if locations else "no_open_access",
-            "message": ("Public open-access link candidates found; full text has not been acquired."
+            "message": (("Public open-access link candidates found; full text has not been acquired."
+                         if _has_reviewed_location(locations) else
+                         "Public links found, but none maps to a reviewed automatic repository; manual access only.")
                         if locations else "Record found, but no usable public open-access location was returned.")}
 
 
@@ -292,8 +326,10 @@ def _verify_doi_identity(data, doi, provider):
 def lookup_open_access(doi):
     """Look up a DOI in OpenAlex, optionally falling back to Unpaywall.
 
-    Failure, an absent record and a successful record with no OA link have
-    different attempt statuses. No API response body or credential is returned.
+    One OpenAlex request and at most one configured Unpaywall request are made;
+    a publisher-only result does not suppress the repository fallback. Failure,
+    an absent record and a record with only manual links remain distinguishable.
+    No API response body or credential is returned.
     """
     doi = _normalized_doi(doi)
     if not doi:
@@ -308,18 +344,18 @@ def lookup_open_access(doi):
         attempts.append(_attempt("openalex", locations))
     except SourceError as exc:
         attempts.append(_failed_attempt("openalex", exc))
-    if locations:
+    if _has_reviewed_location(locations):
         return {"locations": locations, "attempts": attempts}
     email = os.environ.get("UNPAYWALL_EMAIL", "").strip()
     if not email:
         attempts.append({"provider": "unpaywall", "status": "not_configured",
                          "message": "Optional Unpaywall DOI lookup requires UNPAYWALL_EMAIL."})
-        return {"locations": [], "attempts": attempts}
+        return {"locations": locations, "attempts": attempts}
     if (len(email) > 254 or any(ord(c) < 33 or ord(c) == 127 for c in email)
             or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email)):
         attempts.append({"provider": "unpaywall", "status": "invalid_configuration",
                          "message": "Unpaywall contact email configuration is invalid."})
-        return {"locations": [], "attempts": attempts}
+        return {"locations": locations, "attempts": attempts}
     try:
         data = _request_json("unpaywall", "/v2/" + parse.quote(doi, safe="/"), {"email": email})
         if not any(key in data for key in ("doi", "is_oa", "best_oa_location", "oa_locations")):
@@ -328,8 +364,9 @@ def lookup_open_access(doi):
         copies = [data.get("best_oa_location")]
         if isinstance(data.get("oa_locations"), list):
             copies.extend(data["oa_locations"][:100])
-        locations = _locations(copies, "unpaywall")
-        attempts.append(_attempt("unpaywall", locations))
+        supplemental = _locations(copies, "unpaywall")
+        attempts.append(_attempt("unpaywall", supplemental))
+        locations = _prioritized_locations([*locations, *supplemental])
     except SourceError as exc:
         attempts.append(_failed_attempt("unpaywall", exc))
     return {"locations": locations, "attempts": attempts}

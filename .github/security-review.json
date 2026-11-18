@@ -49,9 +49,19 @@
       "sha256": "ab9e6e8a388f661b777cf465292756a56e71be3cb916f81eab4b1fe36ebcfd62",
       "allowed_rules": [
         "private_network_address",
-        "credential_url"
+        "credential_url",
+        "literal_credential_candidate"
       ],
       "reason": "Negative transport tests use synthetic credential/header sentinels and local/private URL literals to verify rejection before I/O; no real credentials or infrastructure are present. Reviewed only for this exact file hash."
+    },
+    {
+      "path": "tests/test_scholarly_sources.py",
+      "sha256": "38fb3be6e2269cfee49e55913b5812c8e2425d3dc46ec7fe6887993b8ad48e12",
+      "allowed_rules": [
+        "private_network_address",
+        "credential_url"
+      ],
+      "reason": "Negative transport fixture: synthetic credential URL and private-address literals are rejected before I/O. No real credentials or infrastructure are present. Reviewed only for this exact current file hash."
     },
     {
       "path": "tests/test_web_search.py",

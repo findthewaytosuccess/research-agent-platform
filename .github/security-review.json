@@ -62,6 +62,14 @@
         "literal_credential_candidate"
       ],
       "reason": "Negative transport tests use synthetic credential/header sentinels and local/private URL literals to verify rejection before I/O; no real credentials or infrastructure are present. Reviewed only for this exact file hash."
+    },
+    {
+      "path": "tests/test_resource_integration.py",
+      "sha256": "ea6e70e102149f7a63d34bd08a94efa073bcf45b6a1525754c647af098f7bfb3",
+      "allowed_rules": [
+        "literal_credential_candidate"
+      ],
+      "reason": "Historical integration fixture uses synthetic test-brave-value and test-openalex-value only inside patch.dict to verify /api/catalog never discloses configuration values. Reviewed the exact historical file bytes; no provider credentials are present."
     }
   ]
 }

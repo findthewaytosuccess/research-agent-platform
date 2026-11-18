@@ -35,6 +35,8 @@ KNOWN_FIELDS = {
     "tags", "notes", "reading_status", "collection", "collections", "provenance", "page_map",
     "publication_metadata_verified", "created_at", "updated_at",
     "public", "pages", "line_map",
+    "openalex_id", "oa_locations", "oa_status", "version", "venue", "cited_by_count",
+    "acquisition", "access_options",
 }
 
 
@@ -112,6 +114,77 @@ def _identifier(value):
     return value
 
 
+def _resource_details(paper, level):
+    """Validate additive discovery/acquisition metadata before JSON persistence."""
+    from .scholarly_sources import _safe_location_url
+
+    result = {}
+    for key, maximum in (("openalex_id", 200), ("oa_status", 100), ("version", 100), ("venue", 500)):
+        if key in paper:
+            result[key] = _text(paper[key], key, maximum, optional=True)
+    if "cited_by_count" in paper:
+        count = paper["cited_by_count"]
+        if count is not None and (type(count) is not int or not 0 <= count < 2 ** 63):
+            raise LibraryError("cited_by_count must be a nonnegative integer or null")
+        result["cited_by_count"] = count
+    for key, allowed, maximum in (
+            ("oa_locations", {"url", "format", "provider", "version", "license"}, 20),
+            ("access_options", {"url", "label", "kind", "requires_auth"}, 24)):
+        if key not in paper:
+            continue
+        items = paper[key]
+        if not isinstance(items, list) or len(items) > maximum:
+            raise LibraryError(key + " must be a bounded list")
+        normalized = []
+        for item in items:
+            if not isinstance(item, dict) or set(item) - allowed:
+                raise LibraryError("unsupported " + key + " fields")
+            url = _safe_location_url(item.get("url"))
+            if not url:
+                raise LibraryError(key + " requires a public HTTPS URL without credentials")
+            value = {"url": url}
+            for field in allowed - {"url", "requires_auth"}:
+                if field in item:
+                    value[field] = _text(item[field], field, 500 if field == "license" else 200, optional=True)
+            if key == "access_options":
+                if type(item.get("requires_auth")) is not bool:
+                    raise LibraryError("requires_auth must be boolean")
+                value["requires_auth"] = item["requires_auth"]
+            normalized.append(value)
+        result[key] = normalized
+    if "acquisition" in paper:
+        acquisition = paper["acquisition"]
+        if (not isinstance(acquisition, dict)
+                or set(acquisition) - {"status", "route", "attempts", "verified_format", "reason"}):
+            raise LibraryError("unsupported acquisition fields")
+        status = acquisition.get("status")
+        if not isinstance(status, str) or status not in {"fulltext_acquired", "abstract_only", "metadata_only", "access_failed"}:
+            raise LibraryError("invalid acquisition status")
+        if status == "fulltext_acquired" and level != "fulltext":
+            raise LibraryError("fulltext acquisition requires fulltext evidence")
+        normalized = {"status": status}
+        for field in ("route", "verified_format", "reason"):
+            if field in acquisition:
+                normalized[field] = _text(acquisition[field], field, 2000, optional=True)
+        attempts = acquisition.get("attempts", [])
+        if not isinstance(attempts, list) or len(attempts) > 40:
+            raise LibraryError("acquisition attempts must be a bounded list")
+        normalized["attempts"] = []
+        for attempt in attempts:
+            if (not isinstance(attempt, dict)
+                    or set(attempt) - {"provider", "status", "message", "http_status"}):
+                raise LibraryError("unsupported acquisition attempt fields")
+            item = {key: _text(attempt.get(key), key, 2000) for key in ("provider", "status", "message")}
+            if "http_status" in attempt:
+                code = attempt["http_status"]
+                if type(code) is not int or not 100 <= code <= 599:
+                    raise LibraryError("invalid HTTP status")
+                item["http_status"] = code
+            normalized["attempts"].append(item)
+        result["acquisition"] = normalized
+    return result
+
+
 def _normalize(paper):
     if not isinstance(paper, dict) or set(paper) - KNOWN_FIELDS:
         raise LibraryError("paper must contain only supported literature fields")
@@ -119,7 +192,7 @@ def _normalize(paper):
     provider = _text(paper.get("provider") or "user_supplied", "provider", 100)
     local = provider in {"local_file", "local_document"} or paper.get("metadata_origin") == "local_document"
     origin = "local_document" if local else "publication_metadata"
-    public = paper.get("public", provider in {"arxiv", "europepmc", "crossref"} and not local)
+    public = paper.get("public", provider in {"arxiv", "europepmc", "crossref", "openalex"} and not local)
     if type(public) is not bool:
         raise LibraryError("public must be boolean")
     authors = paper.get("authors") or []
@@ -172,6 +245,12 @@ def _normalize(paper):
               "abstract": abstract, "local_text_path": path, "content_sha256": digest,
               "metadata_origin": origin, "publication_metadata_verified": False, "public": public,
               "tags": tags, "notes": notes, "reading_status": reading, "provenance": [provenance]}
+    resources = _resource_details(paper, level)
+    record.update(resources)
+    if resources.get("acquisition"):
+        provenance["acquisition"] = resources["acquisition"]
+    if resources.get("version"):
+        provenance["version"] = resources["version"]
     if doi:
         identity = "doi:" + doi
     elif arxiv:
@@ -212,6 +291,18 @@ def _merge(previous, incoming):
     if len(provenance) > 100:
         raise LibraryError("paper provenance exceeds 100 entries")
     merged["provenance"] = provenance
+    for field in ("openalex_id", "oa_status", "version", "venue", "cited_by_count"):
+        if merged.get(field) is None and field in incoming:
+            merged[field] = incoming[field]
+    if incoming.get("acquisition") and rank_new >= rank_old:
+        # Keep acquisition attached to the text which actually won merging.
+        if (merged.get("content_sha256") == incoming.get("content_sha256")
+                or not merged.get("content_sha256")):
+            merged["acquisition"] = incoming["acquisition"]
+    for field, maximum in (("oa_locations", 20), ("access_options", 24)):
+        entries = {v["url"]: v for v in previous.get(field, []) + incoming.get(field, [])}
+        if entries:
+            merged[field] = list(entries.values())[:maximum]
     return merged
 
 

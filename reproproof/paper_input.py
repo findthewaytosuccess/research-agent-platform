@@ -42,15 +42,18 @@ def _pdf(url):
         with request.build_opener(NoRedirect).open(req, timeout=25) as response:
             raw = response.read(MAX_PDF + 1)
     except error.HTTPError as exc:
-        raise PaperError(f"Paper PDF returned HTTP {exc.code}; no login or redirect followed") from None
+        code = exc.code
+        exc.close()
+        status = {401: "auth_required", 403: "access_denied", 404: "not_found", 429: "rate_limited"}.get(code, "access_failed")
+        raise PaperError(f"Paper PDF returned HTTP {code}; no login or redirect followed", status, code) from None
     except OSError:
-        raise PaperError("Paper PDF request failed") from None
+        raise PaperError("Paper PDF request failed", "connection_error") from None
     if len(raw) > MAX_PDF or not raw.startswith(b"%PDF"):
         raise PaperError("Paper is not a PDF within the 12 MiB acquisition budget")
     return raw
 
 
-def pdf_text(raw):
+def _extract_pdf_text(raw):
     from pypdf import PdfReader
     reader = PdfReader(io.BytesIO(raw))
     if reader.is_encrypted or len(reader.pages) > 200:
@@ -68,6 +71,22 @@ def pdf_text(raw):
     if not result.strip() or len(result.encode()) > 2 * 1024 * 1024:
         raise PaperError("PDF text is empty/scanned or exceeds the 2 MiB text budget")
     return result, pages, mapping
+
+
+def pdf_text(raw):
+    """Malformed, scanned or unavailable PDFs are acquisition failures, not text."""
+    if not isinstance(raw, bytes) or len(raw) > MAX_PDF or not raw.startswith(b"%PDF-"):
+        raise PaperError("Input is not a PDF within the 12 MiB acquisition budget", "invalid_response")
+    try:
+        return _extract_pdf_text(raw)
+    except ImportError:
+        raise PaperError("PDF extraction requires the optional pypdf dependency", "not_configured") from None
+    except PaperError:
+        raise
+    except Exception:
+        # Parsers raise several exception families on malformed PDF objects.
+        # Keep file contents and parser-internal paths out of error reports.
+        raise PaperError("PDF could not be parsed into readable text", "invalid_response") from None
 
 
 def resolve_reference(reference, dest, network=True):
@@ -101,10 +120,10 @@ def resolve_reference(reference, dest, network=True):
         rows = parse_crossref({"message": {"items": [payload["message"]]}})
         if not rows:
             raise PaperError("DOI未返回可识别论文")
-        paper = rows[0]
-        paper.update(text=paper.get("abstract", ""), public=True,
-                     access_level="abstract" if paper.get("abstract") else "metadata",
-                     errors=["仅取得DOI元数据/摘要，完整复现需全文方法与实验条件。"])
+        from .papers import fetch_paper, _doi
+        if rows[0].get("doi") != _doi(doi):
+            raise PaperError("DOI响应与指定论文不匹配", "identity_mismatch")
+        paper = fetch_paper(rows[0], dest)
     else:
         path = Path(reference).expanduser()
         if not path.is_file():

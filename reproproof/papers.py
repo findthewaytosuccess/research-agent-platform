@@ -1,7 +1,7 @@
 """Bounded public-paper discovery and acquisition, with explicit evidence levels.
 
-Only reviewed public API domains are fetched. No credentials, arbitrary URL
-fetching, paywall access, publisher scraping or generated full text is involved.
+Only reviewed public API domains are fetched. Optional source credentials stay
+in their own API adapter. Publisher and institutional links are manual handoffs.
 """
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -19,14 +19,17 @@ import xml.etree.ElementTree as ET
 
 MAX_BYTES = 5 * 1024 * 1024
 TIMEOUT = 20
-PROVIDERS = ("europepmc", "arxiv", "crossref")
+PROVIDERS = ("europepmc", "arxiv", "crossref", "openalex")
 PMC_ROOT = "https://www.ebi.ac.uk/europepmc/webservices/rest/"
 _arxiv_lock = threading.Lock()
 _last_arxiv = 0.0
 
 
 class PaperError(ValueError):
-    pass
+    def __init__(self, message, status="access_failed", http_status=None):
+        super().__init__(message)
+        self.status = status
+        self.http_status = http_status
 
 
 class NoRedirect(request.HTTPRedirectHandler):
@@ -66,9 +69,12 @@ def _read_url(url):
                 raise PaperError("Response exceeds the 5 MiB acquisition budget")
             body = response.read(MAX_BYTES + 1)
     except error.HTTPError as exc:
-        raise PaperError(f"Public source returned HTTP {exc.code}; no redirect or login followed") from None
+        code = exc.code
+        exc.close()
+        status = {401: "auth_required", 403: "access_denied", 404: "not_found", 429: "rate_limited"}.get(code, "access_failed")
+        raise PaperError(f"Public source returned HTTP {code}; no redirect or login followed", status, code) from None
     except (error.URLError, OSError):
-        raise PaperError("Public source connection failed or timed out") from None
+        raise PaperError("Public source connection failed or timed out", "connection_error") from None
     if len(body) > MAX_BYTES:
         raise PaperError("Response exceeds the 5 MiB acquisition budget")
     return body
@@ -139,7 +145,7 @@ def _paper(provider, title, authors, year, doi, url, abstract, **extra):
             "year": int(year) if str(year).isdigit() else None,
             "doi": doi, "url": url, "provider": provider, "abstract": abstract,
             "fulltext_url": None, "access_level": "abstract" if abstract else "metadata",
-            "license": None, **extra}
+            "license": None, "public": True, **extra}
 
 
 def parse_europepmc(data):
@@ -334,6 +340,15 @@ def deduplicate(papers, query=""):
                 chosen["doi"] = next(iter(dois))
             chosen["provenance"] = [{k: p.get(k) for k in ("id", "provider", "doi", "arxiv_id", "pmcid", "url", "year")}
                                     for p in records]
+        # Preserve alternate OA links when another source wins the display record.
+        # Links do not upgrade the actual evidence level.
+        locations = {}
+        for record in records:
+            for location in record.get("oa_locations", []):
+                if isinstance(location, dict) and isinstance(location.get("url"), str):
+                    locations.setdefault(location["url"], location)
+        if locations:
+            chosen["oa_locations"] = list(locations.values())[:20]
         unique.append(chosen)
 
     wanted = _terms(query)
@@ -354,9 +369,14 @@ def _search_one(provider, query, limit):
         q = " AND ".join('all:"' + word + '"' for word in terms[:20])
         url = "https://export.arxiv.org/api/query?" + parse.urlencode({"search_query": q, "start": 0, "max_results": limit, "sortBy": "relevance"})
         papers = parse_arxiv(_read_url(url))
-    else:
+    elif provider == "crossref":
         url = "https://api.crossref.org/works?" + parse.urlencode({"query.bibliographic": query, "rows": limit})
         papers = parse_crossref(json.loads(_read_url(url)))
+    elif provider == "openalex":
+        from .scholarly_sources import search_openalex
+        return search_openalex(query, limit)
+    else:
+        raise PaperError("Unknown scholarly source", "invalid_request")
     for paper in papers:
         paper["discovery_url"] = url
         paper["retrieved_at"] = datetime.now(timezone.utc).isoformat()
@@ -371,15 +391,24 @@ def discover_papers(query: str, limit: int = 5, providers: tuple = PROVIDERS) ->
     if (not isinstance(providers, (tuple, list)) or not providers
             or any(p not in PROVIDERS for p in providers) or len(set(providers)) != len(providers)):
         raise PaperError("providers must be unique reviewed source names")
-    papers, errors = [], []
+    papers, errors, outcomes = [], [], []
     with ThreadPoolExecutor(max_workers=len(providers)) as pool:
         pending = [(name, pool.submit(_search_one, name, query.strip(), limit)) for name in providers]
         for name, future in pending:
             try:
-                papers.extend(future.result())
+                rows = future.result()
+                papers.extend(rows)
+                outcomes.append({"provider": name, "status": "ok" if rows else "no_results", "count": len(rows)})
             except (ValueError, TypeError, OSError, KeyError) as exc:
-                errors.append({"provider": name, "error": f"{type(exc).__name__}: {exc}"})
+                status = getattr(exc, "status", "source_unavailable")
+                detail = {"provider": name, "status": status, "error": f"{type(exc).__name__}: {exc}"}
+                if getattr(exc, "http_status", None) is not None:
+                    detail["http_status"] = exc.http_status
+                errors.append(detail)
+                outcomes.append({"provider": name, "status": status, "count": 0})
+    status = "partial" if errors and papers else "failed" if errors else "ok" if papers else "no_results"
     return {"papers": deduplicate(papers, query)[:limit], "errors": errors,
+            "status": status, "providers": outcomes,
             "requests": len(providers), "query": query.strip(),
             "note": "Search coverage is limited to the selected public databases; retrieval is not a systematic-review completeness guarantee."}
 
@@ -389,16 +418,17 @@ def _pmc_text(raw):
     body = article.find("body")
     if body is None:
         raise PaperError("PMC XML has no article body; cannot label it fulltext")
-    lines = []
+    lines, body_lines = [], []
     for element in article.findall("./front/article-meta/title-group/article-title") + article.findall("./front/article-meta/abstract"):
         lines.append(_clean("".join(element.itertext())))
     for element in body.iter():
         if element.tag in {"title", "p", "table"}:
             text = _clean("".join(element.itertext()))
             if text:
-                lines.append(text)
-    if len(" ".join(lines)) < 100:
+                body_lines.append(text)
+    if len(" ".join(body_lines)) < 100:
         raise PaperError("PMC body is too short to establish successful full-text extraction")
+    lines.extend(body_lines)
     license_node = article.find("./front/article-meta/permissions/license")
     license_value = None
     if license_node is not None:
@@ -406,7 +436,7 @@ def _pmc_text(raw):
     return "\n".join(lines), license_value
 
 
-def fetch_paper(paper: dict, dest: Path) -> dict:
+def _fetch_provider_paper(paper: dict, dest: Path) -> dict:
     if not isinstance(paper, dict) or paper.get("provider") not in PROVIDERS or not isinstance(paper.get("id"), str):
         raise PaperError("fetch_paper requires a normalized paper from a reviewed provider")
     dest = Path(dest).resolve()
@@ -460,3 +490,9 @@ def fetch_paper(paper: dict, dest: Path) -> dict:
                    "extraction_note": "XML/HTML text extraction preserves paragraph order, not original PDF page numbers or table layout."})
     (folder / "metadata.json").write_text(json.dumps({k: v for k, v in result.items() if k != "text"}, ensure_ascii=False, indent=2), encoding="utf-8")
     return result
+
+
+def fetch_paper(paper: dict, dest: Path) -> dict:
+    """Acquire verified public text, then expose explicit manual access routes."""
+    from .paper_access import acquire_paper
+    return acquire_paper(paper, dest, legacy_fetch=_fetch_provider_paper)

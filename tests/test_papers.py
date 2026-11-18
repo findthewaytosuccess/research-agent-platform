@@ -75,7 +75,7 @@ class PaperTests(unittest.TestCase):
         with patch.object(papers, "_search_one", side_effect=search):
             result = papers.discover_papers("thermal conductivity", 3)
         self.assertEqual(len(result["papers"]), 1)
-        self.assertEqual(result["requests"], 3)
+        self.assertEqual(result["requests"], len(papers.PROVIDERS))
         self.assertEqual(result["errors"][0]["provider"], "arxiv")
         with self.assertRaises(papers.PaperError):
             papers.discover_papers("q", True)
@@ -92,7 +92,8 @@ class PaperTests(unittest.TestCase):
             self.assertEqual(result["access_level"], "fulltext")
             self.assertNotIn("malicious", result["text"])
             self.assertNotIn("Navigation", result["text"])
-        with TemporaryDirectory() as temp, patch.object(papers, "_read_url", return_value=b'<html><h1>Access denied</h1></html>'):
+        with TemporaryDirectory() as temp, patch.object(papers, "_read_url", return_value=b'<html><h1>Access denied</h1></html>'), \
+                patch("reproproof.paper_input._pdf", side_effect=papers.PaperError("PDF unavailable")):
             result = papers.fetch_paper(paper, Path(temp))
             self.assertEqual(result["access_level"], "abstract")
             self.assertEqual(result["text"], "Abstract")

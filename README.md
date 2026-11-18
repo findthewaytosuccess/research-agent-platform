@@ -36,6 +36,14 @@ SQLite 数据库在第一次运行时自动创建，无需数据库密码或额�
 
 从研究问题和指定资料出发，检索原文，冻结实验协议，独立重算结果，再把带证据编号的判定带入聊天、报告和文稿。网页支持会话内上传 PDF、CSV、Markdown 和文本。文本层 PDF 需要 pypdf，扫描件需先 OCR。
 
+## 文献、网页线索与全文获取
+
+日常调研使用 `start.py ask` 或 `reproproof.agent.run_agent`：默认从 Europe PMC、arXiv、Crossref 和 OpenAlex 四个学术来源检索。配置 `BRAVE_SEARCH_API_KEY` 后，同一调研还会取得独立的网页线索；未配置时明确记录网页搜索未执行，学术 API 检索继续。网页摘要不进入论文正文 RAG，也不计入论文数。
+
+全文先尝试已审核的 PMC XML、arXiv HTML，并可回退到官方 arXiv PDF。OpenAlex 与可选 Unpaywall 提供 OA 候选；目前只自动处理能识别为 arXiv/PMC 的已审入口。其他候选、Google Scholar、出版社和西交 WebVPN/图书馆入口在报告与文库中供人工查看。学校登录、Cookie 转移和任意出版商全文抓取尚未实现。已合法取得的订阅 PDF 可通过现有私有附件流程交给 local/offline 处理。
+
+配置、常规命令、获取状态、测试与官方依据见 [资源检索使用说明](docs/RESOURCE_SEARCH.md)；论文来源与证据字段见 [文献来源](docs/LITERATURE_SOURCES.md)。
+
 ## 从零开始
 
 在包含 `start.py` 的项目根目录运行。Python 3.10+ 即可用标准库完成下面的离线演示。演示把两份合成方法笔记和原始 CSV 分两轮交给普通研究入口，生成可复查的 Markdown 报告并打印路径。
@@ -177,16 +185,16 @@ Kalman 题录只证明出版元数据。随包设计是合成教学方案，列�
 
 ## 联网发现和模型切换
 
-联网题录是显式开启、每研究最多一次的工具。离线模式不会自行联网：
+以下 `research --discover` 和 `search` 是兼容的 Crossref 题录入口；前者每研究最多检索一次。四源论文检索、可选网页搜索与全文获取请使用上文 `ask` 入口；需要完全关闭外部检索时显式传入 `--no-network`：
 
 ```powershell
 python start.py research --question "线性滤波误差需要什么证据？" --discover --query "A New Approach to Linear Filtering and Prediction Problems R E Kalman"
 python start.py search --query "A New Approach to Linear Filtering and Prediction Problems" --limit 5 --out runs/filter-papers.md
 ```
 
-Crossref 返回出版元数据，不是全文。CLI 支持 UTF-8 md/txt/csv；文本 PDF 需要另装 pypdf，保留物理页与原始行号。没有扫描件 OCR 或任意网页爬虫。新增 `ask` 入口另外支持 arXiv/Europe PMC/Crossref 多源检索及开放 XML/HTML 全文获取。
+Crossref 返回出版元数据，不是全文。CLI 支持 UTF-8 md/txt/csv；文本 PDF 需要另装 pypdf，保留物理页与原始行号。没有扫描件 OCR 或任意网页爬虫。`ask` 入口支持 arXiv、Europe PMC、Crossref、OpenAlex 四源检索，以及已审 PMC XML、arXiv HTML/官方 PDF 获取；普通网页线索需另配 Brave key。
 
-2026-11-11 已实测：当前 Windows 系统/进程变量名为 `DEEPSEEK_APIKEY`，已完成真实 DeepSeek 七步研究闭环。后端兼容 `DEEPSEEK_API_KEY` 和 `DEEPSEEK_APIKEY`；两者均非空时前者优先，不需重命名系统变量。旧进程可能未继承后来设置的变量，需要重新启动终端/服务。网页和以下 CLI 均可显式选择模型：
+历史联调记录（2026-11-11）：当时 Windows 系统/进程变量名为 `DEEPSEEK_APIKEY`，已完成一次真实 DeepSeek 七步研究闭环；这不代表新增搜索来源已经完成实网验收。后端兼容 `DEEPSEEK_API_KEY` 和 `DEEPSEEK_APIKEY`；两者均非空时前者优先，不需重命名系统变量。旧进程可能未继承后来设置的变量，需要重新启动终端/服务。网页和以下 CLI 均可显式选择模型：
 
 ```powershell
 python start.py research --provider deepseek --question "导热率比较还缺什么证据？" --source examples/open_question/field_note.md --source examples/open_question/review_note.md --case examples/table/mean.json

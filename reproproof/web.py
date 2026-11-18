@@ -523,8 +523,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_content(400, {"error": str(exc)})
         if route == "/api/catalog":
             from .jev import available as jev_available
+            from .papers import PROVIDERS
             return self.send_content(200, {"sources": [{"path": p} for p in self.server.sources],
                                            "cases": [{"path": p} for p in self.server.cases],
+                                           "resource_search": {
+                                               "academic_providers": list(PROVIDERS),
+                                               "web_search_configured": bool(os.getenv("BRAVE_SEARCH_API_KEY", "").strip()),
+                                               "openalex_key_configured": bool(os.getenv("OPENALEX_API_KEY", "").strip()),
+                                               "unpaywall_configured": bool(os.getenv("UNPAYWALL_EMAIL", "").strip()),
+                                               "institutional_access": "manual_handoff"},
                                            "jev_available": jev_available(), "deepseek_available": bool(os.getenv("DEEPSEEK_API_KEY", "").strip() or os.getenv("DEEPSEEK_APIKEY", "").strip())})
         if route.startswith("/api/jobs/"):
             job = self.server.job_snapshot(route.removeprefix("/api/jobs/"))

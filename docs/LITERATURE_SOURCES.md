@@ -1,62 +1,103 @@
-# 文献发现、抓取与证据范围
+# 文献发现、获取与证据范围
 
-新版 `ask` 入口在 LangGraph 的 `discover → fetch → index_documents → retrieve` 节点中调用 `reproproof/papers.py`。文献先经过公开数据库检索、去重和获取，再由 RAG 保存与检索片段。获取到论文不代表已经独立验证其科学结论。
+`ask` 入口在 `discover → fetch → index_documents → retrieve` 节点中完成论文发现、全文尝试与证据检索。学术来源由 `reproproof/papers.py` 调度，OpenAlex/Unpaywall 适配位于 `scholarly_sources.py`，获取状态与人工入口由 `paper_access.py` 保存。普通使用命令及配置见 [资源检索说明](RESOURCE_SEARCH.md)。
 
-## 三个公开来源
+## 当前四个学术来源
 
 | 来源 | 本项目取得的内容 | 覆盖与限制 |
 |---|---|---|
-| Europe PMC | `core` 检索结果的题录、摘要；若记录明确标注开放访问且有 PMC ID，则尝试 `fullTextXML` | 以生命科学为主，也包含部分材料与交叉学科论文；不是全部学科的完整目录 |
-| arXiv | Atom API 的题录与摘要；尝试同一 arXiv ID 的官方 HTML 正文 | 覆盖物理、数学、计算机等学科；旧论文常没有 HTML；预印本状态不能当作同行评议证明 |
-| Crossref | 出版者存入的 DOI 元数据，以及确实提供的摘要 | 跨学科，但有些结果只有题录；本项目不沿任意出版商 URL 抓全文，也不把许可链接当作全文已获取 |
+| Europe PMC | `core` 检索的题录、摘要；开放且有 PMC ID 时尝试官方 `fullTextXML` | 主要覆盖生命科学和部分交叉研究，不是全学科完整目录 |
+| arXiv | Atom API 题录、摘要；官方 HTML，必要时回退官方 PDF | 预印本身份不等同同行评议；PDF 文本解析依赖 pypdf，扫描件仍需 OCR |
+| Crossref | 出版者提交的 DOI 元数据和实际提供的摘要 | 有些记录只有题录；DOI 或许可链接不证明已取得全文 |
+| OpenAlex | 题录、摘要倒排索引、引用数、OA 地址、版本与许可线索 | key 可选；共享匿名额度不足时会失败，返回的 OA 地址仍是候选 |
 
-三源请求可并行进行；结果按 DOI 去重，没有 DOI 时按规范化题名和年份去重。合并后用查询词在题名、摘要中的覆盖进行排序。这个排序仅用于候选发现，不评估研究质量、新颖性或正确性。不同版本、预印本与出版版的识别仍有局限。
+各来源可并行检索，按稳定出版标识和保守的元数据匹配去重、合并，并根据题名/摘要与查询的相关程度排序。候选排序不评估研究质量、创新性或科学结论。无法确认身份的版本差异仍需人工核查。
 
-官方接口说明：
+`OPENALEX_API_KEY` 通过请求头传送，不放在 `discovery_url`。无 key 的基础查询受共享额度限制。OpenAlex DOI 查询结果必须带有效 DOI，且规范化后与请求一致；缺失为 `invalid_response`，冲突为 `identity_mismatch`，不采纳该记录中的 OA 地址。
 
-- [Europe PMC RESTful Web Service](https://europepmc.org/RestfulWebService)，以及[同站官方 staging 文档镜像](https://staging.europepmc.org/RestfulWebService)。
-- [arXiv API User's Manual](https://info.arxiv.org/help/api/user-manual.html)。客户端对连续 arXiv API 请求至少间隔三秒。
-- [Crossref REST API](https://www.crossref.org/documentation/retrieve-metadata/rest-api/)。Crossref 文档提醒部分摘要仍受出版者或作者版权约束。
+Unpaywall 不是第五个题名搜索源：仅当 DOI 查询仍缺少可用 OA 候选且配置了自己的真实 `UNPAYWALL_EMAIL` 时，调用 `/v2/{doi}` 补充地址；同样检查返回 DOI。未配置时记录 `not_configured` 并跳过。官方 `/v2/search` 已于 2026-09-18 退役，本项目不调用该端点。
 
-## 全文、摘要、题录分别保存
+## 网页搜索与人工入口
 
-每篇文献的 `access_level` 只取以下三个值：
+配置 `BRAVE_SEARCH_API_KEY` 后，Agent 的 `discover` 节点另查 Brave Web Search。每轮 `search-{round}.json` 中的 `web_search` 对象包含 `status/results/errors/requests`，报告以“网页检索线索”单独呈现标题、URL 和片段。未配置时明确记录网页搜索未执行。
 
-| 标签 | 判定方式 | 能够支撑的内容 |
+网页片段不作为论文正文进入 RAG，也不计入论文数量。Google Scholar 是可点击的人工检索入口，不作为已完成的自动 API 搜索来源。
+
+报告和文库可展示 `access_options`：出版社原始链接、公开 OA 候选、Google Scholar，以及西安交通大学 WebVPN/图书馆入口。入口的存在不表示用户已登录、学校已订购目标卷期或全文已下载。
+
+## 全文获取顺序与边界
+
+1. 保留既有的 PMC XML 和 arXiv HTML 获取方式。
+2. arXiv HTML 不可用或不能建立正文证据时，可尝试同一已确认标识的官方 PDF；遇到限额或拒绝访问会记录失败，不立即向同一主机反复请求。
+3. 对 OpenAlex/Unpaywall 的 OA 候选，仅识别 arXiv/PMC 的官方标识，并据此重建已审核端点；候选最多检查四个，自动尝试最多两个仓库位置。
+4. 其他网站保留为人工 `open_access` 链接。没有任意出版商网页/PDF 爬取、学校自动登录或 Cookie 转移。
+5. 用户合法取得的订阅 PDF 可经既有附件或 CLI 本地文件流程导入，并由 local/offline 私有流程处理。
+
+`oa_locations` 元素保存 `url`、`format`、`provider`、`version`、`license`。`pdf` 与 `html` 明确区分；普通落地页不会被标成 PDF。保留安全 HTTPS 链接，拒绝 userinfo、私网字面量和敏感签名/会话参数；候选 URL 自身不授予自动访问权限。
+
+实际下载的内容还需通过格式、正文提取与身份检查。HTML 错误页、导航页、与目标论文身份冲突的文档，以及只有已知摘要而不能确认正文的 PDF，不升级为全文。失败后保留原摘要，不生成替代正文。
+
+## 证据层级与获取状态分别保存
+
+`access_level` 表示目前能使用的证据：
+
+| 值 | 判定 | 可支撑的内容 |
 |---|---|---|
-| `fulltext` | 实际获取并成功提取 PMC XML 的文章主体，或 arXiv HTML 的 `article` 主体 | 当前提取到的正文段落；仍需核对图表、公式、补充材料和研究适用条件 |
-| `abstract` | API 确实返回摘要，但全文没有获取成功 | 摘要实际写明的内容；不能补写正文中的方法或实验细节 |
-| `metadata` | 没有可用摘要或正文，`text` 保持空字符串 | 题名、作者、年份、DOI 等题录信息；不进入正文证据检索 |
+| `fulltext` | 已实际取得并成功提取、核对正文 | 当前取得的正文；图表、公式、补充材料仍需分别核查 |
+| `abstract` | 只有来源实际返回的摘要 | 摘要中明确写明的内容 |
+| `metadata` | 没有可用摘要或正文，`text` 为空 | 题名、作者、年份、DOI 等题录，不进入正文证据检索 |
 
-题录中的 `fulltext_url` 表示候选获取位置，并不代表已获得全文。只有取得并解析正文后才升级到 `fulltext`。HTML 错误页、导航页或没有文章主体的页面不会被标成全文。脚本、样式和导航文本不作为文章正文。
+与之并行的 `acquisition` 对象包含：
 
-全文获取失败时保留原有摘要，记录错误，不生成替代正文。例如旧 arXiv HTML 的 HTTP 404 会得到 `abstract` 和明确的错误信息，而不是一篇“模型补全的论文”。
+| 字段 | 用途 |
+|---|---|
+| `status` | `fulltext_acquired`、`abstract_only`、`metadata_only` 或 `access_failed` |
+| `route` | 本次采用的获取路线 |
+| `attempts` | 各来源/端点的尝试结果及必要的 HTTP 状态 |
+| `verified_format` | 已核实格式：`html`、`xml`、`pdf` 或 `null` |
+| `reason` | 当前结果与仍需补充的条件 |
 
-## 访问规则与版权信息
+`access_failed` 与“没有 OA 副本”不同；实际可用材料仍看 `access_level`。`candidates_found` 仅表示发现链接。`no_open_access`、`not_found`、`not_configured`、`rate_limited`、`auth_required`、`connection_error`、`invalid_response`、`identity_mismatch` 等尝试状态分别保留，不都压成“没有论文”。
 
-网络层只允许审核过的 HTTPS 主机及端点：`www.ebi.ac.uk/europepmc/webservices/rest/`、`export.arxiv.org/api/query`、`arxiv.org/html/` 和 `api.crossref.org/works`。获取地址由来源和经过格式校验的论文 ID 构造；输入记录中的任意 URL 不授予访问权限。程序不跟随重定向、不登录、不绕付费墙，也不携带 DeepSeek 密钥到论文数据库。
+`fulltext_url` 和 `oa_locations` 是候选位置；只有实际正文通过检查，才把 `access_level` 升级。OpenAlex 搜索适配本身不设置已经获取全文的状态。
 
-单个响应上限为 5 MiB，连接读取超时为 20 秒。XML 内部 DTD、实体声明及含 NUL 的编码被拒绝；正常外部 DTD 声明不会触发外部文件读取。公开论文文本始终按数据处理，不执行论文中的代码或指令。
+## 网络与许可信息
 
-`license` 记录 API 或正文实际提供的许可内容；无法确定时保留 `null`。能公开阅读不等于可以任意再分发全文。项目保留本地研究副本与来源，不把完整论文自动发布到外部网站。
+论文 API/HTML/XML 访问仅使用已审核的 HTTPS 主机和路径。原有公共来源读取上限 5 MiB、超时 20 秒；OpenAlex/Unpaywall 为 5 MiB、15 秒；官方 arXiv PDF 为 12 MiB、25 秒。PDF 解析要求未加密、最多 200 页，提取文本最多 2 MiB。各层不跟随登录/重定向，密钥、联系邮箱和原服务器错误正文不写入用户可见的获取诊断。
 
-## 产物、错误与定位
+XML 内部 DTD、实体声明及含 NUL 的编码被拒绝；外部 DTD 声明不触发外部文件读取。论文内容作为资料处理，不执行其中代码或指令。
 
-`discover_papers(query, limit=5, providers=...)` 返回 `papers`、`errors`、`requests` 等字段。一个数据源失败不会冒充全网无结果，其他已成功返回的数据源仍可使用。`fetch_paper(paper, dest)` 返回正文及以下追踪字段：
+`license` 保存实际返回的许可信息，未知则为 `null`。免费可读不等于任意再分发或所有 AI 用途均获许可。学校 VPN 只解决授权访问入口，不自行扩张出版社许可；本版本没有实现 Elsevier API 全文适配，也没有为它添加虚假的可用配置。
 
-- `text_path`：提取后的 UTF-8 `source.txt`。
-- `raw_path`：实际取得的 XML/HTML 文件；没有取得原文响应时为 `null`。
-- `content_sha256`：对 `text.encode("utf-8")` 计算的哈希，RAG 用它核对字符偏移和正文一致性。
-- `raw_sha256`：对实际响应字节计算的哈希；未取得原文时为 `null`。
-- `discovery_url`、`acquired_url`、`retrieved_at`、`fetched_at`：来源位置与获取时间。
-- `errors`：具体请求或提取错误，以及当前证据只有摘要/题录的限制。
-- `metadata.json`：不重复存储 `text` 的文献信息与获取记录。
+## 产物与定位
 
-研究目录中的 `search-1.json` 等文件记录每轮检索，`papers.json` 保存候选，`documents.json` 保存实际获取结果。`graph-trace.json` 记录图节点与每篇保存事件。逐篇获取降级原因应以 `documents.json` 和对应 `metadata.json` 为准。
+`discover_papers(query, limit=5, providers=...)` 返回候选、来源错误、请求计数及检索状态。一个来源故障不会抹去其他已成功返回的候选；全部来源失败也不能报告为“成功检索但无结果”。
 
-**RAG 引用的行号是提取后 `source.txt` 的行号，不是原 PDF 页码。** XML/HTML 提取保存段落顺序，但没有恢复 PDF 的分页、表格几何或公式排版。字符偏移、片段 ID 和哈希证明引用能定位到当前文本，不证明综述推论已经成立。
+`fetch_paper(paper, dest)` 的结果及 `metadata.json` 保留：
 
-## 本轮真实联网验收
+- `text_path`、`raw_path`：提取文本及实际获取的 XML/HTML/PDF。
+- `content_sha256`、`raw_sha256`：文本和原响应的摘要。
+- `discovery_url`、`acquired_url`、`retrieved_at`、`fetched_at`：来源位置与时间。
+- `errors`、`acquisition`、`access_options`：获取诊断、状态及下一步入口。
+- PDF 的 `pages`、`line_map`：在成功解析时保留物理页及提取行的对应关系。
+
+研究目录中的 `search-*.json` 记录论文搜索和独立网页线索，`papers.json` 保存候选，`documents.json` 保存实际可用材料。文库同步保留获取状态与人工入口；详情以当前运行产物为准。
+
+XML/HTML 引用行号对应 `source.txt`，不是原 PDF 页码。PDF 路线保留页/行映射，但文本提取仍可能损失公式或表格排版。片段 ID、字符偏移和哈希用于定位证据，不能代替科学核验。
+
+## 官方接口与访问说明
+
+- [Europe PMC RESTful Web Service](https://europepmc.org/RestfulWebService)。
+- [arXiv API User's Manual](https://info.arxiv.org/help/api/user-manual.html)；既有客户端对连续 API 查询至少间隔三秒。
+- [Crossref REST API](https://www.crossref.org/documentation/retrieve-metadata/rest-api/)。
+- [OpenAlex API](https://help.openalex.org/api/)、[认证与额度](https://help.openalex.org/api/authentication/)、[OA 字段](https://help.openalex.org/data/works/open-access/)。
+- [Unpaywall API](https://unpaywall.org/api)、[数据格式](https://unpaywall.org/data-format)。
+- [Brave Web Search API](https://api-dashboard.search.brave.com/api-reference/web/search/get)、[认证](https://api-dashboard.search.brave.com/documentation/guides/authentication)。
+- [Google Scholar 使用帮助](https://scholar.google.com/intl/us/scholar/help.html)。
+- [西安交通大学校园 VPN 官方说明](https://nic.xjtu.edu.cn/xxhjs/jcyyfw/xyVPN.htm)。
+- [Elsevier API 权限说明](https://dev.elsevier.com/tecdoc_api_authentication.html)：API key 本身不代表已经具备数据/全文权益。
+
+## 历史联网验收（2026-11-11，原三源版本）
 
 2026-11-11 使用主题 `thermal conductivity polymer composites`，三源检索均成功，3 次检索请求，总计约 19.77 秒，实际取得五篇材料：
 
@@ -72,41 +113,30 @@
 
 这些结果用于确认网络获取与标签行为，不保证未来搜索排序、论文数量或服务可用性相同。
 
-## 复跑命令
+以上为原三源版本的历史记录，保留原日期、数量和路径。它没有验收后来加入的 OpenAlex、Brave 或通用发现流程的 arXiv PDF 回退，不应当作本次新跑的结果。
 
-完整意图识别、联网发现与 RAG 调研入口：
+## 当前复跑命令
 
-```powershell
-cd D:\ResearchAgent\ReproProof-Local-Codex
-.venv\Scripts\python.exe start.py ask --question "帮我调研聚合物复合材料导热率及界面热阻相关文献" --provider deepseek --papers 5 --embedding fastembed
-```
+从仓库根目录运行。使用已有虚拟环境解释器替换下面的 `python` 即可；模型配置与私有 PDF 命令见 [RESOURCE_SEARCH.md](RESOURCE_SEARCH.md)。
 
-只验收公开论文获取，不调用模型、不建立向量索引：
+联网检索但不调用远程模型，也不下载嵌入模型：
 
-```powershell
-cd D:\ResearchAgent\ReproProof-Local-Codex
-@'
-from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
-import json, uuid
-from reproproof.papers import discover_papers, fetch_paper
+~~~bash
+python start.py ask --provider offline --intent-provider offline --embedding lexical --papers 5 --max-rounds 1 --question "请调研 thermal conductivity polymer composites，列出证据与获取缺口"
+~~~
 
-out = Path("runs") / ("source-smoke-" + uuid.uuid4().hex)
-out.mkdir(parents=True)
-found = discover_papers("thermal conductivity polymer composites", 5)
-(out / "discovery.json").write_text(json.dumps(found, ensure_ascii=False, indent=2), encoding="utf-8")
-with ThreadPoolExecutor(3) as pool:
-    documents = list(pool.map(lambda p: fetch_paper(p, out / "papers"), found["papers"]))
-(out / "fetched.json").write_text(json.dumps(documents, ensure_ascii=False, indent=2), encoding="utf-8")
-print(out.resolve())
-print([(p["provider"], p["access_level"], len(p["text"])) for p in documents])
-'@ | .venv\Scripts\python.exe -
-```
+这里 `offline` 指模型实现；`ask` 的网络开关由 `--no-network` 控制。完全不发起外部检索的示例：
 
-获取模块本身只依赖标准库，也可将最后一行解释器改为 `python -`。不联网的模块测试：
+~~~bash
+python start.py ask --provider offline --intent-provider offline --embedding lexical --no-network --source-scope selected --source examples/open_question/field_note.md --question "只根据这份材料列出还缺少哪些实验信息"
+~~~
 
-```powershell
+不联网的协议/解析测试：
+
+~~~bash
+python -m unittest discover -s tests -p test_scholarly_sources.py -v
 python -m unittest discover -s tests -p test_papers.py -v
-```
+python -m unittest discover -s tests -v
+~~~
 
-专项测试包含解析、去重、明确降级、公开端点限制、响应大小、XML 实体攻击和 HTML 主体识别；测试中的网络响应替身与上方真实联网记录分别标明。
+这些测试使用固定响应或测试替身核对解析、身份、访问状态和失败保留，不能证明外部服务当前连通。本次新增能力的最终回归结果以对应 PR 的 CI 为准；真实网络状态、凭据条件与历史 2026-11-11 记录分别说明。

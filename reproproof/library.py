@@ -27,6 +27,10 @@ ACCESS = {"metadata": 0, "abstract": 1, "fulltext": 2}
 READING = {"unread", "reading", "reviewed"}
 ID = re.compile(r"lib_[a-f0-9]{24}\Z")
 SHA = re.compile(r"[a-f0-9]{64}\Z")
+_SELECTED_BODY_FIELDS = (
+    "access_level", "local_text_path", "content_sha256", "provider", "url", "public",
+    "license", "version", "acquisition", "raw_path", "raw_sha256", "acquired_url",
+)
 KNOWN_FIELDS = {
     "id", "title", "authors", "year", "doi", "url", "provider", "abstract", "fulltext_url",
     "access_level", "license", "arxiv_id", "pmcid", "is_open_access", "discovery_url", "retrieved_at",
@@ -35,6 +39,8 @@ KNOWN_FIELDS = {
     "tags", "notes", "reading_status", "collection", "collections", "provenance", "page_map",
     "publication_metadata_verified", "created_at", "updated_at",
     "public", "pages", "line_map",
+    "openalex_id", "oa_locations", "oa_status", "version", "venue", "cited_by_count",
+    "acquisition", "access_options", "identity_conflict",
 }
 
 
@@ -88,6 +94,51 @@ def _arxiv(value):
     return re.sub(r"v\d+$", "", value)
 
 
+def _pmcid(value):
+    value = _text(value, "pmcid", 100, optional=True)
+    if value and not re.fullmatch(r"PMC\d+", value, re.I):
+        raise LibraryError("invalid PMC identifier")
+    return value.upper() if value else None
+
+
+def _identity_conflict(previous, incoming):
+    """A match on one identifier never overrides another known identifier."""
+    from .papers import _publication_identifiers
+
+    for field, normalize in (("doi", _doi), ("arxiv_id", _arxiv), ("pmcid", _pmcid)):
+        left, right = normalize(previous.get(field)), normalize(incoming.get(field))
+        if left and right and left.casefold() != right.casefold():
+            # Reuse discovery's narrowly validated arXiv DOI vN equivalence.
+            # This comparison never rewrites a stored DOI or selected copy.
+            if field == "doi" and _publication_identifiers({"doi": left}) == _publication_identifiers({"doi": right}):
+                continue
+            return True
+    return False
+
+
+def _discovery_history(paper, provider):
+    """Retain bounded source identities, never import their body assertions."""
+    entries = paper.get("provenance", [])
+    if not isinstance(entries, list) or len(entries) > 100:
+        raise LibraryError("discovery provenance must be a bounded list")
+    result = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise LibraryError("discovery provenance entries must be objects")
+        source = {"provider": _text(entry.get("provider") or provider, "source provider", 100),
+                  "source_id": _text(entry.get("source_id") or entry.get("id"), "source id", 600, optional=True),
+                  "url": _url(entry.get("url")), "access_level": "metadata", "identity_conflict": True}
+        for field, normalize in (("doi", _doi), ("arxiv_id", _arxiv), ("pmcid", _pmcid)):
+            value = normalize(entry.get(field))
+            if value:
+                # Matching uses the base arXiv ID; source history retains the
+                # validated original version label rather than erasing it.
+                source[field] = entry[field].strip() if field == "arxiv_id" else value
+        if any(source.get(key) for key in ("source_id", "url", "doi", "arxiv_id", "pmcid")) and source not in result:
+            result.append(source)
+    return result
+
+
 def _url(value):
     value = _text(value, "url", 4096, optional=True)
     if not value:
@@ -112,6 +163,105 @@ def _identifier(value):
     return value
 
 
+def _resource_details(paper, level):
+    """Validate additive discovery/acquisition metadata before JSON persistence."""
+    from .scholarly_sources import _safe_location_url
+
+    result = {}
+    if "identity_conflict" in paper:
+        if type(paper["identity_conflict"]) is not bool:
+            raise LibraryError("identity_conflict must be boolean")
+        result["identity_conflict"] = paper["identity_conflict"]
+    if "pmcid" in paper:
+        # Already an accepted input field; retain it in optional JSON, without
+        # changing schema-v1 columns or inferring identity from arbitrary URLs.
+        result["pmcid"] = _pmcid(paper["pmcid"])
+    for key, maximum in (("openalex_id", 200), ("oa_status", 100), ("version", 100), ("venue", 500)):
+        if key in paper:
+            result[key] = _text(paper[key], key, maximum, optional=True)
+    if level != "fulltext" and "version" in result:
+        # Candidate versions remain in oa_locations; this field describes only
+        # the selected body, never an unacquired publisher manifestation.
+        result["version"] = None
+    for key in ("raw_path", "raw_sha256", "acquired_url"):
+        if key not in paper:
+            continue
+        value = paper[key]
+        if key == "raw_path" and isinstance(value, Path):
+            value = str(value)
+        value = _text(value, key, 4096 if key != "raw_sha256" else 64, optional=True)
+        if key == "raw_sha256" and value and not SHA.fullmatch(value):
+            raise LibraryError("raw_sha256 must be a SHA-256 hexadecimal digest")
+        if key == "acquired_url" and value:
+            value = _safe_location_url(value)
+            if not value:
+                raise LibraryError("acquired_url requires a public HTTPS URL without credentials")
+        result[key] = value if level == "fulltext" else None
+    if "cited_by_count" in paper:
+        count = paper["cited_by_count"]
+        if count is not None and (type(count) is not int or not 0 <= count < 2 ** 63):
+            raise LibraryError("cited_by_count must be a nonnegative integer or null")
+        result["cited_by_count"] = count
+    for key, allowed, maximum in (
+            ("oa_locations", {"url", "format", "provider", "version", "license"}, 20),
+            ("access_options", {"url", "label", "kind", "requires_auth"}, 24)):
+        if key not in paper:
+            continue
+        items = paper[key]
+        if not isinstance(items, list) or len(items) > maximum:
+            raise LibraryError(key + " must be a bounded list")
+        normalized = []
+        for item in items:
+            if not isinstance(item, dict) or set(item) - allowed:
+                raise LibraryError("unsupported " + key + " fields")
+            url = _safe_location_url(item.get("url"))
+            if not url:
+                raise LibraryError(key + " requires a public HTTPS URL without credentials")
+            value = {"url": url}
+            for field in allowed - {"url", "requires_auth"}:
+                if field in item:
+                    value[field] = _text(item[field], field, 500 if field == "license" else 200, optional=True)
+            if key == "access_options":
+                if type(item.get("requires_auth")) is not bool:
+                    raise LibraryError("requires_auth must be boolean")
+                value["requires_auth"] = item["requires_auth"]
+            normalized.append(value)
+        result[key] = normalized
+    if "acquisition" in paper:
+        acquisition = paper["acquisition"]
+        if (not isinstance(acquisition, dict)
+                or set(acquisition) - {"status", "route", "attempts", "verified_format", "reason"}):
+            raise LibraryError("unsupported acquisition fields")
+        status = acquisition.get("status")
+        if not isinstance(status, str) or status not in {"fulltext_acquired", "abstract_only", "metadata_only", "access_failed"}:
+            raise LibraryError("invalid acquisition status")
+        if status == "fulltext_acquired" and level != "fulltext":
+            raise LibraryError("fulltext acquisition requires fulltext evidence")
+        if level == "fulltext" and status != "fulltext_acquired":
+            raise LibraryError("fulltext evidence conflicts with the acquisition status")
+        normalized = {"status": status}
+        for field in ("route", "verified_format", "reason"):
+            if field in acquisition:
+                normalized[field] = _text(acquisition[field], field, 2000, optional=True)
+        attempts = acquisition.get("attempts", [])
+        if not isinstance(attempts, list) or len(attempts) > 40:
+            raise LibraryError("acquisition attempts must be a bounded list")
+        normalized["attempts"] = []
+        for attempt in attempts:
+            if (not isinstance(attempt, dict)
+                    or set(attempt) - {"provider", "status", "message", "http_status"}):
+                raise LibraryError("unsupported acquisition attempt fields")
+            item = {key: _text(attempt.get(key), key, 2000) for key in ("provider", "status", "message")}
+            if "http_status" in attempt:
+                code = attempt["http_status"]
+                if type(code) is not int or not 100 <= code <= 599:
+                    raise LibraryError("invalid HTTP status")
+                item["http_status"] = code
+            normalized["attempts"].append(item)
+        result["acquisition"] = normalized
+    return result
+
+
 def _normalize(paper):
     if not isinstance(paper, dict) or set(paper) - KNOWN_FIELDS:
         raise LibraryError("paper must contain only supported literature fields")
@@ -119,7 +269,7 @@ def _normalize(paper):
     provider = _text(paper.get("provider") or "user_supplied", "provider", 100)
     local = provider in {"local_file", "local_document"} or paper.get("metadata_origin") == "local_document"
     origin = "local_document" if local else "publication_metadata"
-    public = paper.get("public", provider in {"arxiv", "europepmc", "crossref"} and not local)
+    public = paper.get("public", provider in {"arxiv", "europepmc", "crossref", "openalex"} and not local)
     if type(public) is not bool:
         raise LibraryError("public must be boolean")
     authors = paper.get("authors") or []
@@ -157,21 +307,38 @@ def _normalize(paper):
     if level == "abstract" and source_text is None and abstract and not path:
         digest = hashlib.sha256(abstract.encode("utf-8")).hexdigest()
     license_value = _text(paper.get("license"), "license", 10000, optional=True)
+    if level != "fulltext":
+        license_value = None
     source_id = _text(paper.get("id"), "source id", 600, optional=True)
     tags = _tags(paper.get("tags", []))
     notes = _text(paper.get("notes", ""), "notes", MAX_NOTES, optional=True) or ""
     reading = paper.get("reading_status", "unread")
     if not isinstance(reading, str) or reading not in READING:
         raise LibraryError("invalid reading status")
+    resources = _resource_details(paper, level)
     provenance = {"provider": provider, "source_id": source_id, "url": url, "access_level": level,
                   "content_sha256": digest, "local_text_path": path, "license": license_value, "public": public,
-                  "original_source_path": _text(paper.get("local_source_path") or paper.get("raw_path"), "source path", 4096, optional=True),
+                  "original_source_path": _text(paper.get("local_source_path") or resources.get("raw_path"), "source path", 4096, optional=True),
                   "fetched_at": _text(paper.get("fetched_at") or paper.get("retrieved_at"), "acquisition time", 100, optional=True)}
     record = {"title": title, "authors": authors, "year": year, "doi": doi, "arxiv_id": arxiv,
               "url": url, "provider": provider, "access_level": level, "license": license_value,
               "abstract": abstract, "local_text_path": path, "content_sha256": digest,
               "metadata_origin": origin, "publication_metadata_verified": False, "public": public,
               "tags": tags, "notes": notes, "reading_status": reading, "provenance": [provenance]}
+    record.update(resources)
+    if "identity_conflict" in resources:
+        provenance["identity_conflict"] = resources["identity_conflict"]
+        if resources["identity_conflict"]:
+            record["provenance"].extend(_discovery_history(paper, provider))
+            if len(record["provenance"]) > 100:
+                raise LibraryError("paper provenance exceeds 100 entries")
+    if resources.get("acquisition"):
+        provenance["acquisition"] = resources["acquisition"]
+    if resources.get("version"):
+        provenance["version"] = resources["version"]
+    for field in ("raw_path", "raw_sha256", "acquired_url", "pmcid"):
+        if resources.get(field):
+            provenance[field] = resources[field]
     if doi:
         identity = "doi:" + doi
     elif arxiv:
@@ -188,18 +355,35 @@ def _normalize(paper):
     return record, identity
 
 
+def _clear_unacquired_copy_metadata(record):
+    """Normalize a non-fulltext view without changing evidence or its history.
+
+    Old schema-v1 JSON may predate copy-field validation. Read projections use
+    this only on decoded data; it never migrates or writes a stored row.
+    """
+    if record.get("access_level") != "fulltext":
+        for field in ("version", "license", "raw_path", "raw_sha256", "acquired_url",
+                      "fulltext_url", "pages", "line_map", "page_map", "extraction_note"):
+            if field in record:
+                record[field] = None
+    return record
+
+
 def _merge(previous, incoming):
     merged = dict(previous)
     rank_old, rank_new = ACCESS[previous["access_level"]], ACCESS[incoming["access_level"]]
-    for field in ("doi", "arxiv_id", "authors", "year", "url", "license", "abstract"):
+    for field in ("doi", "arxiv_id", "pmcid", "authors", "year", "abstract"):
         if not merged.get(field) and incoming.get(field):
             merged[field] = incoming[field]
     if rank_new > rank_old or rank_new == rank_old and incoming.get("local_text_path") and not previous.get("local_text_path"):
-        for field in ("access_level", "local_text_path", "content_sha256", "provider", "url", "license", "public"):
-            if field == "public":
+        # Source, digest, availability and copy metadata form one selection.
+        # Missing metadata on the winning body stays unknown; borrowing it from
+        # another manifestation would mislabel this exact text and its license.
+        for field in _SELECTED_BODY_FIELDS:
+            if field in incoming:
                 merged[field] = incoming[field]
-                continue
-            merged[field] = incoming[field] or merged.get(field)
+            else:
+                merged.pop(field, None)
     if previous["metadata_origin"] == "local_document" and incoming["metadata_origin"] == "publication_metadata":
         merged["metadata_origin"] = "publication_metadata"
         merged["title"] = incoming["title"]
@@ -212,7 +396,17 @@ def _merge(previous, incoming):
     if len(provenance) > 100:
         raise LibraryError("paper provenance exceeds 100 entries")
     merged["provenance"] = provenance
-    return merged
+    if "identity_conflict" in incoming:
+        # Later metadata cannot silently clear an unresolved discovery warning.
+        merged["identity_conflict"] = bool(previous.get("identity_conflict") or incoming["identity_conflict"])
+    for field in ("openalex_id", "oa_status", "venue", "cited_by_count"):
+        if merged.get(field) is None and field in incoming:
+            merged[field] = incoming[field]
+    for field, maximum in (("oa_locations", 20), ("access_options", 24)):
+        entries = {v["url"]: v for v in previous.get(field, []) + incoming.get(field, [])}
+        if entries:
+            merged[field] = list(entries.values())[:maximum]
+    return _clear_unacquired_copy_metadata(merged)
 
 
 class LiteratureLibrary:
@@ -256,7 +450,7 @@ class LiteratureLibrary:
 
     @staticmethod
     def _record(db, row):
-        value = json.loads(row["data_json"])
+        value = _clear_unacquired_copy_metadata(json.loads(row["data_json"]))
         collections = [r[0] for r in db.execute("SELECT name FROM collections WHERE paper_id=? ORDER BY name", (row["id"],))]
         return {**value, "public": value.get("public", False), "text_path": value.get("local_text_path"), "id": row["id"], "collections": collections, "collection": collections[0] if collections else None,
                 "created_at": row["created_at"], "updated_at": row["updated_at"]}
@@ -306,12 +500,14 @@ class LiteratureLibrary:
                 existing = next(iter(matches.values()), None)
                 if existing is None and incoming["metadata_origin"] != "local_document" and incoming["year"] is not None:
                     weak = db.execute("SELECT * FROM papers WHERE title_key=? AND year=?", (_title_key(incoming["title"]), incoming["year"])).fetchall()
-                    compatible = [r for r in weak if not any(r[k] and incoming[k] and r[k] != incoming[k] for k in ("doi", "arxiv_id"))]
+                    compatible = [r for r in weak if not _identity_conflict(json.loads(r["data_json"]), incoming)]
                     if len(compatible) == 1:
                         existing = compatible[0]
                 stamp = _now()
                 if existing:
                     old = json.loads(existing["data_json"])
+                    if _identity_conflict(old, incoming):
+                        raise LibraryError("conflicting publication identifiers; manual resolution is required")
                     merged = _merge(old, incoming)
                     pid = existing["id"]
                     has_collection = db.execute("SELECT 1 FROM collections WHERE paper_id=? AND name=?", (pid, collection)).fetchone()

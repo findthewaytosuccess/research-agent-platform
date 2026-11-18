@@ -393,6 +393,8 @@ async function loadCatalog() {
   state.catalog = await api('/api/catalog'); fillFiles('sources', state.catalog.sources || []); fillFiles('cases', state.catalog.cases || []);
   $('model-status').textContent = state.catalog.deepseek_available ? 'DeepSeek 服务端密钥已配置。' : '未配置 DeepSeek 密钥；自动模式将使用离线基线。';
   $('jev-status').textContent = state.catalog.jev_available ? 'Jev 服务端密钥已配置。' : 'Jev 尚未配置单独的 TypeSafe 密钥。';
+  const resources = state.catalog.resource_search || {};
+  $('resource-search-status').textContent = '学术来源：' + (resources.academic_providers || []).join('、') + '。' + (resources.web_search_configured ? '网页检索已配置。' : '网页检索服务尚未配置，学术检索仍可使用。') + ' 学校订阅通过浏览器访问，再导入论文。';
 }
 function updateModel() { const names = { auto: '自动选择模型', deepseek: 'DeepSeek', local: '本地模型', offline: '离线研究' }; $('provider-display').textContent = names[$('provider').value]; }
 function renderEvidence() {
@@ -410,6 +412,7 @@ function renderEvidence() {
 
 const evidenceLevels = { fulltext: '全文', abstract: '摘要', metadata: '题录' };
 const readingLevels = { unread: '未读', reading: '阅读中', reviewed: '已读' };
+const acquisitionLevels = { fulltext_acquired: '已验证正文', abstract_only: '当前仅有摘要', metadata_only: '当前仅有题录', access_failed: '全文获取暂未成功' };
 async function loadLibrary() {
   const sequence = ++state.librarySeq;
   const selected = $('library-collection').value;
@@ -472,7 +475,21 @@ function renderLibrary() {
     actions.append(reproduce);
     const href = safeLink(paper.url);
     if (href) { const source = el('a', '', '原始来源'); source.href = href; source.target = '_blank'; source.rel = 'noopener noreferrer'; source.append(icon('external')); actions.append(source); }
+    if (paper.acquisition) {
+      card.append(el('p', 'field-help', acquisitionLevels[paper.acquisition.status] || '获取状态待核实'));
+      if (paper.acquisition.reason) card.append(el('p', 'field-help', paper.acquisition.reason));
+    }
+    for (const option of (paper.access_options || []).slice(0, 24)) {
+      const accessHref = safeLink(option.url);
+      if (!accessHref) continue;
+      const link = el('a', '', option.label || '访问资源');
+      link.href = accessHref; link.target = '_blank'; link.rel = 'noopener noreferrer';
+      link.append(icon('external')); actions.append(link);
+    }
     card.append(actions);
+    if (paper.access_level !== 'fulltext' && (paper.access_options || []).some(option => option.requires_auth)) {
+      card.append(el('p', 'field-help', '学校入口需在浏览器确认登录与订阅权限；取得论文后可通过附件导入，并使用本地或离线模型阅读。'));
+    }
     const details = el('details', 'library-edit'); details.append(el('summary', '', '阅读标记与研究笔记'));
     const tags = el('input'); tags.type = 'text'; tags.maxLength = 2400; tags.value = (paper.tags || []).join(', '); tags.placeholder = '用逗号分隔，例如：待复现, 对照组';
     const reading = el('select');

@@ -1,7 +1,7 @@
 """Bounded public-paper discovery and acquisition, with explicit evidence levels.
 
-Only reviewed public API domains are fetched. No credentials, arbitrary URL
-fetching, paywall access, publisher scraping or generated full text is involved.
+Only reviewed public API domains are fetched. Optional source credentials stay
+in their own API adapter. Publisher and institutional links are manual handoffs.
 """
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -19,14 +19,17 @@ import xml.etree.ElementTree as ET
 
 MAX_BYTES = 5 * 1024 * 1024
 TIMEOUT = 20
-PROVIDERS = ("europepmc", "arxiv", "crossref")
+PROVIDERS = ("europepmc", "arxiv", "crossref", "openalex")
 PMC_ROOT = "https://www.ebi.ac.uk/europepmc/webservices/rest/"
 _arxiv_lock = threading.Lock()
 _last_arxiv = 0.0
 
 
 class PaperError(ValueError):
-    pass
+    def __init__(self, message, status="access_failed", http_status=None):
+        super().__init__(message)
+        self.status = status
+        self.http_status = http_status
 
 
 class NoRedirect(request.HTTPRedirectHandler):
@@ -66,9 +69,12 @@ def _read_url(url):
                 raise PaperError("Response exceeds the 5 MiB acquisition budget")
             body = response.read(MAX_BYTES + 1)
     except error.HTTPError as exc:
-        raise PaperError(f"Public source returned HTTP {exc.code}; no redirect or login followed") from None
+        code = exc.code
+        exc.close()
+        status = {401: "auth_required", 403: "access_denied", 404: "not_found", 429: "rate_limited"}.get(code, "access_failed")
+        raise PaperError(f"Public source returned HTTP {code}; no redirect or login followed", status, code) from None
     except (error.URLError, OSError):
-        raise PaperError("Public source connection failed or timed out") from None
+        raise PaperError("Public source connection failed or timed out", "connection_error") from None
     if len(body) > MAX_BYTES:
         raise PaperError("Response exceeds the 5 MiB acquisition budget")
     return body
@@ -139,7 +145,7 @@ def _paper(provider, title, authors, year, doi, url, abstract, **extra):
             "year": int(year) if str(year).isdigit() else None,
             "doi": doi, "url": url, "provider": provider, "abstract": abstract,
             "fulltext_url": None, "access_level": "abstract" if abstract else "metadata",
-            "license": None, **extra}
+            "license": None, "public": True, **extra}
 
 
 def parse_europepmc(data):
@@ -215,6 +221,10 @@ def _publication_identifiers(paper):
     """Stable scholarly identifiers only. Version suffixes identify manifestations."""
     result = set()
     doi = _doi(re.sub(r"^doi:\s*", "", str(paper.get("doi") or paper.get("url") or ""), flags=re.I))
+    # arXiv DOI version suffixes, like arxiv_id suffixes, identify copies of
+    # the same base publication rather than conflicting publication IDs.
+    if doi and re.fullmatch(r"10\.48550/arxiv\.(?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z]{2})?/\d{7})(?:v\d+)?", doi):
+        doi = re.sub(r"v\d+$", "", doi)
     if doi:
         result.add(("doi", doi))
     arxiv = _clean(paper.get("arxiv_id")).lower()
@@ -281,7 +291,7 @@ def _conflicting_ids(left, right):
 def same_publication(left, right):
     """Positive identity evidence. False also covers unresolved metadata."""
     first, second = _publication_identifiers(left), _publication_identifiers(right)
-    return bool(first & second) or (not _conflicting_ids(first, second) and _matching_metadata(left, right))
+    return not _conflicting_ids(first, second) and (bool(first & second) or _matching_metadata(left, right))
 
 
 def _components(items, related):
@@ -302,13 +312,23 @@ def _components(items, related):
 def deduplicate(papers, query=""):
     papers = list(papers)
     ids = [_publication_identifiers(p) for p in papers]
-    # First merge authoritative aliases transitively (e.g. arXiv -> article DOI -> PMC).
-    hard_groups = _components(range(len(papers)), lambda i, j: bool(ids[i] & ids[j]))
+    # A shared identifier cannot overrule another conflicting identifier.
+    # Check the whole component: pairwise-compatible bridges can still connect
+    # contradictory endpoints. Keep every source in that ambiguous component
+    # independent, including during the later metadata-only matching phase.
+    hard_groups, conflicted = [], set()
+    for group in _components(range(len(papers)), lambda i, j: bool(ids[i] & ids[j])):
+        if any(_conflicting_ids(ids[i], ids[j]) for n, i in enumerate(group) for j in group[n + 1:]):
+            conflicted.update(group)
+            hard_groups.extend([i] for i in sorted(group))
+        else:
+            hard_groups.append(group)
     group_ids = [set().union(*(ids[i] for i in g)) for g in hard_groups]
 
     def compatible(i, j):
-        return not _conflicting_ids(group_ids[i], group_ids[j]) and any(
-            _matching_metadata(papers[a], papers[b]) for a in hard_groups[i] for b in hard_groups[j])
+        return (not any(k in conflicted for k in hard_groups[i] + hard_groups[j])
+                and not _conflicting_ids(group_ids[i], group_ids[j]) and any(
+            _matching_metadata(papers[a], papers[b]) for a in hard_groups[i] for b in hard_groups[j]))
 
     clusters = []
     for component in _components(range(len(hard_groups)), compatible):
@@ -328,12 +348,33 @@ def deduplicate(papers, query=""):
     for cluster in clusters:
         records = [papers[i] for i in sorted(cluster)]
         chosen = dict(max(records, key=availability))
+        if cluster[0] in conflicted:
+            # DOI-derived source IDs may collide for these independent records.
+            # Bind the candidate ID to its complete source identity so Agent/RAG
+            # dictionaries cannot silently discard another conflicting source.
+            source = {k: chosen.get(k) for k in ("id", "provider", "doi", "arxiv_id", "pmcid", "url", "year")}
+            identity = json.dumps([{k: v for k, v in source.items() if k != "id"},
+                                   sorted(ids[cluster[0]])], sort_keys=True)
+            chosen["id"] = "paper-" + hashlib.sha256(identity.encode()).hexdigest()[:24]
+            chosen["identity_conflict"] = True
+            chosen["provenance"] = list(chosen.get("provenance") or [])
+            if source["id"] != chosen["id"] and source not in chosen["provenance"]:
+                chosen["provenance"].append(source)
         if len(records) > 1:
             dois = {value for i in cluster for kind, value in ids[i] if kind == "doi"}
             if not chosen.get("doi") and len(dois) == 1:
                 chosen["doi"] = next(iter(dois))
             chosen["provenance"] = [{k: p.get(k) for k in ("id", "provider", "doi", "arxiv_id", "pmcid", "url", "year")}
                                     for p in records]
+        # Preserve alternate OA links when another source wins the display record.
+        # Links do not upgrade the actual evidence level.
+        locations = {}
+        for record in records:
+            for location in record.get("oa_locations", []):
+                if isinstance(location, dict) and isinstance(location.get("url"), str):
+                    locations.setdefault(location["url"], location)
+        if locations:
+            chosen["oa_locations"] = list(locations.values())[:20]
         unique.append(chosen)
 
     wanted = _terms(query)
@@ -354,9 +395,14 @@ def _search_one(provider, query, limit):
         q = " AND ".join('all:"' + word + '"' for word in terms[:20])
         url = "https://export.arxiv.org/api/query?" + parse.urlencode({"search_query": q, "start": 0, "max_results": limit, "sortBy": "relevance"})
         papers = parse_arxiv(_read_url(url))
-    else:
+    elif provider == "crossref":
         url = "https://api.crossref.org/works?" + parse.urlencode({"query.bibliographic": query, "rows": limit})
         papers = parse_crossref(json.loads(_read_url(url)))
+    elif provider == "openalex":
+        from .scholarly_sources import search_openalex
+        return search_openalex(query, limit)
+    else:
+        raise PaperError("Unknown scholarly source", "invalid_request")
     for paper in papers:
         paper["discovery_url"] = url
         paper["retrieved_at"] = datetime.now(timezone.utc).isoformat()
@@ -371,15 +417,24 @@ def discover_papers(query: str, limit: int = 5, providers: tuple = PROVIDERS) ->
     if (not isinstance(providers, (tuple, list)) or not providers
             or any(p not in PROVIDERS for p in providers) or len(set(providers)) != len(providers)):
         raise PaperError("providers must be unique reviewed source names")
-    papers, errors = [], []
+    papers, errors, outcomes = [], [], []
     with ThreadPoolExecutor(max_workers=len(providers)) as pool:
         pending = [(name, pool.submit(_search_one, name, query.strip(), limit)) for name in providers]
         for name, future in pending:
             try:
-                papers.extend(future.result())
+                rows = future.result()
+                papers.extend(rows)
+                outcomes.append({"provider": name, "status": "ok" if rows else "no_results", "count": len(rows)})
             except (ValueError, TypeError, OSError, KeyError) as exc:
-                errors.append({"provider": name, "error": f"{type(exc).__name__}: {exc}"})
+                status = getattr(exc, "status", "source_unavailable")
+                detail = {"provider": name, "status": status, "error": f"{type(exc).__name__}: {exc}"}
+                if getattr(exc, "http_status", None) is not None:
+                    detail["http_status"] = exc.http_status
+                errors.append(detail)
+                outcomes.append({"provider": name, "status": status, "count": 0})
+    status = "partial" if errors and papers else "failed" if errors else "ok" if papers else "no_results"
     return {"papers": deduplicate(papers, query)[:limit], "errors": errors,
+            "status": status, "providers": outcomes,
             "requests": len(providers), "query": query.strip(),
             "note": "Search coverage is limited to the selected public databases; retrieval is not a systematic-review completeness guarantee."}
 
@@ -389,16 +444,17 @@ def _pmc_text(raw):
     body = article.find("body")
     if body is None:
         raise PaperError("PMC XML has no article body; cannot label it fulltext")
-    lines = []
+    lines, body_lines = [], []
     for element in article.findall("./front/article-meta/title-group/article-title") + article.findall("./front/article-meta/abstract"):
         lines.append(_clean("".join(element.itertext())))
     for element in body.iter():
         if element.tag in {"title", "p", "table"}:
             text = _clean("".join(element.itertext()))
             if text:
-                lines.append(text)
-    if len(" ".join(lines)) < 100:
+                body_lines.append(text)
+    if len(" ".join(body_lines)) < 100:
         raise PaperError("PMC body is too short to establish successful full-text extraction")
+    lines.extend(body_lines)
     license_node = article.find("./front/article-meta/permissions/license")
     license_value = None
     if license_node is not None:
@@ -406,7 +462,7 @@ def _pmc_text(raw):
     return "\n".join(lines), license_value
 
 
-def fetch_paper(paper: dict, dest: Path) -> dict:
+def _fetch_provider_paper(paper: dict, dest: Path) -> dict:
     if not isinstance(paper, dict) or paper.get("provider") not in PROVIDERS or not isinstance(paper.get("id"), str):
         raise PaperError("fetch_paper requires a normalized paper from a reviewed provider")
     dest = Path(dest).resolve()
@@ -451,12 +507,19 @@ def fetch_paper(paper: dict, dest: Path) -> dict:
     if level != "fulltext":
         errors.append("Full text was not acquired; evidence is limited to " + level + ".")
     text_path = folder / "source.txt"
-    text_path.write_text(text, encoding="utf-8", newline="\n")
     result.update({"text": text, "raw_path": str(raw_path) if raw_path else None, "raw_sha256": raw_sha256,
                    "text_path": str(text_path), "content_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
                    "access_level": level, "errors": errors, "requests": requests_used,
                    "fetched_at": datetime.now(timezone.utc).isoformat(),
                    "acquired_url": target if level == "fulltext" else paper.get("discovery_url"),
                    "extraction_note": "XML/HTML text extraction preserves paragraph order, not original PDF page numbers or table layout."})
-    (folder / "metadata.json").write_text(json.dumps({k: v for k, v in result.items() if k != "text"}, ensure_ascii=False, indent=2), encoding="utf-8")
+    # This internal fetcher has not verified publication identity. The public
+    # acquire_paper wrapper alone publishes the final source.txt/metadata.json
+    # after verification or downgrade, including for supplemental candidates.
     return result
+
+
+def fetch_paper(paper: dict, dest: Path) -> dict:
+    """Acquire verified public text, then expose explicit manual access routes."""
+    from .paper_access import acquire_paper
+    return acquire_paper(paper, dest, legacy_fetch=_fetch_provider_paper)

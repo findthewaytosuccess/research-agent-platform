@@ -212,7 +212,7 @@ class RagStore:
             declared = paper.get("content_sha256")
             if declared and declared != digest:
                 raise ValueError("paper content_sha256 does not match the exact supplied text")
-            metadata = {k: paper.get(k) for k in ("title", "authors", "doi", "arxiv_id", "url", "provider", "year", "license", "raw_path", "text_path")}
+            metadata = {k: paper.get(k) for k in ("title", "authors", "doi", "arxiv_id", "url", "provider", "year", "license", "raw_path", "text_path", "public", "version")}
             if not isinstance(metadata["title"], str) or not metadata["title"].strip():
                 raise ValueError("paper title is required")
             # Only explicit metadata fields are retained; arbitrary payload fields are ignored.

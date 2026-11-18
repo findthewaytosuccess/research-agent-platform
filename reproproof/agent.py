@@ -24,6 +24,7 @@ class AgentState(TypedDict, total=False):
     mcp: dict
     intent: dict
     papers: list
+    web_search: dict
     pinned_ids: list
     tasks: list
     downloaded: list
@@ -298,11 +299,25 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
 
     def discover(state):
         from .papers import discover_papers
+        from .web_search import search_web
+        from concurrent.futures import ThreadPoolExecutor
         round_number = state.get("rounds", 0) + 1
         query = state["intent"].get("query") or task_question(state)
         if round_number > 1:
             query = " ".join(query.split()[:8] + (project_tasks.missing_facets(question,state.get("hits",[])) or ["methods","results","evidence"]))
-        found = discover_papers(query, paper_limit)
+        # Web leads share the explicit network gate; only acquired scholarly
+        # text enters the evidence index.
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            scholarly = pool.submit(discover_papers, query, paper_limit)
+            web_future = pool.submit(search_web, query, min(paper_limit, 5))
+            found = scholarly.result()
+            try:
+                web = web_future.result()
+            except ValueError:
+                web = {"status": "invalid_request", "results": [], "requests": 0,
+                       "errors": [{"provider": "brave", "status": "invalid_request",
+                                   "message": "网页检索词超出服务限制；学术检索结果仍然保留。"}]}
+        found = {**found, "web_search": web}
         # Put the new search's candidates first; an already-full old list must
         # not silently discard every result of the evidence-gap retry.
         merged = {p["id"]: p for p in found["papers"]}
@@ -311,7 +326,7 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
         records = list(merged.values())[:paper_limit]
         save(dest / f"search-{round_number}.json", {"query": query, **found})
         save(dest / "papers.json", records)
-        return {"papers": records, "rounds": round_number,
+        return {"papers": records, "rounds": round_number, "web_search": web,
                 "errors": state.get("errors", []) + [{"node": "discover", "error": str(e)} for e in found["errors"]]}
 
     def fetch(state):
@@ -322,6 +337,8 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
             if p["id"] in pinned_ids:
                 continue
             item = fetch_paper(p, dest / "papers")
+            if provider == "deepseek" and item.get("public") is False:
+                raise ValueError("取得的论文未标为公开来源，请使用 local/offline 处理；未发送正文。")
             downloaded.append(item)
             emit("fetch", "paper_saved", title=p["title"], access_level=item["access_level"])
         save(dest / "documents.json", downloaded)
@@ -427,6 +444,8 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
 
     def index(state):
         from .rag import RagStore
+        if provider == "deepseek" and any(p.get("public") is False for p in state.get("downloaded", [])):
+            raise ValueError("当前资料含非公开正文，请使用 local/offline；未发送正文。")
         with RagStore(database, embedding=embedding, cache_dir=ROOT / ".cache" / "embeddings") as store:
             stats = store.ingest(state.get("downloaded", []))
         save(dest / "index.json", {"database": str(database), **stats})
@@ -629,8 +648,13 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
                 if label in {"bibtex","markdown","csv","json"} and isinstance(path,str):
                     relative=Path(path).relative_to(dest).as_posix()
                     lines += [f"- [{label}]({relative})"]
+        from .resource_reporting import paper_access_lines, web_search_lines
+        lines += web_search_lines(state.get("web_search"))
+        if state.get("downloaded"):
+            lines += ["", "## 文献与全文获取", ""]
         for p in state.get("downloaded", []):
             lines += [f"- {p['title']} · {p.get('year', '')} · {p['access_level']} · {p.get('url', '')}"]
+            lines += paper_access_lines(p)
             lines += ["  - 获取限制：" + str(error) for error in p.get("errors", [])]
         synthesis = state.get("synthesis", {})
         docs=state.get("downloaded",[])

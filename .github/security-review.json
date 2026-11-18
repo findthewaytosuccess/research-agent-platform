@@ -43,6 +43,43 @@
         "ole_object_requires_review"
       ],
       "reason": "Registered publisher Word template with two static embedded objects (Word/Equation); original registry hash and static string scan retained; not executed."
+    },
+    {
+      "path": "tests/test_scholarly_sources.py",
+      "sha256": "ab9e6e8a388f661b777cf465292756a56e71be3cb916f81eab4b1fe36ebcfd62",
+      "allowed_rules": [
+        "private_network_address",
+        "credential_url",
+        "literal_credential_candidate"
+      ],
+      "reason": "Negative transport tests use synthetic credential/header sentinels and local/private URL literals to verify rejection before I/O; no real credentials or infrastructure are present. Reviewed only for this exact file hash."
+    },
+    {
+      "path": "tests/test_scholarly_sources.py",
+      "sha256": "38fb3be6e2269cfee49e55913b5812c8e2425d3dc46ec7fe6887993b8ad48e12",
+      "allowed_rules": [
+        "private_network_address",
+        "credential_url"
+      ],
+      "reason": "Negative transport fixture: synthetic credential URL and private-address literals are rejected before I/O. No real credentials or infrastructure are present. Reviewed only for this exact current file hash."
+    },
+    {
+      "path": "tests/test_web_search.py",
+      "sha256": "f44fcae0739ebbd7319a9e180f7a3f841945fcfa88610c3b1dfade504becee3e",
+      "allowed_rules": [
+        "private_network_address",
+        "credential_url",
+        "literal_credential_candidate"
+      ],
+      "reason": "Negative transport tests use synthetic credential/header sentinels and local/private URL literals to verify rejection before I/O; no real credentials or infrastructure are present. Reviewed only for this exact file hash."
+    },
+    {
+      "path": "tests/test_resource_integration.py",
+      "sha256": "ea6e70e102149f7a63d34bd08a94efa073bcf45b6a1525754c647af098f7bfb3",
+      "allowed_rules": [
+        "literal_credential_candidate"
+      ],
+      "reason": "Historical integration fixture uses synthetic test-brave-value and test-openalex-value only inside patch.dict to verify /api/catalog never discloses configuration values. Reviewed the exact historical file bytes; no provider credentials are present."
     }
   ]
 }

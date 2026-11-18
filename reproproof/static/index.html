@@ -96,7 +96,8 @@
       <div class="field"><label for="provider">研究模型</label><select id="provider"><option value="auto">自动 · 有密钥时使用 DeepSeek</option><option value="deepseek">DeepSeek</option><option value="local">本地兼容模型</option><option value="offline">离线基线</option></select><small id="model-status">正在检查模型配置…</small></div>
       <div class="field"><label for="intent-provider">意图识别</label><select id="intent-provider"><option value="model">使用研究模型</option><option value="jev">Jev · TypeSafe</option><option value="auto">自动 · 已配置时使用 Jev</option><option value="offline">离线规则</option></select><small id="jev-status"></small></div>
       <div class="field"><label for="embedding">文献检索</label><select id="embedding"><option value="fastembed">本地向量 + 词项混合检索</option><option value="lexical">词项检索基线</option></select><small>向量模型在本机运行，首次使用需要下载模型。</small></div>
-      <label class="switch-row"><span><strong>联网查找公开文献</strong><small>获取可访问的摘要或开放全文</small></span><input id="network" type="checkbox" checked></label>
+      <label class="switch-row"><span><strong>联网查找文献与网页资料</strong><small>学术检索、开放全文与网页线索</small></span><input id="network" type="checkbox" checked></label>
+      <p id="resource-search-status" class="field-help" role="status"></p>
       <div class="number-fields"><div class="field"><label for="papers">论文数量上限</label><input id="papers" type="number" min="1" max="8" value="5"></div><div class="field"><label for="experiments">实验次数上限</label><input id="experiments" type="number" min="0" max="5" value="2"></div></div>
       <div class="field"><label for="actions">实验工具动作预算</label><input id="actions" type="number" min="1" max="32" value="16"></div>
       <div class="subtle-note">选择远程模型时，会发送研究问题与本轮取阅的文本片段。服务密钥始终保留在后端；私有资料可使用本地模型。</div>

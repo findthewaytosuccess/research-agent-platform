@@ -296,6 +296,111 @@ def _verified_provider_result(result, expected):
     return fmt
 
 
+def _check_arxiv_metadata_identity(identifier, paper):
+    """Pure request/response identity check, before either path downloads a PDF."""
+    from .papers import PaperError
+    requested = _arxiv_identity({"arxiv_id": identifier})
+    found = _arxiv_identity(paper)
+    alias = _arxiv_identity({"doi": paper.get("doi")})
+    if (not requested or not found
+            or re.sub(r"v\d+$", "", requested) != re.sub(r"v\d+$", "", found)
+            or (re.search(r"v\d+$", requested) and requested != found)
+            or (alias and (re.sub(r"v\d+$", "", alias) != re.sub(r"v\d+$", "", found)
+                           or _arxiv_version_conflict(found, alias)))):
+        raise PaperError("arXiv metadata does not match the requested identifier/version", "identity_mismatch")
+    return paper["arxiv_id"]
+
+
+def _check_pdf_content(paper, text, pages, mapping):
+    """Pure validation shared by explicit and automatic PDF acquisition.
+
+    Identity is limited to the first physical page's opening title/front matter,
+    never an arbitrary substring in a body or reference list. Ambiguous layouts
+    fail closed; this bounded text check is not a visual or authenticity proof.
+    """
+    from .papers import PaperError, _publication_identifiers, _conflicting_ids
+    if not isinstance(pages, list) or not pages or not isinstance(mapping, list) or not mapping:
+        raise PaperError("PDF has no physical page/line evidence", "invalid_response")
+    extracted, expected_map = [], []
+    for number, page in enumerate(pages, 1):
+        if not isinstance(page, dict) or page.get("page") != number or not isinstance(page.get("text"), str):
+            raise PaperError("PDF page evidence is inconsistent", "invalid_response")
+        for line_number, line in enumerate(page["text"].splitlines(), 1):
+            if line.strip():
+                label = f"P{number}:L{line_number}"
+                extracted.append(f"[{label}] {line}")
+                expected_map.append({"line": len(extracted), "page": number,
+                                     "page_line": line_number, "label": label})
+    if text != "\n".join(extracted) or mapping != expected_map:
+        raise PaperError("PDF text and physical page/line evidence disagree", "invalid_response")
+    clean = "\n".join(page["text"] for page in pages)
+    if not _has_body_beyond_abstract(paper, clean):
+        raise PaperError("PDF lacks extractable body beyond the title and abstract", "invalid_response")
+
+    # Bounded opening block; a section heading terminates identity evidence.
+    # Anchored identifier lines exclude in-prose mentions and numbered citations.
+    opening = []
+    for line in pages[0]["text"][:16000].splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if re.match(r"^(?:(?:\d+|[ivxlcdm]+)[.)]?\s+)?(?:abstract|summary|introduction|background|"
+                    r"methods|results|references|bibliography)\s*(?:$|[:.\u2014])", line, re.I):
+            break
+        opening.append(line)
+        if len(opening) == 24:
+            break
+    expected_ids, observed_ids, seen_ids = _publication_identifiers(paper), set(), set()
+    expected_arxiv = _arxiv_identity(paper)
+    printed_arxiv = []
+
+    def check_primary_identifier(observed, *, positive):
+        identifiers = _publication_identifiers(observed)
+        arxiv = _arxiv_identity(observed)
+        if (_conflicting_ids(expected_ids, identifiers) or _conflicting_ids(seen_ids, identifiers)
+                or any(_arxiv_version_conflict(previous, arxiv) for previous in [expected_arxiv, *printed_arxiv])):
+            raise PaperError("PDF primary identifiers conflict with the selected publication", "identity_mismatch")
+        seen_ids.update(identifiers)
+        if arxiv:
+            printed_arxiv.append(arxiv)
+        if positive:
+            observed_ids.update(identifiers)
+
+    title_lines = []
+    for line in opening:
+        arxiv = re.match(r"^(?:arxiv\s*:\s*|https?://(?:www\.)?arxiv\.org/(?:abs|pdf)/)("
+                         + _ARXIV + r")(?:\.pdf)?(?=\s|\[|$)", line, re.I)
+        doi = re.match(r"^(?:doi\s*:\s*|https?://(?:dx\.)?doi\.org/)(10\.\d{4,9}/\S+)", line, re.I)
+        observed = ({"arxiv_id": arxiv.group(1)} if arxiv else
+                    {"doi": doi.group(1).rstrip(".,;")} if doi else None)
+        if observed:
+            check_primary_identifier(observed, positive=True)
+        elif not re.fullmatch(r"(?:preprint|author manuscript|accepted manuscript|submitted manuscript)", line, re.I):
+            title_lines.append(line)
+    # The arXiv page-margin stamp may be extracted after the main body. Only
+    # its strict standalone ID/category shape can add a conflict check there;
+    # it cannot supply positive identity. Scan the whole physical page because
+    # the margin may follow References in extraction order; ordinary citations
+    # never match this standalone stamp shape.
+    for line in pages[0]["text"].splitlines():
+        stamp = re.fullmatch(r"\s*arxiv\s*:\s*(" + _ARXIV + r")\s+\[[a-z-]+(?:\.[a-z-]+)?\]"
+                             r"(?:\s+\d{1,2}\s+[a-z]{3,9}\s+\d{4})?\s*", line, re.I)
+        if stamp:
+            check_primary_identifier({"arxiv_id": stamp.group(1)}, positive=False)
+    title, prefix, title_match = _words(paper.get("title")), [], False
+    for line in title_lines[:6]:
+        prefix.extend(_words(line))
+        if title and prefix == title:
+            title_match = True
+            break
+        if len(prefix) >= len(title):
+            break
+    if title and title_lines and not title_match:
+        raise PaperError("PDF opening title conflicts with the selected publication", "identity_mismatch")
+    if not (expected_ids & observed_ids or title_match and len(title) >= 3 and len("".join(title)) >= 12):
+        raise PaperError("PDF lacks positive primary publication identity", "identity_mismatch")
+
+
 def _pdf_result(paper, folder):
     from . import paper_input
     from .papers import PaperError
@@ -304,36 +409,15 @@ def _pdf_result(paper, folder):
         raise PaperError("A validated arXiv identifier is required for PDF retrieval")
     url = "https://arxiv.org/pdf/" + identifier
     raw = paper_input._pdf(url)
-    if not isinstance(raw, bytes) or len(raw) > paper_input.MAX_PDF or not raw.startswith(b"%PDF"):
-        raise PaperError("Returned content is not a bounded PDF")
-    try:
-        text, pages, mapping = paper_input.pdf_text(raw)
-    except Exception as exc:
-        # PDF parsers use several exception families; isolate them at this data
-        # boundary so malformed input does not abort other acquisitions.
-        raise PaperError("PDF text extraction failed: " + type(exc).__name__ + ": " + str(exc)[:300]) from None
-    clean = re.sub(r"\[P\d+:L\d+\]\s*", "", text)
-    header = " ".join(_words(clean[:16000]))
-    title = " ".join(_words(paper.get("title")))
-    arxiv_base = re.sub(r"v\d+$", "", identifier)
-    printed_id = re.search(r"arxiv\s*:\s*(" + _ARXIV + r")", clean[:16000], re.I)
-    if printed_id and (re.sub(r"v\d+$", "", printed_id.group(1)).casefold() != arxiv_base.casefold()
-                       or _arxiv_version_conflict(identifier.casefold(), printed_id.group(1).casefold())):
-        raise PaperError("PDF arXiv identifier conflicts with the selected publication", "identity_mismatch")
-    identity = ((len(title) >= 12 and len(title.split()) >= 3 and title in header)
-                or bool(re.search(r"(?<![\w.])" + re.escape(arxiv_base) + r"(?:v\d+)?(?!\d)", clean[:16000]))
-                or bool(_doi(paper.get("doi")) and _doi(paper["doi"]) in clean[:16000].casefold()))
-    if not identity:
-        raise PaperError("PDF identity could not be verified from its title or publication identifiers")
-    if not _has_body_beyond_abstract(paper, clean) or not pages or not mapping:
-        raise PaperError("PDF lacks sufficient extractable body beyond the known title and abstract")
+    text, pages, mapping = paper_input.pdf_text(raw)
+    _check_pdf_content(paper, text, pages, mapping)
     raw_path = folder / "paper.pdf"
     raw_path.write_bytes(raw)
     return {"text": text, "pages": pages, "line_map": mapping,
             "raw_path": str(raw_path), "raw_sha256": hashlib.sha256(raw).hexdigest(),
             "access_level": "fulltext", "public": True, "acquired_url": url,
             "extraction_note": "PDF parsed; physical page/extracted line mapping retained. "
-                               "Title or identifier matched; equations, figures and reading completeness still need review."}
+                               "Primary title/identifier matched; equations, figures and reading completeness still need review."}
 
 
 def _arxiv_metadata(identifier):
@@ -341,10 +425,7 @@ def _arxiv_metadata(identifier):
     rows = parse_arxiv(_read_url("https://export.arxiv.org/api/query?" + parse.urlencode({"id_list": identifier})))
     if len(rows) != 1:
         raise PaperError("arXiv candidate did not resolve to one publication")
-    found = rows[0].get("arxiv_id", "")
-    if (re.sub(r"v\d+$", "", found) != re.sub(r"v\d+$", "", identifier)
-            or (re.search(r"v\d+$", identifier) and found != identifier)):
-        raise PaperError("arXiv metadata identifier conflicts with the open-access candidate")
+    _check_arxiv_metadata_identity(identifier, rows[0])
     return rows[0]
 
 

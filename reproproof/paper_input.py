@@ -105,13 +105,23 @@ def resolve_reference(reference, dest, network=True):
         if len(rows) != 1:
             raise PaperError("无法唯一定位arXiv论文")
         paper = rows[0]
-        url = "https://arxiv.org/pdf/" + identifier
+        from .paper_access import _check_arxiv_metadata_identity, _check_pdf_content
+        resolved = _check_arxiv_metadata_identity(identifier, paper)
+        # Pin the version returned by metadata even for an unversioned request.
+        url = "https://arxiv.org/pdf/" + resolved
         raw = _pdf(url)
         text, pages, mapping = pdf_text(raw)
+        _check_pdf_content(paper, text, pages, mapping)
         (dest / "paper.pdf").write_bytes(raw)
-        paper.update(text=text, pages=pages, line_map=mapping, access_level="fulltext", public=True,
-                     arxiv_id=identifier, raw_path=str((dest / "paper.pdf").resolve()), acquired_url=url,
-                     raw_sha256=hashlib.sha256(raw).hexdigest(), extraction_note="PDF physical page and extracted page-line mapping; math glyphs may need visual verification")
+        paper.update(text=text, pages=pages, line_map=mapping, access_level="fulltext",
+                     public=paper.get("public") is not False, arxiv_id=resolved,
+                     raw_path=str((dest / "paper.pdf").resolve()), acquired_url=url, fulltext_url=url,
+                     raw_sha256=hashlib.sha256(raw).hexdigest(), version=None, license=None, requests=2, errors=[],
+                     extraction_note="PDF primary identity verified; physical page/extracted line mapping retained; math glyphs may need visual verification",
+                     acquisition={"status": "fulltext_acquired", "route": "arxiv_pdf", "verified_format": "pdf",
+                                  "attempts": [{"provider": "arxiv", "status": "fulltext_acquired",
+                                                "message": "Requested metadata and primary PDF identity verified."}],
+                                  "reason": "Public PDF acquired and parsed; scientific claims remain unverified."})
     elif refs and refs[0].startswith("doi:"):
         if not network:
             raise PaperError("DOI需要联网解析，或请提供本地论文。")

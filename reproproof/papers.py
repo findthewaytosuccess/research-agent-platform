@@ -221,6 +221,10 @@ def _publication_identifiers(paper):
     """Stable scholarly identifiers only. Version suffixes identify manifestations."""
     result = set()
     doi = _doi(re.sub(r"^doi:\s*", "", str(paper.get("doi") or paper.get("url") or ""), flags=re.I))
+    # arXiv DOI version suffixes, like arxiv_id suffixes, identify copies of
+    # the same base publication rather than conflicting publication IDs.
+    if doi and re.fullmatch(r"10\.48550/arxiv\.(?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z]{2})?/\d{7})(?:v\d+)?", doi):
+        doi = re.sub(r"v\d+$", "", doi)
     if doi:
         result.add(("doi", doi))
     arxiv = _clean(paper.get("arxiv_id")).lower()
@@ -287,7 +291,7 @@ def _conflicting_ids(left, right):
 def same_publication(left, right):
     """Positive identity evidence. False also covers unresolved metadata."""
     first, second = _publication_identifiers(left), _publication_identifiers(right)
-    return bool(first & second) or (not _conflicting_ids(first, second) and _matching_metadata(left, right))
+    return not _conflicting_ids(first, second) and (bool(first & second) or _matching_metadata(left, right))
 
 
 def _components(items, related):
@@ -308,13 +312,23 @@ def _components(items, related):
 def deduplicate(papers, query=""):
     papers = list(papers)
     ids = [_publication_identifiers(p) for p in papers]
-    # First merge authoritative aliases transitively (e.g. arXiv -> article DOI -> PMC).
-    hard_groups = _components(range(len(papers)), lambda i, j: bool(ids[i] & ids[j]))
+    # A shared identifier cannot overrule another conflicting identifier.
+    # Check the whole component: pairwise-compatible bridges can still connect
+    # contradictory endpoints. Keep every source in that ambiguous component
+    # independent, including during the later metadata-only matching phase.
+    hard_groups, conflicted = [], set()
+    for group in _components(range(len(papers)), lambda i, j: bool(ids[i] & ids[j])):
+        if any(_conflicting_ids(ids[i], ids[j]) for n, i in enumerate(group) for j in group[n + 1:]):
+            conflicted.update(group)
+            hard_groups.extend([i] for i in sorted(group))
+        else:
+            hard_groups.append(group)
     group_ids = [set().union(*(ids[i] for i in g)) for g in hard_groups]
 
     def compatible(i, j):
-        return not _conflicting_ids(group_ids[i], group_ids[j]) and any(
-            _matching_metadata(papers[a], papers[b]) for a in hard_groups[i] for b in hard_groups[j])
+        return (not any(k in conflicted for k in hard_groups[i] + hard_groups[j])
+                and not _conflicting_ids(group_ids[i], group_ids[j]) and any(
+            _matching_metadata(papers[a], papers[b]) for a in hard_groups[i] for b in hard_groups[j]))
 
     clusters = []
     for component in _components(range(len(hard_groups)), compatible):
@@ -334,6 +348,18 @@ def deduplicate(papers, query=""):
     for cluster in clusters:
         records = [papers[i] for i in sorted(cluster)]
         chosen = dict(max(records, key=availability))
+        if cluster[0] in conflicted:
+            # DOI-derived source IDs may collide for these independent records.
+            # Bind the candidate ID to its complete source identity so Agent/RAG
+            # dictionaries cannot silently discard another conflicting source.
+            source = {k: chosen.get(k) for k in ("id", "provider", "doi", "arxiv_id", "pmcid", "url", "year")}
+            identity = json.dumps([{k: v for k, v in source.items() if k != "id"},
+                                   sorted(ids[cluster[0]])], sort_keys=True)
+            chosen["id"] = "paper-" + hashlib.sha256(identity.encode()).hexdigest()[:24]
+            chosen["identity_conflict"] = True
+            chosen["provenance"] = list(chosen.get("provenance") or [])
+            if source["id"] != chosen["id"] and source not in chosen["provenance"]:
+                chosen["provenance"].append(source)
         if len(records) > 1:
             dois = {value for i in cluster for kind, value in ids[i] if kind == "doi"}
             if not chosen.get("doi") and len(dois) == 1:

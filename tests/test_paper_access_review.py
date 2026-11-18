@@ -338,6 +338,9 @@ class PaperAccessReviewTests(unittest.TestCase):
             self.assertEqual(record["access_level"], "abstract")
             self.assertEqual(record["content_sha256"], doc["content_sha256"])
             self.assertNotIn(captured["raw_path"], json.dumps(record))
+            report = Path(result["report"]).read_text(encoding="utf-8")
+            self.assertNotIn(captured["raw_path"], report)
+            self.assertNotIn(BODY_MARKER, report)
 
     def test_acquired_pmc_version_is_not_first_publisher_candidate_version(self):
         paper = publication("europepmc")

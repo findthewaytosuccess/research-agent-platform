@@ -40,7 +40,7 @@ KNOWN_FIELDS = {
     "publication_metadata_verified", "created_at", "updated_at",
     "public", "pages", "line_map",
     "openalex_id", "oa_locations", "oa_status", "version", "venue", "cited_by_count",
-    "acquisition", "access_options",
+    "acquisition", "access_options", "identity_conflict",
 }
 
 
@@ -94,6 +94,51 @@ def _arxiv(value):
     return re.sub(r"v\d+$", "", value)
 
 
+def _pmcid(value):
+    value = _text(value, "pmcid", 100, optional=True)
+    if value and not re.fullmatch(r"PMC\d+", value, re.I):
+        raise LibraryError("invalid PMC identifier")
+    return value.upper() if value else None
+
+
+def _identity_conflict(previous, incoming):
+    """A match on one identifier never overrides another known identifier."""
+    from .papers import _publication_identifiers
+
+    for field, normalize in (("doi", _doi), ("arxiv_id", _arxiv), ("pmcid", _pmcid)):
+        left, right = normalize(previous.get(field)), normalize(incoming.get(field))
+        if left and right and left.casefold() != right.casefold():
+            # Reuse discovery's narrowly validated arXiv DOI vN equivalence.
+            # This comparison never rewrites a stored DOI or selected copy.
+            if field == "doi" and _publication_identifiers({"doi": left}) == _publication_identifiers({"doi": right}):
+                continue
+            return True
+    return False
+
+
+def _discovery_history(paper, provider):
+    """Retain bounded source identities, never import their body assertions."""
+    entries = paper.get("provenance", [])
+    if not isinstance(entries, list) or len(entries) > 100:
+        raise LibraryError("discovery provenance must be a bounded list")
+    result = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise LibraryError("discovery provenance entries must be objects")
+        source = {"provider": _text(entry.get("provider") or provider, "source provider", 100),
+                  "source_id": _text(entry.get("source_id") or entry.get("id"), "source id", 600, optional=True),
+                  "url": _url(entry.get("url")), "access_level": "metadata", "identity_conflict": True}
+        for field, normalize in (("doi", _doi), ("arxiv_id", _arxiv), ("pmcid", _pmcid)):
+            value = normalize(entry.get(field))
+            if value:
+                # Matching uses the base arXiv ID; source history retains the
+                # validated original version label rather than erasing it.
+                source[field] = entry[field].strip() if field == "arxiv_id" else value
+        if any(source.get(key) for key in ("source_id", "url", "doi", "arxiv_id", "pmcid")) and source not in result:
+            result.append(source)
+    return result
+
+
 def _url(value):
     value = _text(value, "url", 4096, optional=True)
     if not value:
@@ -123,6 +168,14 @@ def _resource_details(paper, level):
     from .scholarly_sources import _safe_location_url
 
     result = {}
+    if "identity_conflict" in paper:
+        if type(paper["identity_conflict"]) is not bool:
+            raise LibraryError("identity_conflict must be boolean")
+        result["identity_conflict"] = paper["identity_conflict"]
+    if "pmcid" in paper:
+        # Already an accepted input field; retain it in optional JSON, without
+        # changing schema-v1 columns or inferring identity from arbitrary URLs.
+        result["pmcid"] = _pmcid(paper["pmcid"])
     for key, maximum in (("openalex_id", 200), ("oa_status", 100), ("version", 100), ("venue", 500)):
         if key in paper:
             result[key] = _text(paper[key], key, maximum, optional=True)
@@ -273,11 +326,17 @@ def _normalize(paper):
               "metadata_origin": origin, "publication_metadata_verified": False, "public": public,
               "tags": tags, "notes": notes, "reading_status": reading, "provenance": [provenance]}
     record.update(resources)
+    if "identity_conflict" in resources:
+        provenance["identity_conflict"] = resources["identity_conflict"]
+        if resources["identity_conflict"]:
+            record["provenance"].extend(_discovery_history(paper, provider))
+            if len(record["provenance"]) > 100:
+                raise LibraryError("paper provenance exceeds 100 entries")
     if resources.get("acquisition"):
         provenance["acquisition"] = resources["acquisition"]
     if resources.get("version"):
         provenance["version"] = resources["version"]
-    for field in ("raw_path", "raw_sha256", "acquired_url"):
+    for field in ("raw_path", "raw_sha256", "acquired_url", "pmcid"):
         if resources.get(field):
             provenance[field] = resources[field]
     if doi:
@@ -313,7 +372,7 @@ def _clear_unacquired_copy_metadata(record):
 def _merge(previous, incoming):
     merged = dict(previous)
     rank_old, rank_new = ACCESS[previous["access_level"]], ACCESS[incoming["access_level"]]
-    for field in ("doi", "arxiv_id", "authors", "year", "abstract"):
+    for field in ("doi", "arxiv_id", "pmcid", "authors", "year", "abstract"):
         if not merged.get(field) and incoming.get(field):
             merged[field] = incoming[field]
     if rank_new > rank_old or rank_new == rank_old and incoming.get("local_text_path") and not previous.get("local_text_path"):
@@ -337,6 +396,9 @@ def _merge(previous, incoming):
     if len(provenance) > 100:
         raise LibraryError("paper provenance exceeds 100 entries")
     merged["provenance"] = provenance
+    if "identity_conflict" in incoming:
+        # Later metadata cannot silently clear an unresolved discovery warning.
+        merged["identity_conflict"] = bool(previous.get("identity_conflict") or incoming["identity_conflict"])
     for field in ("openalex_id", "oa_status", "venue", "cited_by_count"):
         if merged.get(field) is None and field in incoming:
             merged[field] = incoming[field]
@@ -438,12 +500,14 @@ class LiteratureLibrary:
                 existing = next(iter(matches.values()), None)
                 if existing is None and incoming["metadata_origin"] != "local_document" and incoming["year"] is not None:
                     weak = db.execute("SELECT * FROM papers WHERE title_key=? AND year=?", (_title_key(incoming["title"]), incoming["year"])).fetchall()
-                    compatible = [r for r in weak if not any(r[k] and incoming[k] and r[k] != incoming[k] for k in ("doi", "arxiv_id"))]
+                    compatible = [r for r in weak if not _identity_conflict(json.loads(r["data_json"]), incoming)]
                     if len(compatible) == 1:
                         existing = compatible[0]
                 stamp = _now()
                 if existing:
                     old = json.loads(existing["data_json"])
+                    if _identity_conflict(old, incoming):
+                        raise LibraryError("conflicting publication identifiers; manual resolution is required")
                     merged = _merge(old, incoming)
                     pid = existing["id"]
                     has_collection = db.execute("SELECT 1 FROM collections WHERE paper_id=? AND name=?", (pid, collection)).fetchone()

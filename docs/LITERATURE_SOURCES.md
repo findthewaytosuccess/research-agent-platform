@@ -13,6 +13,8 @@
 
 各来源可并行检索，按稳定出版标识和保守的元数据匹配去重、合并，并根据题名/摘要与查询的相关程度排序。候选排序不评估研究质量、创新性或科学结论。无法确认身份的版本差异仍需人工核查。
 
+去重时，任何稳定标识连通组件内的 DOI、arXiv 基础 ID 或 PMC ID 矛盾都会阻止自动归并，包括通过第三条题录传递形成的冲突。成员保持独立，标记可选布尔值 `identity_conflict`，候选 ID 由完整来源身份确定，原 source ID 和各自 OA 链接仍可追溯；不会因共享 DOI 的候选 ID 碰撞而在后续字典中丢掉另一条。该标记仅表示需核实，不是取得全文或确认某条记录错误的证据。无冲突的互补题录、相同 DOI 和同篇 arXiv 的不同版本仍可正常合并。
+
 `OPENALEX_API_KEY` 通过请求头传送，不放在 `discovery_url`。无 key 的基础查询受共享额度限制。OpenAlex 搜索的 `select` 明确包含 `locations`，可同时解析 best/primary 及其他开放位置；最多检查 100 个位置对象，清洗、去重并排序后最多保存 20 条链接。OpenAlex DOI 查询结果必须带有效 DOI，且规范化后与请求一致；缺失为 `invalid_response`，冲突为 `identity_mismatch`，不采纳该记录中的 OA 地址。
 
 Unpaywall 不是第五个题名搜索源：当 OpenAlex DOI 查询没有可自动获取的正规仓库候选时，包括已经找到出版社人工链接的情况，若配置了自己的真实 `UNPAYWALL_EMAIL`，最多调用一次 `/v2/{doi}` 补充地址，并同样检查返回 DOI。每次 DOI 查询最多一个 OpenAlex 请求和一个 Unpaywall 请求；未配置时记录 `not_configured` 并跳过。官方 `/v2/search` 已于 2026-09-18 退役，本项目不调用该端点。
@@ -39,6 +41,8 @@ Unpaywall 不是第五个题名搜索源：当 OpenAlex DOI 查询没有可自�
 实际下载的内容还需通过格式、正文提取与身份检查。HTML/XML 必须有正向标识匹配；没有可比稳定标识时，使用 NFKC、casefold 后的完整标题词序匹配，至少三个词、合计十二个字母数字字符。标点／大小写／换行差异可规范化，不能用词集合的大部分重叠或重排标题通过验证。HTML 标题可来自 `citation_title` 或 `<article>` 内非导航／表单区域的可信 `<h1>`，所以合法页面不因缺少 `citation_*` 元标签被无条件拒绝。所有明确 ID、版本或标题冲突优先拒绝，标题匹配不能覆盖 DOI/arXiv 冲突。
 
 原始字节上限、哈希、正文充分性、原文与提取文本一致性仍逐项检查。HTTP 200、原文件存在、`fulltext` 预设标签、只有长 `<article>`，以及只有已知摘要而不能确认正文的 PDF，都不足以升级为全文。没有正向身份依据的登录页／错误页退回已有真实摘要或题录。
+
+显式 `resolve_reference("arxiv:…")` 与自动 PDF 路线复用 `_check_arxiv_metadata_identity()`／`_check_pdf_content()`。元数据须匹配请求的基础 ID 和已指定的精确版本；无版本请求固定到元数据返回的版本后再下载。PDF 身份取自首页开头主标题和可识别的主文献标识，不能借正文／参考文献里的目标字符串通过；主标题或主标识明确冲突时拒绝。合法但未打印 arXiv ID 的正文可用严格标题匹配通过；提取版式无法明确身份时，显式路径抛错，自动路径保留真实摘要／题录。通过校验后才保存可引用的原文哈希、下载地址及页行映射。
 
 ## 证据层级与获取状态分别保存
 
@@ -72,6 +76,8 @@ Unpaywall 不是第五个题名搜索源：当 OpenAlex DOI 查询没有可自�
 
 标准化论文的一次 `acquire_paper()`，初始 Europe PMC 最多 9 个实际请求，Crossref/OpenAlex 最多 8 个，带有效 ID 的 arXiv 最多 6 个。这里不含前序发现、Brave 或显式标识解析。最坏九次由初始 PMC XML 一次、两个 arXiv 候选各最多元数据／HTML／PDF 三次、DOI/OA API 最多两次构成；初始和 DOI 补充阶段共用仓库预算，已尝试别名和 429 来源不再请求。
 
+显式 arXiv 解析最多请求元数据一次、PDF 一次，元数据身份失败时不下载；共用的纯校验函数不作网络请求。获取成功仍不构成对论文科研论断的验证。
+
 这些请求的客户端超时参数之和最高为 180 秒，**不构成任务的总墙钟硬截止时间**。还可能有网络读取行为、arXiv API 至少三秒节流、锁等待和本地解析耗时。本实现没有循环自动重试或总 deadline；预算分解见 [资源检索说明](RESOURCE_SEARCH.md#54-每篇论文的请求预算与超时)。
 
 XML 内部 DTD、实体声明及含 NUL 的编码被拒绝；外部 DTD 声明不触发外部文件读取。论文内容作为资料处理，不执行其中代码或指令。
@@ -93,6 +99,8 @@ XML 内部 DTD、实体声明及含 NUL 的编码被拒绝；外部 DTD 声明�
 研究目录中的 `search-*.json` 记录论文搜索和独立网页线索，`papers.json` 保存候选，`documents.json` 保存实际可用材料。文库同步保留获取状态与人工入口，并在 JSON 记录／导出中保留经验证的可选 `raw_path/raw_sha256/acquired_url`；没有新增 SQLite 列或迁移，缺少字段的旧记录仍兼容。
 
 文库合并以正文选择为单位维护哈希、路径、provider、URL、public、获取状态、版本和许可：弱输入或未选中的另一份全文不能补填这些副本字段；新正文胜出时随正文更新或清空，不能继承旧副本的版本／许可。历史 `provenance` 继续保留，私有正文不会因补充公开题录而变成公开。
+
+已定位既有记录后，文库 `_identity_conflict()` 在 `_merge()` 前检查双方同时已知的 DOI、arXiv 基础 ID 和 PMC ID；单条匹配也不能绕过检查，冲突通过 `LibraryError` 触发整批数据库事务回滚。`pmcid` 和布尔型 `identity_conflict` 沿用可选 JSON 字段存储和导出，无 schema migration。待核实候选的来源历史仅导入受验证的身份属性，不采信外部 provenance 携带的正文路径、哈希或获取成功声明。
 
 对于旧数据库中的摘要／题录记录，读取／JSON 导出会隐藏遗留的顶层正文版本、许可和 raw 字段，纯读取不回写原 JSON。正常再摄入时清理这些顶层声明，同时保留原内容哈希、摘要路径、公开性和完整来源历史；没有补造任何获取成功状态。
 
@@ -149,6 +157,9 @@ python start.py ask --provider offline --intent-provider offline --embedding lex
 ~~~bash
 python -m unittest discover -s tests -p test_scholarly_sources.py -v
 python -m unittest discover -s tests -p test_paper_access.py -v
+python -m unittest discover -s tests -p test_paper_input_identity_review.py -v
+python -m unittest discover -s tests -p test_publication_versions.py -v
+python -m unittest discover -s tests -p test_resource_provenance_review.py -v
 python -m unittest discover -s tests -p 'test_*_review.py' -v
 python -m unittest discover -s tests -p test_resource_integration.py -v
 python -m unittest discover -s tests -p test_papers.py -v
@@ -156,3 +167,5 @@ python -m unittest discover -s tests -v
 ~~~
 
 这些测试使用固定响应或测试替身核对解析、身份、访问状态和失败保留，不能证明外部服务当前连通。本次独立审查修复未进行新的真实联网验收；匿名 OpenAlex 曾返回 429，Brave 和 Unpaywall 未使用有效配置完成成功联调。新增能力的最终回归结果以对应 PR 的 CI 为准；真实网络状态、凭据条件与历史 2026-11-11 记录分别说明。维护者的小规模手动 smoke-test 清单见 [资源检索说明](RESOURCE_SEARCH.md#9-本次开发的联网验收边界)。
+
+本轮身份修复使用合成 PDF／元数据并阻断意外外网，真实 OpenAlex／Unpaywall／Brave 仍为 `NOT VERIFIED`。安全测试样例的哈希审查补丁只有获维护者明确批准后才能应用；无授权时保留 `BLOCKED: security review awaiting maintainer approval`，不放宽扫描器或 CI，也不将旧 HEAD 的成功记录充当新 HEAD 的完整验收。

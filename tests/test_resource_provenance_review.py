@@ -6,8 +6,10 @@ from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from reproproof.library import LibraryError, LiteratureLibrary
+from reproproof import papers
 
 
 TITLE = "Synthetic polymer conductivity with aligned filler"
@@ -70,6 +72,256 @@ def legacy_nonfulltext(library, root, level):
 
 
 class ResourceProvenanceReviewTests(unittest.TestCase):
+    def setUp(self):
+        network = patch("urllib.request.OpenerDirector.open", side_effect=AssertionError("Unexpected network"))
+        network.start()
+        self.addCleanup(network.stop)
+
+    @staticmethod
+    def database_snapshot(library):
+        with sqlite3.connect(library.path) as db:
+            return tuple(db.iterdump())
+
+    def test_discovery_conflict_candidate_is_archived_without_promoting_evidence(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            library = LiteratureLibrary(root / "library.sqlite")
+            left = publication(id="original-left-source", provider="arxiv", arxiv_id="2501.12345v1")
+            right = publication(id="original-right-source", arxiv_id="2501.54321v1")
+            candidates = papers.deduplicate([left, right])
+            self.assertEqual(len(candidates), 2)
+            self.assertTrue(all(candidate["identity_conflict"] for candidate in candidates))
+            selected = candidates[0]
+            pid = library.ingest([selected])["paper_ids"][0]
+            record = library.get(pid)
+            self.assertIs(record["identity_conflict"], True)
+            self.assertEqual(record["access_level"], "abstract")
+            self.assertFalse(record["publication_metadata_verified"])
+            self.assertNotEqual(record.get("acquisition", {}).get("status"), "fulltext_acquired")
+            for field in ("raw_path", "raw_sha256", "acquired_url", "version", "license"):
+                self.assertIsNone(record.get(field), field)
+            self.assertIs(record["provenance"][0]["identity_conflict"], True)
+            self.assertIn("original-left-source", {item.get("source_id") for item in record["provenance"]})
+            archived = json.loads(Path(library.export(root / "export")["json"]).read_text())["records"][0]
+            self.assertIs(archived["identity_conflict"], True)
+            self.assertEqual(LiteratureLibrary(library.path).get(pid), record)
+            before = self.database_snapshot(library)
+            with self.assertRaisesRegex(LibraryError, "conflict"):
+                library.ingest([candidates[1]])
+            self.assertEqual(self.database_snapshot(library), before)
+            library.ingest([publication(arxiv_id="2501.12345", identity_conflict=False)])
+            self.assertIs(library.get(pid)["identity_conflict"], True)
+
+    def test_identity_conflict_marker_requires_boolean_and_keeps_legacy_compatible(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            library = LiteratureLibrary(root / "library.sqlite")
+            pid = library.ingest([publication()])["paper_ids"][0]
+            before = self.database_snapshot(library)
+            self.assertNotIn("identity_conflict", LiteratureLibrary(library.path).get(pid))
+            for invalid in (None, "true", 1, {}, []):
+                with self.subTest(invalid=invalid), self.assertRaises(LibraryError):
+                    library.ingest([publication(identity_conflict=invalid)])
+                self.assertEqual(self.database_snapshot(library), before)
+            with self.assertRaises(LibraryError):
+                library.ingest([publication(unknown_identity_field=True)])
+            record = library.ingest([publication(identity_conflict=False)])["records"][0]
+            self.assertIs(record["identity_conflict"], False)
+            self.assertIs(record["provenance"][-1]["identity_conflict"], False)
+
+    def test_conflict_source_history_cannot_import_unverified_body_claims(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            library = LiteratureLibrary(root / "library.sqlite")
+            previous_source = {"id": "original-discovery-source", "provider": "arxiv", "doi": DOI,
+                               "arxiv_id": "2501.12345v1", "url": "https://arxiv.org/abs/2501.12345v1",
+                               "access_level": "fulltext", "raw_path": "rejected.pdf", "raw_sha256": "a" * 64,
+                               "acquisition": {"status": "fulltext_acquired"}, "version": "publishedVersion",
+                               "license": "unverified-license"}
+            record = library.ingest([publication(identity_conflict=True, provenance=[previous_source])])["records"][0]
+            source = next(item for item in record["provenance"] if item.get("source_id") == "original-discovery-source")
+            self.assertEqual(source["access_level"], "metadata")
+            self.assertIs(source["identity_conflict"], True)
+            self.assertEqual(source["arxiv_id"], previous_source["arxiv_id"])
+            for field in ("raw_path", "raw_sha256", "acquisition", "version", "license"):
+                self.assertNotIn(field, source)
+            self.assertEqual(record["access_level"], "abstract")
+            invalid = publication(identity_conflict=True, provenance=[{"id": "x" * 601}])
+            with self.assertRaises(LibraryError):
+                library.ingest([invalid])
+
+    def test_same_arxiv_conflicting_doi_rejects_without_changing_library(self):
+        for level in ("abstract", "fulltext"):
+            with self.subTest(level=level), TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                library = LiteratureLibrary(root / "library.sqlite")
+                original = verified_copy(root, version="acceptedVersion", license="CC BY", public=False)
+                if level == "abstract":
+                    original = publication(public=False)
+                original["arxiv_id"] = "2501.12345v1"
+                pid = library.ingest([original])["paper_ids"][0]
+                library.update(pid, notes="Preserve the original evidence.", tags=["review"], reading_status="reading")
+                before = self.database_snapshot(library)
+                record_before = library.get(pid)
+                incoming = verified_copy(root, name="foreign-doi", version="publishedVersion", license="other-license")
+                incoming.update(doi="10.1234/another-publication", arxiv_id="2501.12345v2")
+                with self.assertRaisesRegex(LibraryError, "conflict"):
+                    library.ingest([incoming], collection="Must not be added")
+                self.assertEqual(self.database_snapshot(library), before)
+                self.assertEqual(library.get(pid), record_before)
+                self.assertFalse(library.get(pid)["public"])
+                exported = library.export(root / "export")
+                self.assertNotIn("foreign-doi", Path(exported["json"]).read_text())
+
+    def test_same_doi_conflicting_arxiv_rejects_without_changing_library(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            library = LiteratureLibrary(root / "library.sqlite")
+            original = verified_copy(root, version="acceptedVersion", license="CC BY", public=False)
+            original["arxiv_id"] = "2501.12345v1"
+            pid = library.ingest([original])["paper_ids"][0]
+            library.update(pid, notes="Keep this research note.", collection="Original collection")
+            before = self.database_snapshot(library)
+            incoming = verified_copy(root, name="foreign-arxiv")
+            incoming.update(doi="https://doi.org/" + DOI.upper(), arxiv_id="2501.54321v1")
+            with self.assertRaisesRegex(LibraryError, "conflict"):
+                library.ingest([incoming])
+            self.assertEqual(self.database_snapshot(library), before)
+            self.assertEqual(Path(library.get(pid)["text_path"]).read_text(), original["text"])
+            self.assertEqual(Path(original["raw_path"]).read_bytes(),
+                             ("<article><body>Verified synthetic copy first</body></article>").encode())
+
+    def test_conflicting_pmc_identity_is_rejected_without_schema_change(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            library = LiteratureLibrary(root / "library.sqlite")
+            original = verified_copy(root) | {"pmcid": "pmc123"}
+            pid = library.ingest([original])["paper_ids"][0]
+            before = self.database_snapshot(library)
+            incoming = verified_copy(root, name="foreign-pmc") | {"pmcid": "PMC456"}
+            with self.assertRaisesRegex(LibraryError, "conflict"):
+                library.ingest([incoming])
+            self.assertEqual(self.database_snapshot(library), before)
+            self.assertEqual(library.get(pid)["pmcid"], "PMC123")
+            with sqlite3.connect(library.path) as db:
+                columns = [row[1] for row in db.execute("PRAGMA table_info(papers)")]
+                self.assertNotIn("pmcid", columns)
+                self.assertEqual(db.execute("SELECT value FROM settings WHERE key='schema_version'").fetchone()[0], "1")
+
+    def test_missing_doi_can_be_filled_without_changing_selected_copy(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            library = LiteratureLibrary(root / "library.sqlite")
+            original = verified_copy(root, version="acceptedVersion", license="CC BY", public=False)
+            original.update(doi=None, arxiv_id="2501.12345v1")
+            pid = library.ingest([original])["paper_ids"][0]
+            before = library.get(pid)
+            incoming = publication(arxiv_id="https://arxiv.org/abs/2501.12345v2",
+                                   version="publishedVersion", license="unselected-license")
+            self.assertEqual(library.ingest([incoming])["paper_ids"], [pid])
+            after = library.get(pid)
+            self.assertEqual(after["doi"], DOI)
+            self.assertEqual(after["arxiv_id"], "2501.12345")
+            for field in ("content_sha256", "local_text_path", "raw_path", "raw_sha256", "acquired_url",
+                          "access_level", "public", "version", "license", "acquisition"):
+                self.assertEqual(after.get(field), before.get(field), field)
+            self.assertEqual(after["provenance"][:len(before["provenance"])], before["provenance"])
+
+    def test_arxiv_doi_version_aliases_do_not_replace_selected_body(self):
+        for base in ("2501.12345", "math.GT/0301234"):
+            with self.subTest(base=base), TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                library = LiteratureLibrary(root / "library.sqlite")
+                original = verified_copy(root, version="acceptedVersion", license="CC BY", public=False)
+                original.update(doi="10.48550/arxiv." + base + "v1", arxiv_id=base + "v1")
+                pid = library.ingest([original])["paper_ids"][0]
+                before = library.get(pid)
+                incoming = publication(doi="10.48550/arxiv." + base + "v2", arxiv_id=base + "v2",
+                                       version="publishedVersion", license="unselected-license")
+                self.assertEqual(library.ingest([incoming])["paper_ids"], [pid])
+                after = library.get(pid)
+                self.assertEqual(len(library.list()), 1)
+                self.assertEqual(after["doi"], before["doi"])
+                for field in ("content_sha256", "local_text_path", "raw_path", "raw_sha256", "acquired_url",
+                              "access_level", "public", "version", "license", "acquisition"):
+                    self.assertEqual(after.get(field), before.get(field), field)
+                self.assertEqual(Path(after["text_path"]).read_text(), original["text"])
+                self.assertEqual(after["provenance"][:len(before["provenance"])], before["provenance"])
+
+    def test_nonmatching_doi_version_suffixes_still_conflict(self):
+        pairs = (("10.1234/experimentv1", "10.1234/experimentv2"),
+                 ("10.48550/arxiv.not-an-idv1", "10.48550/arxiv.not-an-idv2"),
+                 ("10.48550/arxiv.2501.12345v1", "10.48550/arxiv.2501.54321v2"))
+        for first, second in pairs:
+            with self.subTest(first=first, second=second), TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                library = LiteratureLibrary(root / "library.sqlite")
+                original = publication(doi=first, arxiv_id="2501.12345v1")
+                library.ingest([original])
+                before = self.database_snapshot(library)
+                with self.assertRaisesRegex(LibraryError, "conflict"):
+                    library.ingest([publication(doi=second, arxiv_id="2501.12345v2")])
+                self.assertEqual(self.database_snapshot(library), before)
+
+    def test_matching_identity_upgrades_a_complete_selected_copy(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            library = LiteratureLibrary(root / "library.sqlite")
+            pid = library.ingest([publication(arxiv_id="2501.12345v1")])["paper_ids"][0]
+            library.update(pid, notes="Keep this note through the upgrade.")
+            selected = verified_copy(root, name="upgraded", version=None, license=None, public=False)
+            selected["arxiv_id"] = "2501.12345v2"
+            self.assertEqual(library.ingest([selected])["paper_ids"], [pid])
+            after = library.get(pid)
+            self.assertEqual(after["access_level"], "fulltext")
+            self.assertEqual(after["acquisition"], selected["acquisition"])
+            self.assertEqual(after["content_sha256"], hashlib.sha256(selected["text"].encode()).hexdigest())
+            self.assertEqual(Path(after["text_path"]).read_text(), selected["text"])
+            for field in ("raw_path", "raw_sha256", "acquired_url", "public", "version", "license"):
+                self.assertEqual(after.get(field), selected[field], field)
+            self.assertEqual(after["notes"], "Keep this note through the upgrade.")
+
+    def test_batch_identity_conflict_rolls_back_all_rows_and_annotations(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            library = LiteratureLibrary(root / "library.sqlite")
+            original = verified_copy(root, public=False) | {"arxiv_id": "2501.12345"}
+            pid = library.ingest([original])["paper_ids"][0]
+            library.update(pid, notes="Original note.", tags=["preserve"])
+            before = self.database_snapshot(library)
+            first = publication(title="A different synthetic publication", doi="10.1234/batch-first",
+                                arxiv_id="2501.00001", text="This batch-only text must not become a library result.")
+            conflict = verified_copy(root, name="batch-conflict")
+            conflict.update(doi="10.1234/conflicting-batch-record", arxiv_id="2501.12345v2")
+            last = publication(title="A final synthetic publication", doi="10.1234/batch-last", arxiv_id="2501.00002")
+            with self.assertRaisesRegex(LibraryError, "conflict"):
+                library.ingest([first, conflict, last], collection="Rejected batch")
+            self.assertEqual(self.database_snapshot(library), before)
+            self.assertEqual([record["id"] for record in library.list()], [pid])
+            exported = library.export(root / "export")
+            saved = Path(exported["json"]).read_text()
+            for rejected in ("batch-first", "batch-last", "batch-conflict", "Rejected batch"):
+                self.assertNotIn(rejected, saved)
+            self.assertEqual(Path(library.get(pid)["text_path"]).read_text(), original["text"])
+
+    def test_optional_pmc_identity_is_validated_and_survives_export(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            library = LiteratureLibrary(root / "library.sqlite")
+            for invalid in ("not-a-pmc-id", 123, "PMC1" * 100):
+                with self.subTest(invalid=invalid), self.assertRaises(LibraryError):
+                    library.ingest([publication(pmcid=invalid)])
+                self.assertEqual(library.list(), [])
+            pid = library.ingest([publication(pmcid="pmc123")])["paper_ids"][0]
+            record = LiteratureLibrary(library.path).get(pid)
+            self.assertEqual(record["pmcid"], "PMC123")
+            self.assertEqual(record["provenance"][0]["pmcid"], "PMC123")
+            exported = library.export(root / "export")
+            archived = json.loads(Path(exported["json"]).read_text())["records"][0]
+            self.assertEqual(archived["pmcid"], "PMC123")
+            restored = LiteratureLibrary(root / "restored.sqlite").ingest([archived])["records"][0]
+            self.assertEqual(restored["pmcid"], "PMC123")
+
     def test_legacy_nonfulltext_read_hides_copy_claims_without_rewriting_database(self):
         for level in ("abstract", "metadata"):
             with self.subTest(level=level), TemporaryDirectory() as tmp:

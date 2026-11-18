@@ -99,9 +99,13 @@ HTML/XML 身份检查必须取得正向匹配：返回的稳定论文标识与�
 
 身份通过后仍需满足字节上限、原始响应哈希、真实正文、原始文件与提取文本一致性等检查。只有 PDF 响应、只有题名，或把已知摘要重复一遍，都不能证明已取得全文。PDF 解析依赖 pypdf，当前不自动对扫描件做 OCR。
 
+显式 `arxiv:` 输入与自动 OA 获取共用纯身份校验函数。元数据返回的基础 ID 必须符合请求；指定 `vN` 时还须精确匹配该版本，不符时在下载 PDF 前拒绝。未指定版本时，下载地址固定为本次元数据返回的标识／版本。PDF 身份只取首页开头的主标题和可识别的主文献标识；正文或参考文献里偶然出现目标 DOI/arXiv 字符串不构成匹配。没有打印 arXiv ID 的论文仍可用严格匹配的首页标题通过，但明确的主标题、ID 或版本冲突必须拒绝。版式或提取结果不足以建立身份时，自动路径退回摘要／题录，显式路径抛出结构化错误；两条路径均不发布失败正文的有效引用字段。成功结果继续绑定实际 PDF 字节哈希、页行映射和真实下载地址；正文取得成功不表示其中科研论断已被证实。
+
 ### 5.2 OA 候选、补充查询与有限重试
 
 OpenAlex 搜索明确请求 `locations` 字段，同时读取 best/primary OA 位置，清洗、去重并优先保留可识别的 PMC/arXiv 仓库候选。只列出出版社落地页时，这些地址仍保留供人工访问，不会向这些网站发送正文请求。
+
+发现阶段去重检查整个稳定标识连通组件：共享 arXiv ID 不能覆盖 DOI 冲突，共享 DOI 也不能覆盖 arXiv 基础 ID 冲突，间接连接产生的矛盾同样保留为独立候选。这些候选标记可选的 `identity_conflict=true`，使用与完整来源身份绑定的确定性候选 ID，原来源 ID 留在 `provenance`，OA 链接不互相挪用；再次去重不会改变这些 ID 或追加重复历史。该标记表示待人工核实，不判断哪条来源正确，也不是全文验证结论。无冲突的同 DOI、互补题录和同篇 arXiv 不同版本仍按原兼容规则合并。
 
 获取器先复用已有 `oa_locations`。如果这些位置尚未产生任何已验证全文，且论文有有效 DOI，则允许本次获取中进行一次补充 DOI 查询：先查 OpenAlex；未找到可自动获取的仓库位置时，包括只有人工出版社链接的情形，若已配置真实联系邮箱，再最多查一次 Unpaywall。两个 DOI 接口都会核对返回 DOI：缺失／无效为 `invalid_response`，冲突为 `identity_mismatch`，对应回包的候选被拒绝；其他来源的合法候选仍可独立核验。
 
@@ -119,6 +123,8 @@ OpenAlex 搜索明确请求 `locations` 字段，同时读取 best/primary OA �
 
 文库以所选正文为单位维护内容哈希、路径、来源、公开性、获取状态、版本和许可。弱记录及未选中的另一份全文不会补入该正文缺失的版本或许可；新正文胜出时，相应字段更新或清空，来源历史保留。`raw_path/raw_sha256/acquired_url` 作为受验证的既有可选 JSON 字段保存到文库和 JSON 导出中；没有新增数据库列，缺少这些字段的旧记录仍可读取。
 
+文库即使只匹配到一条既有记录，也会在正文合并前核对双方同时非空的 DOI、arXiv 基础 ID 和可用 PMC ID。冲突抛出 `LibraryError`，整批数据库事务回滚，既有正文、哈希、公开性、版本、许可、来源历史和笔记不更新。PMC ID 作为格式验证后的可选 JSON 字段保存，不新增索引列或迁移。`identity_conflict` 只接受布尔值，可随题录归档和导出；发现阶段携带的 provenance 只保留经验证的身份字段，不把其中的路径、哈希或全文声明导入为可信正文。
+
 旧版本已经保存的摘要／题录记录，如果仍带有正文版本、许可或 raw 引用，读取和 JSON 导出时会将这些顶层副本字段呈现为未知。纯读取不回写数据库；后续正常合并才清理相应顶层字段。原 `content_sha256`、摘要快照路径、公开性和历史 `provenance` 不会被改写为新的验证结论。
 
 ### 5.4 每篇论文的请求预算与超时
@@ -130,6 +136,8 @@ OpenAlex 搜索明确请求 `locations` 字段，同时读取 best/primary OA �
 | Europe PMC | 9 | 初次 XML 1 次；两个 arXiv 补充候选各最多元数据、HTML、PDF 三次；OpenAlex／Unpaywall 合计最多 2 次 |
 | Crossref／OpenAlex | 8 | 初始仅元数据不发正文请求；两个补充仓库候选各最多 3 次；DOI/OA 查询最多 2 次 |
 | arXiv（有效 arXiv ID） | 6 | 初次 HTML、PDF 最多 2 次；两个补充仓库候选至多各 1 次，其他 arXiv ID 在元数据身份检查时即被拒绝；DOI/OA 查询最多 2 次 |
+
+显式 `arxiv:` 解析独立使用最多一次元数据查询和一次 PDF 请求；元数据身份冲突时不发送后者。共享校验函数只处理已收到的数据，不增加网络请求。
 
 | 网络路径 | HTTP 客户端超时参数 | 响应字节上限 |
 |---|---:|---:|
@@ -202,6 +210,9 @@ python start.py ask --provider offline --intent-provider offline --embedding lex
 ~~~bash
 python -m unittest discover -s tests -p test_scholarly_sources.py -v
 python -m unittest discover -s tests -p test_paper_access.py -v
+python -m unittest discover -s tests -p test_paper_input_identity_review.py -v
+python -m unittest discover -s tests -p test_publication_versions.py -v
+python -m unittest discover -s tests -p test_resource_provenance_review.py -v
 python -m unittest discover -s tests -p 'test_*_review.py' -v
 python -m unittest discover -s tests -p test_resource_integration.py -v
 python -m unittest discover -s tests -p test_papers.py -v
@@ -210,6 +221,8 @@ python -m unittest discover -s tests -v
 ~~~
 
 先运行聚焦测试定位适配问题，再按 PR 的 CI 要求运行完整回归。测试通过只说明相应协议、解析和降级行为符合断言，不能代替真实 API 或学校订阅连通性检查。
+
+合成负向测试命中安全扫描时，应逐项核对当前／历史文件字节和精确 SHA-256，提供最小审查补丁。没有维护者对具体规则与哈希的明确授权，不修改 `.github/security-review.json`、扫描器或 CI；门禁仍阻塞时标记 `BLOCKED: security review awaiting maintainer approval`。功能回归通过不能替代最新 HEAD 的完整 CI 结果。
 
 ## 9. 本次开发的联网验收边界
 

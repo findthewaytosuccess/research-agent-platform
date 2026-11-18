@@ -1,0 +1,4 @@
+Derived data: machine and duration arrays from the Google OR-Tools FT06 sample. Converted from two Python arrays to a JSON job list for offline verification.
+Copyright 2010-2025 Google LLC
+Apache License, Version 2.0. See OR-Tools-LICENSE.txt.
+Source: https://github.com/google/or-tools/blob/100f66e6242ab8bf8d32feb8f3bf086db66ae2b5/examples/python/jobshop_ft06_sat.py

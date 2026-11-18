@@ -1,0 +1,479 @@
+"""Persistent literature organization without promoting availability into truth.
+
+Publication identifiers, local document identity, reading notes and source
+provenance are stored separately. Ingest never executes or fetches source text.
+"""
+from contextlib import closing
+from datetime import datetime, timezone
+import csv
+import hashlib
+import html
+import io
+import json
+from pathlib import Path
+import re
+import sqlite3
+import unicodedata
+from urllib.parse import urlsplit
+import uuid
+
+
+SCHEMA_VERSION = 1
+MAX_BATCH = 100
+MAX_TEXT_BYTES = 12 * 1024 * 1024
+MAX_BATCH_BYTES = 24 * 1024 * 1024
+MAX_NOTES = 20000
+ACCESS = {"metadata": 0, "abstract": 1, "fulltext": 2}
+READING = {"unread", "reading", "reviewed"}
+ID = re.compile(r"lib_[a-f0-9]{24}\Z")
+SHA = re.compile(r"[a-f0-9]{64}\Z")
+KNOWN_FIELDS = {
+    "id", "title", "authors", "year", "doi", "url", "provider", "abstract", "fulltext_url",
+    "access_level", "license", "arxiv_id", "pmcid", "is_open_access", "discovery_url", "retrieved_at",
+    "text", "raw_path", "raw_sha256", "text_path", "local_text_path", "content_sha256", "errors",
+    "requests", "fetched_at", "acquired_url", "extraction_note", "metadata_origin", "local_source_path",
+    "tags", "notes", "reading_status", "collection", "collections", "provenance", "page_map",
+    "publication_metadata_verified", "created_at", "updated_at",
+    "public", "pages", "line_map",
+}
+
+
+class LibraryError(ValueError):
+    """Invalid library data or an ambiguous identity collision."""
+
+
+def _now():
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
+
+
+def _text(value, label, maximum, *, optional=False):
+    if value is None and optional:
+        return None
+    if not isinstance(value, str) or "\x00" in value or len(value) > maximum:
+        raise LibraryError(f"{label} must be bounded text")
+    value = value.strip()
+    if not value and not optional:
+        raise LibraryError(label + " must not be empty")
+    return value or None if optional else value
+
+
+def _collection(value):
+    return _text(value, "collection", 120)
+
+
+def _tags(value):
+    if not isinstance(value, list) or len(value) > 30:
+        raise LibraryError("tags must be an array with at most 30 entries")
+    return list(dict.fromkeys(_text(v, "tag", 80) for v in value))
+
+
+def _doi(value):
+    value = _text(value, "doi", 512, optional=True)
+    if not value:
+        return None
+    value = re.sub(r"^(?:https?://(?:dx\.)?doi\.org/|doi:\s*)", "", value, flags=re.I).lower()
+    if not re.fullmatch(r"10\.[0-9]{4,9}/[^\s<>]+", value):
+        raise LibraryError("invalid DOI")
+    return value
+
+
+def _arxiv(value):
+    value = _text(value, "arxiv_id", 200, optional=True)
+    if not value:
+        return None
+    value = re.sub(r"^(?:https?://(?:www\.)?arxiv\.org/(?:abs|pdf)/|arxiv:)", "", value, flags=re.I)
+    value = re.sub(r"\.pdf$", "", value, flags=re.I)
+    if not re.fullmatch(r"(?:\d{4}\.\d{4,5}|[A-Za-z-]+(?:\.[A-Z]{2})?/\d{7})(?:v\d+)?", value):
+        raise LibraryError("invalid arXiv identifier")
+    return re.sub(r"v\d+$", "", value)
+
+
+def _url(value):
+    value = _text(value, "url", 4096, optional=True)
+    if not value:
+        return None
+    parts = urlsplit(value)
+    if parts.scheme not in {"http", "https"} or not parts.hostname or parts.username or parts.password:
+        raise LibraryError("publication URL must be HTTP(S) without embedded credentials")
+    return value
+
+
+def _title_key(title):
+    return " ".join(re.findall(r"\w+", unicodedata.normalize("NFKC", title).casefold()))
+
+
+def _identity_id(identity):
+    return "lib_" + hashlib.sha256(identity.encode("utf-8")).hexdigest()[:24]
+
+
+def _identifier(value):
+    if not isinstance(value, str) or not ID.fullmatch(value):
+        raise LibraryError("invalid library paper ID")
+    return value
+
+
+def _normalize(paper):
+    if not isinstance(paper, dict) or set(paper) - KNOWN_FIELDS:
+        raise LibraryError("paper must contain only supported literature fields")
+    title = _text(paper.get("title"), "title", 2000)
+    provider = _text(paper.get("provider") or "user_supplied", "provider", 100)
+    local = provider in {"local_file", "local_document"} or paper.get("metadata_origin") == "local_document"
+    origin = "local_document" if local else "publication_metadata"
+    public = paper.get("public", provider in {"arxiv", "europepmc", "crossref"} and not local)
+    if type(public) is not bool:
+        raise LibraryError("public must be boolean")
+    authors = paper.get("authors") or []
+    if not isinstance(authors, list) or len(authors) > 500:
+        raise LibraryError("authors must be an array with at most 500 names")
+    authors = [_text(a, "author", 500) for a in authors]
+    year = paper.get("year")
+    if year is not None and (type(year) is not int or not 1000 <= year <= 9999):
+        raise LibraryError("year must be a four-digit integer or null")
+    doi, arxiv = _doi(paper.get("doi")), _arxiv(paper.get("arxiv_id"))
+    url = _url(paper.get("url"))
+    abstract = _text(paper.get("abstract") or "", "abstract", 100000, optional=True) or ""
+    level = paper.get("access_level", "metadata")
+    if not isinstance(level, str) or level not in ACCESS:
+        raise LibraryError("access_level must be metadata, abstract or fulltext")
+    source_text = paper.get("text")
+    if source_text is not None and (not isinstance(source_text, str) or "\x00" in source_text or len(source_text.encode("utf-8")) > MAX_TEXT_BYTES):
+        raise LibraryError("text exceeds the 12 MiB document limit or is not text")
+    digest = paper.get("content_sha256")
+    if digest is not None and (not isinstance(digest, str) or not SHA.fullmatch(digest)):
+        raise LibraryError("content_sha256 must be a SHA-256 hexadecimal digest")
+    if source_text is not None:
+        actual = hashlib.sha256(source_text.encode("utf-8")).hexdigest()
+        if digest and digest != actual:
+            raise LibraryError("content_sha256 does not match supplied text")
+        digest = actual
+    path = paper.get("local_text_path") or paper.get("text_path")
+    path = _text(str(path) if isinstance(path, Path) else path, "local_text_path", 4096, optional=True)
+    # An acquisition label needs actual text/abstract or an explicit source path;
+    # a bare title cannot acquire stronger evidence just by changing a label.
+    if level == "abstract" and not abstract and not (source_text or path):
+        level = "metadata"
+    if level == "fulltext" and not (source_text or path):
+        level = "abstract" if abstract else "metadata"
+    if level == "abstract" and source_text is None and abstract and not path:
+        digest = hashlib.sha256(abstract.encode("utf-8")).hexdigest()
+    license_value = _text(paper.get("license"), "license", 10000, optional=True)
+    source_id = _text(paper.get("id"), "source id", 600, optional=True)
+    tags = _tags(paper.get("tags", []))
+    notes = _text(paper.get("notes", ""), "notes", MAX_NOTES, optional=True) or ""
+    reading = paper.get("reading_status", "unread")
+    if not isinstance(reading, str) or reading not in READING:
+        raise LibraryError("invalid reading status")
+    provenance = {"provider": provider, "source_id": source_id, "url": url, "access_level": level,
+                  "content_sha256": digest, "local_text_path": path, "license": license_value, "public": public,
+                  "original_source_path": _text(paper.get("local_source_path") or paper.get("raw_path"), "source path", 4096, optional=True),
+                  "fetched_at": _text(paper.get("fetched_at") or paper.get("retrieved_at"), "acquisition time", 100, optional=True)}
+    record = {"title": title, "authors": authors, "year": year, "doi": doi, "arxiv_id": arxiv,
+              "url": url, "provider": provider, "access_level": level, "license": license_value,
+              "abstract": abstract, "local_text_path": path, "content_sha256": digest,
+              "metadata_origin": origin, "publication_metadata_verified": False, "public": public,
+              "tags": tags, "notes": notes, "reading_status": reading, "provenance": [provenance]}
+    if doi:
+        identity = "doi:" + doi
+    elif arxiv:
+        identity = "arxiv:" + arxiv
+    elif not local and year is not None:
+        identity = f"title:{_title_key(title)}:{year}"
+    elif digest:
+        identity = "content:" + digest
+    elif source_id or url:
+        identity = f"source:{provider}:{source_id or url}"
+    else:
+        # Do not collapse unknown-year records solely by display title.
+        identity = "unidentified:" + uuid.uuid4().hex
+    return record, identity
+
+
+def _merge(previous, incoming):
+    merged = dict(previous)
+    rank_old, rank_new = ACCESS[previous["access_level"]], ACCESS[incoming["access_level"]]
+    for field in ("doi", "arxiv_id", "authors", "year", "url", "license", "abstract"):
+        if not merged.get(field) and incoming.get(field):
+            merged[field] = incoming[field]
+    if rank_new > rank_old or rank_new == rank_old and incoming.get("local_text_path") and not previous.get("local_text_path"):
+        for field in ("access_level", "local_text_path", "content_sha256", "provider", "url", "license", "public"):
+            if field == "public":
+                merged[field] = incoming[field]
+                continue
+            merged[field] = incoming[field] or merged.get(field)
+    if previous["metadata_origin"] == "local_document" and incoming["metadata_origin"] == "publication_metadata":
+        merged["metadata_origin"] = "publication_metadata"
+        merged["title"] = incoming["title"]
+    merged["tags"] = list(dict.fromkeys(previous["tags"] + incoming["tags"]))[:30]
+    # Re-ingestion never overwrites a researcher's reading decisions or notes.
+    provenance = list(previous["provenance"])
+    for entry in incoming["provenance"]:
+        if entry not in provenance:
+            provenance.append(entry)
+    if len(provenance) > 100:
+        raise LibraryError("paper provenance exceeds 100 entries")
+    merged["provenance"] = provenance
+    return merged
+
+
+class LiteratureLibrary:
+    def __init__(self, path: Path):
+        self.path = Path(path).resolve()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with closing(self._connect()) as db, db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS papers(
+                    id TEXT PRIMARY KEY, title_key TEXT NOT NULL, year INTEGER,
+                    doi TEXT, arxiv_id TEXT, data_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+                CREATE INDEX IF NOT EXISTS papers_title_year ON papers(title_key,year);
+                CREATE UNIQUE INDEX IF NOT EXISTS papers_doi ON papers(doi) WHERE doi IS NOT NULL;
+                CREATE UNIQUE INDEX IF NOT EXISTS papers_arxiv ON papers(arxiv_id) WHERE arxiv_id IS NOT NULL;
+                CREATE TABLE IF NOT EXISTS identities(identity TEXT PRIMARY KEY, paper_id TEXT NOT NULL REFERENCES papers(id));
+                CREATE TABLE IF NOT EXISTS collections(paper_id TEXT NOT NULL REFERENCES papers(id), name TEXT NOT NULL,
+                    PRIMARY KEY(paper_id,name));
+            """)
+            version = db.execute("SELECT value FROM settings WHERE key='schema_version'").fetchone()
+            if version and int(version[0]) != SCHEMA_VERSION:
+                raise LibraryError("unsupported library schema; preserve it and use a new database")
+            db.execute("INSERT OR IGNORE INTO settings VALUES('schema_version',?)", (str(SCHEMA_VERSION),))
+
+    def _connect(self):
+        db = sqlite3.connect(self.path, timeout=30)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("PRAGMA journal_mode=WAL")
+        return db
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        self.close()
+
+    def close(self):
+        """Connections are scoped per operation; this is a context-manager convenience."""
+
+    @staticmethod
+    def _record(db, row):
+        value = json.loads(row["data_json"])
+        collections = [r[0] for r in db.execute("SELECT name FROM collections WHERE paper_id=? ORDER BY name", (row["id"],))]
+        return {**value, "public": value.get("public", False), "text_path": value.get("local_text_path"), "id": row["id"], "collections": collections, "collection": collections[0] if collections else None,
+                "created_at": row["created_at"], "updated_at": row["updated_at"]}
+
+    def ingest(self, papers: list, collection="默认文库"):
+        collection = _collection(collection)
+        if not isinstance(papers, list) or len(papers) > MAX_BATCH:
+            raise LibraryError("ingest accepts at most 100 papers")
+        try:
+            raw_size = len(json.dumps(papers, ensure_ascii=False, allow_nan=False).encode("utf-8"))
+        except (TypeError, ValueError) as exc:
+            raise LibraryError("papers must be bounded JSON data") from exc
+        if raw_size > MAX_BATCH_BYTES:
+            raise LibraryError("literature batch exceeds 24 MiB")
+        prepared = [_normalize(p) for p in papers]
+        # Freeze supplied text when no owned downloadable snapshot was supplied.
+        # Paths are derived only from a checked digest, never from a paper title.
+        for paper, (record, _) in zip(papers, prepared):
+            snapshot_text = paper.get("text") or (record["abstract"] if record["access_level"] == "abstract" else "")
+            if snapshot_text and not record["local_text_path"]:
+                snapshots = self.path.parent / (self.path.stem + "-sources")
+                snapshots.mkdir(parents=True, exist_ok=True)
+                snapshot = snapshots / (record["content_sha256"] + ".txt")
+                if not snapshot.exists():
+                    with snapshot.open("x", encoding="utf-8", newline="\n") as handle:
+                        handle.write(snapshot_text)
+                elif hashlib.sha256(snapshot.read_bytes()).hexdigest() != record["content_sha256"]:
+                    raise LibraryError("stored source snapshot hash differs; preserve and inspect it")
+                record["local_text_path"] = str(snapshot)
+                record["provenance"][0]["local_text_path"] = str(snapshot)
+        result = {"added": 0, "updated": 0, "unchanged": 0, "paper_ids": [], "collection": collection,
+                  "database": str(self.path)}
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            for incoming, identity in prepared:
+                matches = {}
+                for column in ("doi", "arxiv_id"):
+                    if incoming[column]:
+                        row = db.execute(f"SELECT * FROM papers WHERE {column}=?", (incoming[column],)).fetchone()
+                        if row:
+                            matches[row["id"]] = row
+                row = db.execute("SELECT p.* FROM papers p JOIN identities i ON i.paper_id=p.id WHERE i.identity=?", (identity,)).fetchone()
+                if row:
+                    matches[row["id"]] = row
+                if len(matches) > 1:
+                    raise LibraryError("conflicting DOI/arXiv identities; manual resolution is required")
+                existing = next(iter(matches.values()), None)
+                if existing is None and incoming["metadata_origin"] != "local_document" and incoming["year"] is not None:
+                    weak = db.execute("SELECT * FROM papers WHERE title_key=? AND year=?", (_title_key(incoming["title"]), incoming["year"])).fetchall()
+                    compatible = [r for r in weak if not any(r[k] and incoming[k] and r[k] != incoming[k] for k in ("doi", "arxiv_id"))]
+                    if len(compatible) == 1:
+                        existing = compatible[0]
+                stamp = _now()
+                if existing:
+                    old = json.loads(existing["data_json"])
+                    merged = _merge(old, incoming)
+                    pid = existing["id"]
+                    has_collection = db.execute("SELECT 1 FROM collections WHERE paper_id=? AND name=?", (pid, collection)).fetchone()
+                    changed = merged != old or not has_collection
+                    result["updated" if changed else "unchanged"] += 1
+                    if changed:
+                        db.execute("UPDATE papers SET title_key=?,year=?,doi=?,arxiv_id=?,data_json=?,updated_at=? WHERE id=?",
+                                   (_title_key(merged["title"]), merged["year"], merged["doi"], merged["arxiv_id"],
+                                    json.dumps(merged, ensure_ascii=False, allow_nan=False), stamp, pid))
+                else:
+                    pid = _identity_id(identity)
+                    db.execute("INSERT INTO papers VALUES(?,?,?,?,?,?,?,?)", (pid, _title_key(incoming["title"]), incoming["year"],
+                               incoming["doi"], incoming["arxiv_id"], json.dumps(incoming, ensure_ascii=False), stamp, stamp))
+                    result["added"] += 1
+                db.execute("INSERT OR IGNORE INTO identities VALUES(?,?)", (identity, pid))
+                db.execute("INSERT OR IGNORE INTO collections VALUES(?,?)", (pid, collection))
+                if pid not in result["paper_ids"]:
+                    result["paper_ids"].append(pid)
+        result["records"] = [self.get(pid) for pid in result["paper_ids"]]
+        return result
+
+    def list(self, collection=None, query="", tag=None):
+        if collection is not None:
+            collection = _collection(collection)
+        query = _text(query, "query", 600, optional=True) or ""
+        if tag is not None:
+            tag = _text(tag, "tag", 80)
+        sql, params = "SELECT p.* FROM papers p", []
+        if collection is not None:
+            sql += " JOIN collections c ON c.paper_id=p.id WHERE c.name=?"
+            params.append(collection)
+        sql += " ORDER BY p.updated_at DESC,p.id"
+        with closing(self._connect()) as db:
+            records = [self._record(db, row) for row in db.execute(sql, params)]
+        if query:
+            wanted = query.casefold()
+            records = [r for r in records if wanted in " ".join([r["title"], r["abstract"], r["doi"] or "", r["arxiv_id"] or "", *r["authors"], *r["tags"]]).casefold()]
+        if tag is not None:
+            records = [r for r in records if tag in r["tags"]]
+        return records
+
+    def get(self, paper_id):
+        _identifier(paper_id)
+        with closing(self._connect()) as db:
+            row = db.execute("SELECT * FROM papers WHERE id=?", (paper_id,)).fetchone()
+            return self._record(db, row) if row else None
+
+    def update(self, paper_id, *, tags=None, reading_status=None, notes=None, collection=None):
+        _identifier(paper_id)
+        changes = {}
+        if tags is not None:
+            changes["tags"] = _tags(tags)
+        if reading_status is not None:
+            if not isinstance(reading_status, str) or reading_status not in READING:
+                raise LibraryError("invalid reading status")
+            changes["reading_status"] = reading_status
+        if notes is not None:
+            changes["notes"] = _text(notes, "notes", MAX_NOTES, optional=True) or ""
+        if collection is not None:
+            collection = _collection(collection)
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM papers WHERE id=?", (paper_id,)).fetchone()
+            if row is None:
+                raise LibraryError("paper not found")
+            value = json.loads(row["data_json"])
+            value.update(changes)
+            db.execute("UPDATE papers SET data_json=?,updated_at=? WHERE id=?", (json.dumps(value, ensure_ascii=False), _now(), paper_id))
+            if collection is not None:
+                # Add membership, not an implicit move that loses previous projects.
+                db.execute("INSERT OR IGNORE INTO collections VALUES(?,?)", (paper_id, collection))
+        return self.get(paper_id)
+
+    def export(self, dest: Path, collection=None):
+        records = self.list(collection=collection)
+        folder = Path(dest).resolve() / ("library-export-" + uuid.uuid4().hex)
+        folder.mkdir(parents=True, exist_ok=False)
+        files = {"bibtex": folder / "references.bib", "markdown": folder / "evidence-matrix.md",
+                 "csv": folder / "evidence-matrix.csv", "json": folder / "library.json"}
+        files["json"].write_text(json.dumps({"schema_version": SCHEMA_VERSION, "collection": collection, "records": records}, ensure_ascii=False, indent=2), encoding="utf-8")
+        files["bibtex"].write_text("\n\n".join(_bibtex(r) for r in records) + ("\n" if records else ""), encoding="utf-8")
+        fields = ["id", "title", "authors", "year", "doi", "arxiv_id", "url", "access_level", "collections", "tags", "reading_status", "notes", "local_text_path", "content_sha256"]
+        with files["csv"].open("w", encoding="utf-8-sig", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=fields)
+            writer.writeheader()
+            for record in records:
+                row = {k: "; ".join(record[k]) if isinstance(record[k], list) else "" if record[k] is None else str(record[k]) for k in fields}
+                # CSV may be opened in Excel; notes/titles must not become formulas.
+                writer.writerow({k: "'" + v if v.lstrip().startswith(("=", "+", "-", "@")) else v for k, v in row.items()})
+        lines = ["# 文献证据矩阵", "", "本表记录资料可用级别和人工阅读状态，不证明论文结论或元数据已经独立验证。",
+                 "本地文件标题可能只是显示名称；未给出的作者、年份和DOI保持未知。笔记是研究者注释，不是论文原文。", "",
+                 "| 文献 | 年份 | 标识 | 可用证据 | 文库 | 标签 | 阅读状态 | 研究笔记 |",
+                 "|---|---|---|---|---|---|---|---|"]
+        for r in records:
+            values = [r["title"], str(r["year"]) if r["year"] else "未知", r["doi"] or r["arxiv_id"] or "未提供",
+                      r["access_level"], "; ".join(r["collections"]), "; ".join(r["tags"]), r["reading_status"], r["notes"] or "—"]
+            lines.append("| " + " | ".join(_markdown(v) for v in values) + " |")
+        lines += ["", "## 原始来源与定位", ""]
+        for r in records:
+            lines += ["### " + _markdown(r["title"]), "", f"- 文库ID：`{r['id']}`",
+                      "- 论文URL：" + _markdown(r["url"] or "未知"),
+                      "- 本地文本：" + _markdown(r["local_text_path"] or "未提供"),
+                      "- 内容SHA-256：" + (r["content_sha256"] or "未提供"),
+                      "- 元数据来源：" + r["metadata_origin"], ""]
+        files["markdown"].write_text("\n".join(lines), encoding="utf-8")
+        return {"export_dir": str(folder), "count": len(records), "collection": collection,
+                **{name: str(path) for name, path in files.items()}}
+
+
+def _bib_escape(value):
+    mapping = {"\\": r"\textbackslash{}", "{": r"\{", "}": r"\}", "%": r"\%", "&": r"\&",
+               "#": r"\#", "_": r"\_", "$": r"\$", "~": r"\textasciitilde{}", "^": r"\textasciicircum{}"}
+    return "".join(mapping.get(c, c) for c in str(value).replace("\n", " ").replace("\r", " "))
+
+
+def _bibtex(record):
+    fields = {"title": record["title"]}
+    if record["authors"]:
+        fields["author"] = " and ".join(record["authors"])
+    for field in ("year", "doi", "url"):
+        if record[field] is not None:
+            fields[field] = record[field]
+    if record["arxiv_id"]:
+        fields.update(eprint=record["arxiv_id"], archivePrefix="arXiv")
+    fields["note"] = f"Evidence access: {record['access_level']}; metadata is not independently verified"
+    return "@misc{" + record["id"] + ",\n" + ",\n".join("  " + k + " = {" + _bib_escape(v) + "}" for k, v in fields.items()) + "\n}"
+
+
+def _markdown(value):
+    return html.escape(str(value), quote=False).replace("|", "&#124;").replace("`", "&#96;").replace("[", "&#91;").replace("]", "&#93;").replace("\r", " ").replace("\n", " ")
+
+
+def documents_from_paths(paths):
+    """Import explicitly chosen local material; never infer publication metadata."""
+    from .research import read_source
+    if not isinstance(paths, (list, tuple)) or len(paths) > 12:
+        raise LibraryError("provide at most twelve local source paths")
+    documents = []
+    for value in paths:
+        path = Path(value).resolve()
+        raw_digest, pages = read_source(path)
+        text = "\n\n".join(f"[Page {page}]\n{body}" if page else body for page, body in pages)
+        metadata_only = "材料类型：出版元数据" in text or "# Crossref 题录检索" in text
+        documents.append({"id": "local-" + raw_digest[:24], "title": path.name, "authors": [], "year": None,
+                          "doi": None, "url": None, "provider": "local_file", "metadata_origin": "local_document",
+                          "access_level": "metadata" if metadata_only else "fulltext", "text": text,
+                          "local_text_path": None,
+                          "local_source_path": str(path), "abstract": "", "license": None,
+                          "content_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(), "public": False})
+    return documents
+
+
+def organize_documents(documents, library_path: Path, dest: Path, collection="默认文库"):
+    """Store papers or an existing downloaded documents.json, then export its project."""
+    if isinstance(documents, (str, Path)):
+        path = Path(documents)
+        if not path.is_file() or path.stat().st_size > MAX_BATCH_BYTES:
+            raise LibraryError("documents.json is missing or exceeds 24 MiB")
+        documents = json.loads(path.read_text(encoding="utf-8-sig"))
+    library = LiteratureLibrary(library_path)
+    ingested = library.ingest(documents, collection)
+    exported = library.export(dest, collection)
+    return {"status": "organized", "database": str(library.path), "collection": collection,
+            "ingest": ingested, "exports": exported, "report": exported["markdown"],
+            "scientific_status": "not_evaluated"}

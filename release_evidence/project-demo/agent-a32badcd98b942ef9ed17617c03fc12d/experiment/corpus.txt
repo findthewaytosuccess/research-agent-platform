@@ -1,0 +1,10 @@
+[S1:L1] instance,method,repeat,makespan
+[S1:L2] I1,DF,1,10
+[S1:L3] I1,Base,1,8
+[S1:L4] I1,Base,2,16
+[S1:L5] I2,DF,1,11
+[S1:L6] I2,Base,1,12
+[S1:L7] I2,Base,2,14
+[S1:L8] I3,DF,1,10
+[S1:L9] I3,Base,1,10
+[S1:L10] I3,Base,2,10

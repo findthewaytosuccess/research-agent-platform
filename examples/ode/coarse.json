@@ -1,0 +1,19 @@
+{
+  "id": "ode-coarse",
+  "title": "前向欧拉法的终点误差是否 ≤ 0.005（4 步）",
+  "adapter": "ode_decay",
+  "mode": "execute",
+  "source": "source.md",
+  "inputs": {},
+  "parameters": {
+    "method": "forward_euler",
+    "k": 1.0,
+    "y0": 1.0,
+    "end_time": 1.0,
+    "steps": 4
+  },
+  "claim": {
+    "metric": "endpoint_absolute_error",
+    "absolute_tolerance": 0.005
+  }
+}

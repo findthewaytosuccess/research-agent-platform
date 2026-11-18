@@ -1,0 +1,28 @@
+{
+  "id": "scheduling-paired",
+  "title": "合成教学用配对比较数据，逐instance比较 DF 与 Base 的 makespan。每单位目标方法一次，基线两次；越小越好，平局计入分母。检验候选法对基线均值的严格胜率是否至少为 0.5。",
+  "mode": "execute",
+  "adapter": "paired_comparison",
+  "source": "scheduling.md",
+  "inputs": {
+    "table": "scheduling.csv"
+  },
+  "parameters": {
+    "unit_column": "instance",
+    "method_column": "method",
+    "repeat_column": "repeat",
+    "value_column": "makespan",
+    "candidate": "DF",
+    "baselines": [
+      "Base"
+    ],
+    "direction": "lower",
+    "missing": "reject",
+    "candidate_repeats": 1,
+    "baseline_repeats": 2
+  },
+  "claim": {
+    "rule": "mean",
+    "min_win_rate": 0.5
+  }
+}

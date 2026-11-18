@@ -1,0 +1,95 @@
+{
+  "sources": [
+    {
+      "id": "S1",
+      "name": "field_note.md",
+      "sha256": "b3b0291404129b409e1651e10f971608b07f86cfaed367d91469998e302e0786",
+      "empty_pages": []
+    },
+    {
+      "id": "S2",
+      "name": "review_note.md",
+      "sha256": "d9ad4307926ffb2dceffae46f4e122cc2df307553457ade47cfb9c5320cfe903",
+      "empty_pages": []
+    }
+  ],
+  "line_map": [
+    {
+      "corpus_line": 1,
+      "source_id": "S1",
+      "page": null,
+      "line": 1,
+      "label": "S1:L1"
+    },
+    {
+      "corpus_line": 2,
+      "source_id": "S1",
+      "page": null,
+      "line": 2,
+      "label": "S1:L2"
+    },
+    {
+      "corpus_line": 3,
+      "source_id": "S1",
+      "page": null,
+      "line": 3,
+      "label": "S1:L3"
+    },
+    {
+      "corpus_line": 4,
+      "source_id": "S1",
+      "page": null,
+      "line": 4,
+      "label": "S1:L4"
+    },
+    {
+      "corpus_line": 5,
+      "source_id": "S1",
+      "page": null,
+      "line": 5,
+      "label": "S1:L5"
+    },
+    {
+      "corpus_line": 6,
+      "source_id": "S1",
+      "page": null,
+      "line": 6,
+      "label": "S1:L6"
+    },
+    {
+      "corpus_line": 7,
+      "source_id": "S2",
+      "page": null,
+      "line": 1,
+      "label": "S2:L1"
+    },
+    {
+      "corpus_line": 8,
+      "source_id": "S2",
+      "page": null,
+      "line": 2,
+      "label": "S2:L2"
+    },
+    {
+      "corpus_line": 9,
+      "source_id": "S2",
+      "page": null,
+      "line": 3,
+      "label": "S2:L3"
+    },
+    {
+      "corpus_line": 10,
+      "source_id": "S2",
+      "page": null,
+      "line": 4,
+      "label": "S2:L4"
+    },
+    {
+      "corpus_line": 11,
+      "source_id": "S2",
+      "page": null,
+      "line": 5,
+      "label": "S2:L5"
+    }
+  ]
+}

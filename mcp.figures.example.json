@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "servers": {
+    "scientific-figures": {
+      "transport": "stdio",
+      "enabled": true,
+      "command": "{python}",
+      "args": ["-m", "reproproof.mcp_figure_server", "--out", "{root}/runs/figures"],
+      "cwd": "{root}",
+      "env": {},
+      "allowed_tools": ["figure_runtime_probe", "list_drawing_templates", "scientific_figure_example", "render_scientific_figure", "use_drawing_template"],
+      "auto_tools": ["list_drawing_templates", "scientific_figure_example", "render_scientific_figure", "use_drawing_template"],
+      "timeout_seconds": 120
+    }
+  }
+}

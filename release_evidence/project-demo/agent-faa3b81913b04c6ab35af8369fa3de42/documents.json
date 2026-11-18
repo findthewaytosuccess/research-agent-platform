@@ -1,0 +1,22 @@
+[
+  {
+    "id": "local-1c25a6d5a5630788db26e7d9",
+    "title": "mean_protocol.md",
+    "text": "# 方法笔记 A · 重复均值口径\n这是一份合成演示材料。对于每个调度算例，DF 给出一个工期，Base 在相同算例上独立重复两次。工期越低越好。\n把 Base 的两个工期取算术平均，再与 DF 的工期比较。DF 更小时记一胜，数值相等记平局。分母包括所有具备完整记录的算例。\n这种口径回答 DF 能否优于基线的平均表现。收录本材料不代表已完成任何实验。\n",
+    "doi": "",
+    "url": "",
+    "provider": "local_file",
+    "access_level": "fulltext",
+    "content_sha256": "1c25a6d5a5630788db26e7d90764cf561a043f9ef81815e64659fe0c8ceecf41"
+  },
+  {
+    "id": "local-6b1734ddf3de7ace8c7082b0",
+    "title": "best_protocol.md",
+    "text": "# 方法笔记 B · 最佳重复口径\n这是一份合成演示材料。比较对象是同一调度算例上的 DF 和 Base，指标为工期，方向为越低越好。\n每个算例取 Base 两次重复中的较小值，再与 DF 比较。相等计为平局并保留在分母中。该口径衡量 DF 能否胜过基线在这两次机会中取得的最好表现。\n关于“胜率是否达到一半”的判断须说明采用的口径，并给出算例级依据。\n",
+    "doi": "",
+    "url": "",
+    "provider": "local_file",
+    "access_level": "fulltext",
+    "content_sha256": "6b1734ddf3de7ace8c7082b0cb133557708afad520d7c2c04b05994b6cf5a11a"
+  }
+]

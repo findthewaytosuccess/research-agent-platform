@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "research-paper-typography",
+  "version": "1.0.0",
+  "name": "科研论文字体与三线表排版",
+  "intents": ["paper_formatting", "paper_writing"],
+  "instructions": ["SKILL.md", "references/reproproof.md"],
+  "default_profile": "simsun-three-line",
+  "profiles": ["simsun-three-line", "academic-noto", "windows-classic"],
+  "formats": ["docx", "latex"],
+  "tools": ["load_manuscript", "font_preflight", "regenerate_figures", "export_manuscript", "render_manuscript", "verify_manuscript", "repair_layout", "report"],
+  "checks": ["content_preserved", "font_profile", "title_color", "table_lines", "table_alignment", "table_background", "pdf_embedded_fonts", "missing_glyphs", "layout_bounds"],
+  "limits": {"max_repair_attempts": 2, "max_actions": 16},
+  "constraints": {
+    "title_color": "000000",
+    "table_background": "FFFFFF",
+    "table_style": "three-line",
+    "table_horizontal_alignment": "center",
+    "table_vertical_alignment": "center",
+    "table_rule_widths_pt": [1.0, 0.5, 1.0],
+    "preserve_scientific_content": true,
+    "human_visual_review_required": true
+  }
+}

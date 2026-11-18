@@ -1,0 +1,175 @@
+{
+  "schema_version": 4,
+  "study_dir": "/workspace/scratch/86edff3401d1/checks/packdemo/project-demo-238a8600ac03/agent-a32badcd98b942ef9ed17617c03fc12d",
+  "report": "/workspace/scratch/86edff3401d1/checks/packdemo/project-demo-238a8600ac03/agent-a32badcd98b942ef9ed17617c03fc12d/research.md",
+  "provider": "offline",
+  "intent": {
+    "intent": "literature_review",
+    "query": "我补了 CSV，请继续上轮配对比较，列出两种口径并写入报告。",
+    "reason": "离线规则识别到证据比较、假设或方案设计请求。",
+    "confidence": 0.7,
+    "model": null,
+    "model_calls": [],
+    "provider": "offline",
+    "classification_mode": "offline_rules",
+    "query_translation_required": true,
+    "intent_provider_requested": "model",
+    "classifier_provider": "offline",
+    "route_seconds": 5.4922999879636336e-05,
+    "selection_reason": "使用显式选择或已配置的分类器。"
+  },
+  "status": "completed",
+  "scientific_status": "pending_verification",
+  "paper_count": 2,
+  "retrieved_chunks": 2,
+  "index": {},
+  "database": "/workspace/scratch/86edff3401d1/checks/packdemo/project-demo-238a8600ac03/knowledge/lexical.sqlite",
+  "stop_reason": "已摘录两份笔记中的汇总口径，实际胜率与优劣须以配对数据核验。; 候选实验已执行并独立重放；每项结论仅限其冻结输入、方法、指标及容差，总研究问题仍待综合验证。",
+  "subclaims": [
+    {
+      "case_id": "C1",
+      "case_file": "case.json",
+      "run_id": "c2287729f113439da27c2601d0813345",
+      "bundle": "checks/c2287729f113439da27c2601d0813345",
+      "run_dir": "/workspace/scratch/86edff3401d1/checks/packdemo/project-demo-238a8600ac03/agent-a32badcd98b942ef9ed17617c03fc12d/experiment/checks/c2287729f113439da27c2601d0813345",
+      "status": "supported",
+      "reason": "按预注册的 mean 口径，在 3 个完整配对上严格胜出 2 次，平局计入分母；胜率达到阈值 0.5。",
+      "verification_recomputed": true,
+      "metrics": {
+        "candidate": "DF",
+        "baselines": [
+          "Base"
+        ],
+        "direction": "lower",
+        "selected_rule": "mean",
+        "min_win_rate": 0.5,
+        "units_observed": 3,
+        "units_paired": 3,
+        "excluded": {},
+        "missing_policy": "reject",
+        "changed_units": [
+          "I1"
+        ],
+        "per_unit": [
+          {
+            "unit": "I1",
+            "candidate": "10",
+            "repeat_counts": {
+              "DF": 1,
+              "Base": 2
+            },
+            "mean": {
+              "baseline_values": {
+                "Base": "12"
+              },
+              "reference": "12",
+              "outcome": "win"
+            },
+            "best": {
+              "baseline_values": {
+                "Base": "8"
+              },
+              "reference": "8",
+              "outcome": "loss"
+            }
+          },
+          {
+            "unit": "I2",
+            "candidate": "11",
+            "repeat_counts": {
+              "DF": 1,
+              "Base": 2
+            },
+            "mean": {
+              "baseline_values": {
+                "Base": "13"
+              },
+              "reference": "13",
+              "outcome": "win"
+            },
+            "best": {
+              "baseline_values": {
+                "Base": "12"
+              },
+              "reference": "12",
+              "outcome": "win"
+            }
+          },
+          {
+            "unit": "I3",
+            "candidate": "10",
+            "repeat_counts": {
+              "DF": 1,
+              "Base": 2
+            },
+            "mean": {
+              "baseline_values": {
+                "Base": "10"
+              },
+              "reference": "10",
+              "outcome": "tie"
+            },
+            "best": {
+              "baseline_values": {
+                "Base": "10"
+              },
+              "reference": "10",
+              "outcome": "tie"
+            }
+          }
+        ],
+        "mean": {
+          "win": 2,
+          "tie": 1,
+          "loss": 0,
+          "win_rate": "2/3"
+        },
+        "best": {
+          "win": 1,
+          "tie": 1,
+          "loss": 1,
+          "win_rate": "1/3"
+        }
+      }
+    }
+  ],
+  "errors": [],
+  "graph": "SQLite-sequential",
+  "checkpoint": "/workspace/scratch/86edff3401d1/checks/packdemo/project-demo-238a8600ac03/agent-a32badcd98b942ef9ed17617c03fc12d/checkpoints.sqlite",
+  "mcp": null,
+  "resolved_question": "我补了 CSV，请继续上轮配对比较，列出两种口径并写入报告。",
+  "organized": null,
+  "project_tasks": [
+    {
+      "task": "review",
+      "status": "completed",
+      "synthesis_mode": "offline_extracts",
+      "document_ids": [
+        "local-1c25a6d5a5630788db26e7d9",
+        "local-6b1734ddf3de7ace8c7082b0"
+      ],
+      "evidence_ids": [
+        "ch_a4a265e1d78410c78c9b4583",
+        "ch_61f69a92f6c6117268236b44"
+      ],
+      "requires_comparison": true,
+      "artifact": "synthesis.json"
+    },
+    {
+      "task": "experiment",
+      "status": "completed",
+      "evidence_ids": [
+        "c2287729f113439da27c2601d0813345"
+      ],
+      "reason": "候选实验已执行并独立重放；每项结论仅限其冻结输入、方法、指标及容差，总研究问题仍待综合验证。",
+      "artifact": "experiment/checks.json"
+    },
+    {
+      "task": "report",
+      "status": "completed",
+      "artifact": "research.md"
+    }
+  ],
+  "project_id": "paired-review",
+  "private_input": false
+}

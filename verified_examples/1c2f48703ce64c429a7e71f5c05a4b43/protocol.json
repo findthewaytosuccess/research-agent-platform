@@ -1,0 +1,1 @@
+{"adapter":"table_summary","claim":{"absolute_tolerance":1e-09,"expected":2.2},"id":"material-a-mean","inputs":{"table":"measurements.csv"},"mode":"execute","parameters":{"column":"conductivity","operation":"mean","where":{"material":"A"}},"source":"protocol.md","title":"合成材料数据 A 组三行的平均导热率"}

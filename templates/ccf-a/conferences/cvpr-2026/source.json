@@ -1,0 +1,23 @@
+{
+  "id": "cvpr-2026",
+  "venue": "CVPR",
+  "year": 2026,
+  "track": "main conference",
+  "stage": "anonymous review",
+  "author_kit_original_included": true,
+  "local_start": "starter.tex",
+  "local_start_origin": "originally authored derivative workflow starter using public package interface, does not include publisher template",
+  "ccf_source": "https://www.ccf.org.cn/Academic_Evaluation/AI/",
+  "guidelines": "https://cvpr.thecvf.com/Conferences/2026/AuthorGuidelines",
+  "download_url": "https://github.com/cvpr-org/author-kit/archive/12909ae437f6dbc7435069cfdb4ca44c18e6a02f.zip",
+  "upstream_entry": "main.tex",
+  "required_upstream": [
+    "cvpr.sty",
+    "ieeenat_fullname.bst"
+  ],
+  "revision": "12909ae437f6dbc7435069cfdb4ca44c18e6a02f",
+  "rules": "8 body pages including figures and tables; only cited references in extra pages.",
+  "official_archive_bundled": true,
+  "included": "official_package_and_authored_starter",
+  "local_verification": "原件状态、内容校验和 SHA-256 见根目录 catalog.json 的 sources。有关本机编译的记录另见包内说明。"
+}

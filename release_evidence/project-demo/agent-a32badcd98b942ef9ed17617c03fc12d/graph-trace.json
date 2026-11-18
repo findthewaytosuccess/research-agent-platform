@@ -1,0 +1,81 @@
+[
+  {
+    "step": 1,
+    "node": "classify_intent",
+    "status": "running",
+    "elapsed_seconds": 0.005
+  },
+  {
+    "step": 2,
+    "node": "classify_intent",
+    "status": "completed",
+    "elapsed_seconds": 0.006,
+    "outputs": [
+      "intent",
+      "tasks"
+    ]
+  },
+  {
+    "step": 3,
+    "node": "use_prior_review",
+    "status": "running",
+    "elapsed_seconds": 0.007
+  },
+  {
+    "step": 4,
+    "node": "use_prior_review",
+    "status": "completed",
+    "elapsed_seconds": 0.008,
+    "outputs": [
+      "downloaded",
+      "hits",
+      "synthesis",
+      "pinned_ids"
+    ]
+  },
+  {
+    "step": 5,
+    "node": "protocol",
+    "status": "running",
+    "elapsed_seconds": 0.012
+  },
+  {
+    "step": 6,
+    "node": "protocol",
+    "status": "completed",
+    "elapsed_seconds": 0.013,
+    "outputs": [
+      "draft"
+    ]
+  },
+  {
+    "step": 7,
+    "node": "execute",
+    "status": "running",
+    "elapsed_seconds": 0.016
+  },
+  {
+    "step": 8,
+    "node": "execute",
+    "status": "completed",
+    "elapsed_seconds": 0.063,
+    "outputs": [
+      "experiment"
+    ]
+  },
+  {
+    "step": 9,
+    "node": "report",
+    "status": "running",
+    "elapsed_seconds": 0.065
+  },
+  {
+    "step": 10,
+    "node": "report",
+    "status": "completed",
+    "elapsed_seconds": 0.068,
+    "outputs": [
+      "result"
+    ]
+  }
+]

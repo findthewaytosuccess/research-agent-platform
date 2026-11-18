@@ -1,0 +1,183 @@
+{
+  "resource_manifest_sha256": "7a94334d527ee7911c16c60879afe241edf917f4eb1692bbb49c49e2d05d8166",
+  "source": "user-provided fixed snapshot",
+  "sources": [
+    {
+      "id": "CoDA",
+      "repository": "https://github.com/google-research/agentic-visualization",
+      "commit": "7866137e303e9e8429ad264f8cbe4233a5895197",
+      "source_path": "sources/CoDA",
+      "archive_sha256": "296458817ab0dd250bd95527814cc0d6cabba7828bd9084b0a94a57fb5221cf7",
+      "source_license": "Apache-2.0",
+      "root_license_files": [
+        "sources/CoDA/LICENSE"
+      ],
+      "integration": "reference only; upstream runtime/code not vendored",
+      "local_handling": "Real __init__.plot and Workflow entry mismatch inspected. Local statistics + independent Artist checker replace semantic demo placeholders.",
+      "copied_implementation": false
+    },
+    {
+      "id": "FigMirror",
+      "repository": "https://github.com/VILA-Lab/FigMirror",
+      "commit": "11631cc31a3ff9f39e0db661c8e08eb480489803",
+      "source_path": "sources/FigMirror",
+      "archive_sha256": "53479c6aea3f63308d29da2ba537c547057752ed653b0031c545911e1e7aaa99",
+      "source_license": "No repository-wide license found in this snapshot; Lucide icon license applies to its icon assets only",
+      "root_license_files": [],
+      "integration": "reference only; upstream runtime/code not vendored",
+      "local_handling": "Original deterministic style extraction only. Missing/placeholder data returns a state; never datagen. Critic receives spec, source overview and independent raw-data check.",
+      "copied_implementation": false
+    },
+    {
+      "id": "chart_plot_ZeroPlot",
+      "repository": "https://github.com/MisterBrookT/zeroplot",
+      "commit": "4788337fe7623160fca043f65b6495a5766dc388",
+      "source_path": "sources/chart_plot_ZeroPlot",
+      "archive_sha256": "07a30d2cdec9c4dcf3feaa2c97c04dfe9b239e5865d66bd9e69c3ffeee787294",
+      "source_license": "MIT",
+      "root_license_files": [
+        "sources/chart_plot_ZeroPlot/LICENSE"
+      ],
+      "integration": "reference only; upstream runtime/code not vendored",
+      "local_handling": "Recorded reference; not imported or executed.",
+      "copied_implementation": false
+    },
+    {
+      "id": "PaperVizAgent",
+      "repository": "https://github.com/google-research/papervizagent",
+      "commit": "e088a8fff74cc363b6897c0843631fff76484908",
+      "source_path": "sources/PaperVizAgent",
+      "archive_sha256": "9f7a25b841c7a3b73c31afa8f811be9856535eab2aa92ccb62c842d5ed200e3d",
+      "source_license": "Apache-2.0",
+      "root_license_files": [
+        "sources/PaperVizAgent/LICENSE"
+      ],
+      "integration": "reference only; upstream runtime/code not vendored",
+      "local_handling": "No upstream diagram/image route registered. Optional adapter options explicitly task_name=plot; strict review JSON, same-Figure PDF/PNG/SVG.",
+      "copied_implementation": false
+    },
+    {
+      "id": "AutoIllustrate",
+      "repository": "https://github.com/SakanaAI/AutoIllustrate",
+      "commit": "af1c9a43b8cbcf430089882b8f2b0f05ba25b217",
+      "source_path": "sources/AutoIllustrate",
+      "archive_sha256": "ccfbbebc1ba9cccd686af12880b77f4a7f07cf5d8b599fadac64840907460713",
+      "source_license": "Apache-2.0",
+      "root_license_files": [
+        "sources/AutoIllustrate/LICENSE"
+      ],
+      "integration": "reference only; upstream runtime/code not vendored",
+      "local_handling": "Not executed. Optional flags explicitly --skip-enhance, independent workdir and review mode/panel-inspects. Collector requires this run ID and hashes, no enhanced raster. Ordinary versus completed Matplotlib placeholders checked separately.",
+      "copied_implementation": false
+    },
+    {
+      "id": "FigTree",
+      "repository": "https://github.com/yepengliu/FigTree",
+      "commit": "2026f801072a53cf0418fa8d75b1c72470035a9c",
+      "source_path": "sources/FigTree",
+      "archive_sha256": "700e55db00409b842288765ca5586401ed582d2bd10789d4fd92520ffecae411",
+      "source_license": "No LICENSE file found in this snapshot",
+      "root_license_files": [],
+      "integration": "reference only; upstream runtime/code not vendored",
+      "local_handling": "No unlicensed code copied. Original sourced graph + local canvases/root arrows. Parse errors, retry exhaustion and critical issues retained; complete source blocks, no prefix truncation.",
+      "copied_implementation": false
+    },
+    {
+      "id": "AI_Scientist_v2",
+      "repository": "https://github.com/SakanaAI/AI-Scientist-v2",
+      "commit": "96bd51617cfdbb494a9fc283af00fe090edfae48",
+      "source_path": "sources/AI_Scientist_v2",
+      "archive_sha256": "45ee6736802bfa54eae0ae2fd150b8617d29943e0d0ca7dbb88108f932fb7b2d",
+      "source_license": "The AI Scientist Source Code License, Version 1.0, December 2025",
+      "root_license_files": [
+        "sources/AI_Scientist_v2/LICENSE"
+      ],
+      "integration": "reference only; upstream runtime/code not vendored",
+      "local_handling": "Not executed. Versioned directories instead of clearing output; bounded owned subprocesses; actual PDF/SVG/PNG parsing rather than counting files.",
+      "copied_implementation": false
+    },
+    {
+      "id": "AI_Scientist_v3",
+      "repository": "https://github.com/SakanaAI/AI-Scientist-v3",
+      "commit": "c22125d1d679afc64d96113c7072621e98953977",
+      "source_path": "sources/AI_Scientist_v3",
+      "archive_sha256": "ff3b5fdf037a70809348eca68054279a3464dcd88fc2c04e728ea37f810055b1",
+      "source_license": "Apache-2.0",
+      "root_license_files": [
+        "sources/AI_Scientist_v3/LICENSE"
+      ],
+      "integration": "reference only; upstream runtime/code not vendored",
+      "local_handling": "Not executed. No ambient-key image enhancement. Independent image_generation=false policy in planning, worker, resume, cache and final artifact collection.",
+      "copied_implementation": false
+    },
+    {
+      "id": "DEEPCHART",
+      "repository": "https://github.com/tangdouer1005/DeepChart",
+      "commit": "b427d162c5ecbe749462aa2466a6fb33e1b48117",
+      "source_path": "sources/DEEPCHART",
+      "archive_sha256": "cd5f98c7a20d48cfa0540d0ac2f5e08676835efd295d3845f1c55c2d8480adbc",
+      "source_license": "License to be determined; all rights reserved (as stated in upstream LICENSE)",
+      "root_license_files": [
+        "sources/DEEPCHART/LICENSE"
+      ],
+      "integration": "reference only; upstream runtime/code not vendored",
+      "local_handling": "Not executed; no dataset redistributed. Lossless restoration remains resource-package-local restore_duplicate_data.py.",
+      "copied_implementation": false
+    },
+    {
+      "id": "VisCodeBench",
+      "repository": "https://github.com/SAIPLL/VisCodeBench",
+      "commit": "ddd93661db0c76905aa14ab8dd2a37cab1411c6f",
+      "source_path": "sources/VisCodeBench",
+      "archive_sha256": "3f5acaa42023b5ffe82025ae76ffe7b063967c8196dc64163182ec348dde2b71",
+      "source_license": "MIT",
+      "root_license_files": [
+        "sources/VisCodeBench/LICENSE"
+      ],
+      "integration": "reference only; upstream runtime/code not vendored",
+      "local_handling": "Read raw call/Artist arrays before any normalization/downsampling. No Hungarian matching/interpolation/DDS pass criterion. Cache includes input/spec/code/font/template hashes.",
+      "copied_implementation": false
+    },
+    {
+      "id": "MatPlotAgent",
+      "repository": "https://github.com/thunlp/MatPlotAgent",
+      "commit": "9cafa262aae7bdf85fccf6d02b2153fb772bc376",
+      "source_path": "sources/MatPlotAgent",
+      "archive_sha256": "6dbc93f56eec4d3720fa2eaec1cce91b2b2ad9858eeccdbd8910cfc7b2237af1",
+      "source_license": "No repository-wide license found in this snapshot",
+      "root_license_files": [],
+      "integration": "reference only; upstream runtime/code not vendored",
+      "local_handling": "Recorded reference; not imported or executed.",
+      "copied_implementation": false
+    },
+    {
+      "id": "ZeroPlot_skill2",
+      "repository": "https://github.com/blackblue-labs/skill2",
+      "commit": "013a10a8e5f7de99898e54bd51d27eb4964da663",
+      "source_path": "sources/chart_plot_ZeroPlot/skill2",
+      "archive_sha256": "7aa4585735ca08d43776995836f4c1d29f60193c65b50a61aa4e3fe2a0df886f",
+      "source_license": "MIT",
+      "root_license_files": [
+        "sources/chart_plot_ZeroPlot/skill2/LICENSE"
+      ],
+      "integration": "reference only; upstream runtime/code not vendored",
+      "local_handling": "Recorded reference; not imported or executed.",
+      "copied_implementation": false
+    }
+  ],
+  "licenses": "Original licences/notices retained unchanged in resource package. Unspecified-licence implementations were not copied. No upstream code is represented as locally audited executable code.",
+  "reference_asset": {
+    "path": "sources/CoDA/assets/line-18.png",
+    "usage": "local palette/aspect/layout measurement; source image is not redistributed in project fixtures",
+    "sha256": "338330bfd5fd9238f79a66162749502cb15e61847b521372ca45b2ba4a7f90ce"
+  },
+  "local_implementation_files": [
+    "reproproof/paper_figures/contracts.py",
+    "reproproof/paper_figures/data.py",
+    "reproproof/paper_figures/render.py",
+    "reproproof/paper_figures/review.py",
+    "reproproof/paper_figures/methods.py",
+    "reproproof/paper_figures/paper.py",
+    "reproproof/paper_figures/runner.py"
+  ]
+}

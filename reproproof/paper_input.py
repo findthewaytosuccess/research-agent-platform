@@ -1,0 +1,135 @@
+"""Resolve explicit paper identifiers and preserve PDF page/line provenance."""
+import hashlib
+import io
+import json
+from pathlib import Path
+import re
+from urllib import request, error, parse
+from .papers import parse_arxiv, parse_crossref, _read_url, NoRedirect, PaperError
+
+MAX_PDF = 12 * 1024 * 1024
+ARXIV_ID = r"(?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?/\d{7})(?:v\d+)?"
+
+
+def extract_references(question):
+    matcher = re.compile(
+        r"(?:https?://(?:www\.)?arxiv\.org/(?:abs|pdf|html)/|arxiv\s*:\s*|10\.48550/arxiv\.)"
+        r"(?P<arxiv>" + ARXIV_ID + r")|(?P<library>library:lib_[a-f0-9]{24})|(?P<doi>10\.\d{4,9}/[-A-Z0-9._;()/:+]+)", re.I)
+    refs = []
+    for match in matcher.finditer(question):
+        if match["library"]:
+            ref=match["library"].lower()
+        elif match["arxiv"]:
+            ref = "arxiv:" + match["arxiv"]
+        else:
+            doi = match["doi"].rstrip(".,;:")
+            while doi.endswith(")") and doi.count("(") < doi.count(")"):
+                doi = doi[:-1]
+            # A DOI URL identifying arXiv should use its full-text acquisition path.
+            prefix = "10.48550/arxiv."
+            ref = ("arxiv:" + doi[len(prefix):] if doi.lower().startswith(prefix) else "doi:" + doi)
+        if ref not in refs:
+            refs.append(ref)
+    return refs[:4]
+
+
+def _pdf(url):
+    parsed = parse.urlsplit(url)
+    if parsed.scheme != "https" or parsed.netloc != "arxiv.org" or not re.fullmatch(r"/pdf/" + ARXIV_ID, parsed.path) or parsed.query or parsed.fragment:
+        raise PaperError("Only an explicitly resolved public arXiv PDF is permitted")
+    req = request.Request(url, headers={"User-Agent": "ReproProof-reproduction/0.5", "Accept": "application/pdf"})
+    try:
+        with request.build_opener(NoRedirect).open(req, timeout=25) as response:
+            raw = response.read(MAX_PDF + 1)
+    except error.HTTPError as exc:
+        raise PaperError(f"Paper PDF returned HTTP {exc.code}; no login or redirect followed") from None
+    except OSError:
+        raise PaperError("Paper PDF request failed") from None
+    if len(raw) > MAX_PDF or not raw.startswith(b"%PDF"):
+        raise PaperError("Paper is not a PDF within the 12 MiB acquisition budget")
+    return raw
+
+
+def pdf_text(raw):
+    from pypdf import PdfReader
+    reader = PdfReader(io.BytesIO(raw))
+    if reader.is_encrypted or len(reader.pages) > 200:
+        raise PaperError("Use an unencrypted PDF of at most 200 pages")
+    lines, pages, mapping = [], [], []
+    for number, page in enumerate(reader.pages, 1):
+        text = page.extract_text() or ""
+        pages.append({"page": number, "text": text})
+        for n, body in enumerate(text.splitlines(), 1):
+            if body.strip():
+                label = f"P{number}:L{n}"
+                lines.append(f"[{label}] {body}")
+                mapping.append({"line": len(lines), "page": number, "page_line": n, "label": label})
+    result = "\n".join(lines)
+    if not result.strip() or len(result.encode()) > 2 * 1024 * 1024:
+        raise PaperError("PDF text is empty/scanned or exceeds the 2 MiB text budget")
+    return result, pages, mapping
+
+
+def resolve_reference(reference, dest, network=True):
+    """No guessing by title: explicit arXiv, DOI or a supplied local document."""
+    if not isinstance(reference, str) or not reference.strip() or len(reference) > 1000:
+        raise ValueError("paper reference must be bounded nonempty text")
+    dest = Path(dest); dest.mkdir(parents=True, exist_ok=True)
+    refs = extract_references(reference)
+    if not refs and re.fullmatch(ARXIV_ID, reference.strip(), re.I):
+        refs = ["arxiv:" + reference.strip()]
+    if refs and refs[0].startswith("arxiv:"):
+        if not network:
+            raise PaperError("指定论文尚无本地快照；当前关闭联网，请提供本地论文。")
+        identifier = refs[0].split(":", 1)[1]
+        rows = parse_arxiv(_read_url("https://export.arxiv.org/api/query?" + parse.urlencode({"id_list": identifier})))
+        if len(rows) != 1:
+            raise PaperError("无法唯一定位arXiv论文")
+        paper = rows[0]
+        url = "https://arxiv.org/pdf/" + identifier
+        raw = _pdf(url)
+        text, pages, mapping = pdf_text(raw)
+        (dest / "paper.pdf").write_bytes(raw)
+        paper.update(text=text, pages=pages, line_map=mapping, access_level="fulltext", public=True,
+                     arxiv_id=identifier, raw_path=str((dest / "paper.pdf").resolve()), acquired_url=url,
+                     raw_sha256=hashlib.sha256(raw).hexdigest(), extraction_note="PDF physical page and extracted page-line mapping; math glyphs may need visual verification")
+    elif refs and refs[0].startswith("doi:"):
+        if not network:
+            raise PaperError("DOI需要联网解析，或请提供本地论文。")
+        doi = refs[0].removeprefix("doi:")
+        payload = json.loads(_read_url("https://api.crossref.org/works/" + parse.quote(doi, safe="")))
+        rows = parse_crossref({"message": {"items": [payload["message"]]}})
+        if not rows:
+            raise PaperError("DOI未返回可识别论文")
+        paper = rows[0]
+        paper.update(text=paper.get("abstract", ""), public=True,
+                     access_level="abstract" if paper.get("abstract") else "metadata",
+                     errors=["仅取得DOI元数据/摘要，完整复现需全文方法与实验条件。"])
+    else:
+        path = Path(reference).expanduser()
+        if not path.is_file():
+            raise PaperError("请提供明确的arXiv链接/编号、DOI或本地论文文件；题名不足以确认复现对象。")
+        if path.stat().st_size > MAX_PDF or path.suffix.lower() not in {".pdf", ".md", ".txt", ".csv"}:
+            raise PaperError("本地资料需为12MiB以内的PDF/UTF-8文本。")
+        raw = path.read_bytes()
+        if len(raw) > MAX_PDF:
+            raise PaperError("本地资料超出大小预算。")
+        digest = hashlib.sha256(raw).hexdigest()
+        frozen = dest / ("input-source" + path.suffix.lower())
+        frozen.write_bytes(raw)
+        if path.suffix.lower() == ".pdf":
+            text, pages, mapping = pdf_text(raw)
+        else:
+            text = raw.decode("utf-8-sig")
+            pages, mapping = [], []
+        paper = {"id": "local-" + digest[:24], "title": path.stem, "authors": [], "year": None,
+                 "doi": "", "url": "", "provider": "local_file", "access_level": "fulltext",
+                 "text": text, "pages": pages, "line_map": mapping, "public": False,
+                 "raw_path": str(frozen.resolve()), "raw_sha256": digest,
+                 "metadata_origin": "local_document", "license": None}
+    text = paper.get("text", "")
+    paper["content_sha256"] = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    paper["text_path"] = str((dest / "source.txt").resolve())
+    (dest / "source.txt").write_text(text, encoding="utf-8")
+    (dest / "metadata.json").write_text(json.dumps({k: v for k, v in paper.items() if k not in {"text", "pages"}}, ensure_ascii=False, indent=2), encoding="utf-8")
+    return paper

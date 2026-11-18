@@ -1,0 +1,226 @@
+{
+  "python": "3.12.14 (main, Aug 25 2026, 14:00:49) [Clang 22.1.3 ]",
+  "platform": "Linux",
+  "passed": true,
+  "provider": "offline",
+  "graph_backend": "SQLite-sequential",
+  "tests": {
+    "python": 308,
+    "python_status": "OK",
+    "javascript": 2,
+    "javascript_status": "pass",
+    "javascript_syntax": [
+      "app.js",
+      "paired_form.js"
+    ]
+  },
+  "commands": {
+    "tests": {
+      "command": [
+        "python",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests",
+        "-v"
+      ],
+      "exit_code": 0
+    },
+    "demo": {
+      "command": [
+        "python",
+        "start.py",
+        "demo"
+      ],
+      "exit_code": 0
+    },
+    "branches": {
+      "command": [
+        "python",
+        "start.py",
+        "demo-branches"
+      ],
+      "exit_code": 0
+    },
+    "evaluation": {
+      "command": [
+        "python",
+        "start.py",
+        "evaluate"
+      ],
+      "exit_code": 0
+    },
+    "project_demo": {
+      "command": [
+        "python",
+        "scripts/demo_research_project.py"
+      ],
+      "exit_code": 0
+    },
+    "transfer": {
+      "command": [
+        "python",
+        "scripts/benchmark_transfer.py"
+      ],
+      "exit_code": 0
+    },
+    "adapters": {
+      "command": [
+        "python",
+        "-m",
+        "reproproof",
+        "list"
+      ],
+      "exit_code": 0
+    },
+    "agent_offline": {
+      "command": [
+        "python",
+        "start.py",
+        "ask",
+        "--question",
+        "比较现有资料的证据缺口",
+        "--provider",
+        "offline",
+        "--no-network",
+        "--embedding",
+        "lexical",
+        "--source",
+        "examples/open_question/field_note.md",
+        "--source",
+        "examples/open_question/review_note.md"
+      ],
+      "exit_code": 0
+    }
+  },
+  "demo": true,
+  "branch_assertions": {
+    "missing_data_stops_without_execution": true,
+    "ready_is_independently_supported": true,
+    "failed_execution_is_blocked_not_verified": true,
+    "ode_fine_supported": true,
+    "ode_coarse_mismatch": true,
+    "jssp_valid_supported": true,
+    "jssp_overlap_mismatch": true,
+    "unknown_adapter_stops_without_execution": true,
+    "protocol_mismatch_stops_without_execution": true,
+    "kalman_has_hypothesis_without_execution": true,
+    "same_material_question_and_sources": true,
+    "material_cites_both_documents": true,
+    "same_scalar_different_constraints": true
+  },
+  "project_demo_checks": {
+    "both_turns_include_a_sourced_comparison": true,
+    "literature_comparison_finished": true,
+    "reviewed_two_distinct_notes": true,
+    "first_turn_waited_for_csv": true,
+    "continued_using_both_notes": true,
+    "independent_replay": true,
+    "both_win_rates": true,
+    "visible_in_final_report": true,
+    "project_finished": true
+  },
+  "replays": [
+    {
+      "run_id": "1c2f48703ce64c429a7e71f5c05a4b43",
+      "status": "supported",
+      "reason": "在给定筛选规则和容差内与预设数值一致。",
+      "verification_recomputed": true,
+      "metrics": {
+        "checked_value": "2.2",
+        "selected_rows": 3,
+        "operation": "mean",
+        "absolute_tolerance": "1E-9"
+      }
+    },
+    {
+      "run_id": "3bd0a750a0f64ce389aee46b755164b3",
+      "status": "supported",
+      "reason": "轨迹符合前向欧拉递推，终点的绝对误差在容限内。",
+      "verification_recomputed": true,
+      "metrics": {
+        "steps": 100,
+        "absolute_tolerance": 0.005,
+        "endpoint": 0.3660323412732296,
+        "analytic_endpoint": 0.36787944117144233,
+        "absolute_error": 0.0018470998982127451
+      }
+    },
+    {
+      "run_id": "4c9ffbc997f6413ab30bbcc1b5408b0f",
+      "status": "mismatch",
+      "reason": "M0 上 J3/op1 与 J2/op3 重叠。",
+      "verification_recomputed": true,
+      "metrics": {
+        "operations": 36,
+        "expected_operations": 36,
+        "max_end": 55,
+        "conflict_machine": 0,
+        "overlap_interval": [
+          21,
+          22
+        ]
+      }
+    },
+    {
+      "run_id": "a16890f7e01c48e68127f359479d6bde",
+      "status": "supported",
+      "reason": "记录的标准 JSSP 排程满足约束，重算工期与声明吻合。",
+      "verification_recomputed": true,
+      "metrics": {
+        "operations": 36,
+        "expected_operations": 36,
+        "max_end": 55,
+        "makespan": 55
+      }
+    },
+    {
+      "run_id": "c7d7b5e9c8b3450e8822de2dd0c4c963",
+      "status": "mismatch",
+      "reason": "实际运行的终点误差超过预设容限。",
+      "verification_recomputed": true,
+      "metrics": {
+        "steps": 4,
+        "absolute_tolerance": 0.005,
+        "endpoint": 0.31640625,
+        "analytic_endpoint": 0.36787944117144233,
+        "absolute_error": 0.051473191171442334
+      }
+    },
+    {
+      "run_id": "41acddd47cfb4fe1840cb8a1ee34f6ed",
+      "status": "supported",
+      "reason": "在给定筛选规则和容差内与预设数值一致。",
+      "verification_recomputed": true,
+      "metrics": {
+        "checked_value": "2.2",
+        "selected_rows": 3,
+        "operation": "mean",
+        "absolute_tolerance": "1E-9"
+      }
+    }
+  ],
+  "web_http": {
+    "test": "real loopback HTTP, two-turn upload + paired spec + report",
+    "first_status": "needs_evidence",
+    "second_status": "completed",
+    "provider": "offline",
+    "private_input": true,
+    "matched_in_chat": [
+      "2/3",
+      "1/3",
+      "I1"
+    ],
+    "success": true
+  },
+  "not_measured": [
+    "原生 LangGraph 路径",
+    "真实大模型推理和 GPU",
+    "云端服务",
+    "Word 或 Visio 原生渲染",
+    "LaTeX 编译和成品视觉验收",
+    "真实浏览器点击，宿主禁止 Chromium 创建启动套接字"
+  ],
+  "ft06_docx_render": "LibreOffice 生成两页并逐页核看。"
+}

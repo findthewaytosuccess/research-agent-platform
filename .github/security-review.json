@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "policy": "Hash-bound reviewed fixtures. Never waive known secret environment matches, provider tokens, private keys or JWTs. Re-review on any file change.",
+  "files": [
+    {
+      "path": "tests/test_mcp_client.py",
+      "sha256": "c573528db6f8c508f8b2980713248130fbdd52d5ab0c6452320c47cd6dfa4712",
+      "allowed_rules": [
+        "literal_credential_candidate"
+      ],
+      "reason": "Negative configuration test: deliberately invalid non-credential sentinel; assertion rejects literal credentials."
+    },
+    {
+      "path": "tests/test_reproduction_runner.py",
+      "sha256": "9256849e1483c88f33b52f782ef34b3ffff411cb068cef57d53d049432554ac2",
+      "allowed_rules": [
+        "literal_credential_candidate"
+      ],
+      "reason": "Environment-isolation test sentinels: assertions prove workers do not inherit these synthetic values."
+    },
+    {
+      "path": "tests/test_vision_review.py",
+      "sha256": "11ef9aca2b78bbfa86dc67757c0e20464b1097f7a3a2a5b7f14dc6716b0d8e15",
+      "allowed_rules": [
+        "literal_credential_candidate",
+        "credential_url",
+        "private_network_address"
+      ],
+      "reason": "Negative vision transport tests: synthetic credentials and local/private addresses are rejected before I/O."
+    },
+    {
+      "path": "templates/diagrams/user-deep-learning/original.pptx",
+      "sha256": "9c0b559adef80eeb4b9617a7d98bd1dfa21dff5f38c3395ace5e26c69fb28342",
+      "allowed_rules": [
+        "ole_object_requires_review"
+      ],
+      "reason": "User-supplied registered 53-slide drawing template; 323 Equation OLE objects, static ASCII/UTF-16 scan and pinned source hash; no execution or modification."
+    },
+    {
+      "path": "templates/ccf-a/originals/pg4-sample-word-template-2.docx",
+      "sha256": "e8fffe32a9700bceaf13d6e361b2901ee5e7e0dccd9acb0b959de76ffea51551",
+      "allowed_rules": [
+        "ole_object_requires_review"
+      ],
+      "reason": "Registered publisher Word template with two static embedded objects (Word/Equation); original registry hash and static string scan retained; not executed."
+    }
+  ]
+}

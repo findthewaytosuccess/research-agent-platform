@@ -1,0 +1,35 @@
+{
+  "id": "kdd-2026",
+  "venue": "SIGKDD",
+  "year": 2026,
+  "track": "research",
+  "stage": "anonymous review",
+  "ccf": "A",
+  "ccf_source": "https://www.ccf.org.cn/Academic_Evaluation/DM_CS/",
+  "guidelines": "https://kdd2026.kdd.org/research-track-call-for-papers/",
+  "source_page": "https://ctan.org/pkg/acmart",
+  "download_url": "https://mirror.math.princeton.edu/pub/CTAN/macros/latex/contrib/acmart.zip",
+  "archive_filename": "acmart.zip",
+  "original_entry": "acmart.ins",
+  "presentation_file": "main.tex",
+  "included": "official_package_and_authored_starter",
+  "must_find": [
+    "acmart.dtx",
+    "samples.ins",
+    "samples.dtx",
+    "ACM-Reference-Format.bst",
+    "sigconf.pdf"
+  ],
+  "word_offered": true,
+  "word_url": "https://www.acm.org/binaries/content/assets/publications/word_style/interim-template-style/interim-layout.docx",
+  "body_pages": 8,
+  "review_options": [
+    "sigconf",
+    "anonymous",
+    "review"
+  ],
+  "check_date": "2026-11-13",
+  "generated_upstream_entry": "sigconf.tex",
+  "official_archive_bundled": true,
+  "local_verification": "原件状态、内容校验和 SHA-256 见根目录 catalog.json 的 sources。有关本机编译的记录另见包内说明。"
+}

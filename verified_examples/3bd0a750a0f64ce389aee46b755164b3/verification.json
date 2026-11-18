@@ -1,0 +1,1 @@
+{"metrics":{"absolute_error":0.0018470998982127451,"absolute_tolerance":0.005,"analytic_endpoint":0.36787944117144233,"endpoint":0.3660323412732296,"steps":100},"reason":"轨迹符合前向欧拉递推，终点的绝对误差在容限内。","status":"supported"}

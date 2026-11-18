@@ -1,0 +1,100 @@
+{
+  "schema_version": 1,
+  "kind": "research_plan",
+  "scientific_status": "pending_verification",
+  "experiment_executed": false,
+  "provider": "offline",
+  "model": null,
+  "question": "比较材料导热率时，现有记录支持哪些统计核算，还缺哪些实验条件？",
+  "source": {
+    "name": "corpus.txt",
+    "sha256": "79d7d5b8df8e9a44ca37b3b4eda9fe4bfeb63a38f403aa4ab305380b9743d4bf",
+    "line_count": 11
+  },
+  "trace": [
+    {
+      "step": 1,
+      "action": "search_source",
+      "arguments": {
+        "query": "比较材料导热率时，现有记录支持哪些统计核算，还缺哪些实验条件？"
+      },
+      "returned_lines": [
+        2,
+        1,
+        3,
+        5,
+        6
+      ]
+    },
+    {
+      "step": 2,
+      "action": "finish_plan",
+      "policy": "fixed_offline_template"
+    }
+  ],
+  "proposed_steps": [
+    "从原文确定研究对象、指标、单位与可检验的主张。",
+    "列出所需输入、分析方法、比较标准与计算预算，并逐项定位来源。",
+    "选择适用的执行与验证方法；证据不足时保留待核项。"
+  ],
+  "open_questions": [
+    "本计划未执行实验。所引原文能否支持目标主张仍需核查。"
+  ],
+  "source_evidence": [
+    {
+      "start": 2,
+      "end": 2,
+      "excerpts": [
+        {
+          "line": 2,
+          "text": "[S1:L2] 研究问题是比较材料 A 和 B 的导热率，并找出可能解释差异的实验因素。",
+          "truncated": false
+        }
+      ]
+    },
+    {
+      "start": 1,
+      "end": 1,
+      "excerpts": [
+        {
+          "line": 1,
+          "text": "[S1:L1] # 材料导热测量记录（合成教学材料）",
+          "truncated": false
+        }
+      ]
+    },
+    {
+      "start": 3,
+      "end": 3,
+      "excerpts": [
+        {
+          "line": 3,
+          "text": "[S1:L3] 当前表格只含材料标签、运行编号和导热率。每种标签三条记录。",
+          "truncated": false
+        }
+      ]
+    },
+    {
+      "start": 5,
+      "end": 5,
+      "excerpts": [
+        {
+          "line": 5,
+          "text": "[S1:L5] 如需从数值差异推断材料性质，应补做温度匹配和校准，并记录样品批次。",
+          "truncated": false
+        }
+      ]
+    },
+    {
+      "start": 6,
+      "end": 6,
+      "excerpts": [
+        {
+          "line": 6,
+          "text": "[S1:L6] 该记录用于测试科研工作流。表格数据为构造数据，没有发生真实材料测量。",
+          "truncated": false
+        }
+      ]
+    }
+  ]
+}

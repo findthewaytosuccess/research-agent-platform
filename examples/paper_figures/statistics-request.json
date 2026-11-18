@@ -1,0 +1,110 @@
+{
+  "kind": "statistical",
+  "data_path": "statistics-test-fixture.csv",
+  "data_kind": "test_fixture",
+  "panels": [
+    {
+      "id": "line",
+      "kind": "line",
+      "x": "x",
+      "y": "value",
+      "series": "algorithm",
+      "unit": "score",
+      "x_unit": "step",
+      "number_type": "float",
+      "tolerance": {
+        "atol": 1e-10,
+        "rtol": 1e-10
+      },
+      "aggregate": "mean"
+    },
+    {
+      "id": "grouped_bar",
+      "kind": "grouped_bar",
+      "x": "x",
+      "y": "value",
+      "series": "algorithm",
+      "unit": "score",
+      "x_unit": "step",
+      "number_type": "float",
+      "tolerance": {
+        "atol": 1e-10,
+        "rtol": 1e-10
+      },
+      "aggregate": "mean"
+    },
+    {
+      "id": "scatter",
+      "kind": "scatter",
+      "x": "x",
+      "y": "value",
+      "series": "algorithm",
+      "unit": "score",
+      "x_unit": "step",
+      "number_type": "float",
+      "tolerance": {
+        "atol": 1e-10,
+        "rtol": 1e-10
+      },
+      "aggregate": "mean"
+    },
+    {
+      "id": "box",
+      "kind": "box",
+      "x": "x",
+      "y": "value",
+      "series": "algorithm",
+      "unit": "score",
+      "x_unit": "step",
+      "number_type": "float",
+      "tolerance": {
+        "atol": 1e-10,
+        "rtol": 1e-10
+      },
+      "aggregate": "mean"
+    },
+    {
+      "id": "heatmap",
+      "kind": "heatmap",
+      "x": "x",
+      "y": "value",
+      "series": "algorithm",
+      "unit": "score",
+      "x_unit": "step",
+      "number_type": "float",
+      "tolerance": {
+        "atol": 1e-10,
+        "rtol": 1e-10
+      },
+      "aggregate": "mean"
+    },
+    {
+      "id": "band",
+      "kind": "band",
+      "x": "x",
+      "y": "value",
+      "series": "algorithm",
+      "unit": "score",
+      "x_unit": "step",
+      "number_type": "float",
+      "tolerance": {
+        "atol": 1e-10,
+        "rtol": 1e-10
+      },
+      "aggregate": "mean",
+      "error": {
+        "type": "sem",
+        "ddof": 1,
+        "repeat_key": "seed",
+        "basis": "seeds"
+      }
+    }
+  ],
+  "style": {
+    "font_family": "Times New Roman",
+    "width_inches": 10,
+    "height_inches": 8,
+    "columns": 2,
+    "legend": "outside"
+  }
+}

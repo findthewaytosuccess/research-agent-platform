@@ -1,0 +1,12 @@
+# Scientific receipts and template registries contain SHA-256 checks of exact bytes.
+# Preserve existing bytes across Linux and Windows; do not normalize frozen inputs.
+* -text
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.pdf binary
+*.zip binary
+*.pptx binary
+*.docx binary
+*.vsdx binary

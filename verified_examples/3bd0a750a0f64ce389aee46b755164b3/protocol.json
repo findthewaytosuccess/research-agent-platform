@@ -1,0 +1,1 @@
+{"adapter":"ode_decay","claim":{"absolute_tolerance":0.005,"metric":"endpoint_absolute_error"},"id":"ode-pass","inputs":{},"mode":"execute","parameters":{"end_time":1.0,"k":1.0,"method":"forward_euler","steps":100,"y0":1.0},"source":"source.md","title":"前向欧拉法的终点误差是否 ≤ 0.005（100 步）"}

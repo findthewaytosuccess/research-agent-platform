@@ -1,0 +1,27 @@
+{
+  "ccf": "A",
+  "ccf_category": "人工智能",
+  "ccf_source": "https://www.ccf.org.cn/Academic_Evaluation/AI/",
+  "year": 2026,
+  "track": "main",
+  "stage": "review",
+  "word_offered": false,
+  "included": "official_package_and_authored_starter",
+  "presentation_file": "main.tex",
+  "official_archive_bundled": true,
+  "check_date": "2026-11-13",
+  "id": "icml-2026",
+  "venue": "ICML",
+  "guidelines": "https://icml.cc/Conferences/2026/AuthorInstructions",
+  "source_page": "https://icml.cc/Conferences/2026/AuthorInstructions",
+  "download_url": "https://media.icml.cc/Conferences/ICML2026/Styles/icml2026.zip",
+  "archive_filename": "icml2026.zip",
+  "original_entry": "example_paper.tex",
+  "must_find": [
+    "icml2026.sty",
+    "icml2026.bst"
+  ],
+  "body_pages": 8,
+  "review_notes": "主会匿名初稿正文最多 8 页；录用后的 accepted 选项只用于终稿。主会需 impact statement。",
+  "local_verification": "原件状态、内容校验和 SHA-256 见根目录 catalog.json 的 sources。有关本机编译的记录另见包内说明。"
+}

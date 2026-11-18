@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "servers": {
+    "research-demo": {
+      "transport": "stdio",
+      "enabled": true,
+      "command": "{python}",
+      "args": ["-m", "reproproof.mcp_demo_server"],
+      "cwd": "{root}",
+      "env": {},
+      "allowed_tools": ["mean", "echo"],
+      "auto_tools": ["mean"],
+      "timeout_seconds": 20
+    }
+  }
+}

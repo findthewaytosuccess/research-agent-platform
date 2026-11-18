@@ -1,0 +1,384 @@
+{
+  "id": "user-deep-learning",
+  "original_name": "深度学习模型绘图模板 .pptx",
+  "sha256": "9c0b559adef80eeb4b9617a7d98bd1dfa21dff5f38c3395ace5e26c69fb28342",
+  "size_emu": {
+    "cx": "12192000",
+    "cy": "6858000",
+    "type": "screen4x3"
+  },
+  "slides": [
+    {
+      "slide": 1,
+      "text": "卷积神经网络结构 | （ | 1 | ） | （ | 2 | ） | .............. | .............. | 0 | 1 | 8 | 9 | 5 | × | 5  | Convolution | 2 | × | 2  | Subsampling | 5 | × | 5  | Convolution | 2 | × | 2  | Subsampling | Fully | Connected | Fully | Connected | Input | 1 | × | 28 | × | 28 | Feature maps | 4 | × | 24 | × | 24 | Feature maps | 4 | × | 12 | × | 12 | Feature maps | 8 | × | 8 | × | 8 | Feature maps | 8 | × | 4 | × | 4 | n | 1 | Output | n | 2 | C | 1 | S | 1 | C | 2 | S | 2 | Feature Extraction | Classification | 卷积 | 池化 | 池化 | 卷积 | 全连接 | 全连接 | 输出 | 卷积层 | 全连接层 | 输出层 | 输入层 | 1 | 2 | 3",
+      "native_shapes": 140,
+      "groups": 23,
+      "pictures": 2
+    },
+    {
+      "slide": 2,
+      "text": "𝓕  | ~ | 𝓕  | ^ | Split | ^ | ~ | Kernel 3 | × | 3  | Kernel 5 | × | 5 | 𝓕 | gp | 𝓕 | fc | softmax | Select | Fuse | element-wise summation | element-wise product | Selective Kernel Convolution | Original image | https://arxiv.org/abs/1903.06586",
+      "native_shapes": 115,
+      "groups": 24,
+      "pictures": 13
+    },
+    {
+      "slide": 3,
+      "text": "1 | 0 | 3 | 0 | 1 | 2 | 2 | 1 | 1 | 0 | 2 | 3 | 2 | 2 | 0 | 1 | 1 | 2 | 0 | 1 | 1 | 1 | 1 | 1 | 0 | 3 | 0 | 2 | 0 | 0 | 2 | 0 | 0 | 1 | 2 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | · | · | · | · | 4 | · | · | 5 | 5 | · | · | · | · | · | 5 | · | 输入图像 | 6 | × | 6 | 卷积核 | 3 | × | 3 | 特征图 | 4 | × | 4 | 卷积 | 1 | 1 | 1 | 1 | 0 | 0 | 0 | 1 | 1 | 1 | 0 | 0 | 1 | 1 | 0 | 0 | 1 | 1 | 0 | 0 | 1 | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 1 | 0 | 1 | 1 | 0 | 1 | 4 | = | 5 | × | 5 image | convolution | filter | feature map | （ | 1 | ） | （ | 2 | ）",
+      "native_shapes": 134,
+      "groups": 17,
+      "pictures": 1
+    },
+    {
+      "slide": 4,
+      "text": "CONV | 11x11. | stride=4 | ， | 96 kernels | Overlapping | Max POOL | 3x3, | stride=2 | CONV | 5x5,pad=2 | 256 kernels | Overlapping | Max POOL | 3x3, | stride=2 | CONV | 3x3,pad=1 | 374 kernels | CONV | 3x3,pad=1 | 384 kernels | Overlapping | Max POOL | 3x3, | stride=2 | CONV | 3x3,pad=1 | 256 kernels | FC | FC",
+      "native_shapes": 46,
+      "groups": 6,
+      "pictures": 0
+    },
+    {
+      "slide": 5,
+      "text": "Overlapping | Max POOL | 3x3, | stride=2 | 13 | 13 | CONV | 11x11 | ， | stride=4 | ， | 96 kernels | Overlapping | Max POOL | 3x3, | stride=2 | CONV | 5x5,pad=2 | 256 kernels | CONV | 3x3,pad=1 | 384 kernels | CONV | 3x3,pad=1 | 384 kernels | Overlapping | Max POOL | 3x3, | stride=2 | CONV | 3x3,pad=1 | 256 kernels | FC | FC | 227 | 227 | 11 | 11 | 3 | 55 | 55 | 96 | 27 | 96 | 27 | 27 | 27 | 256 | 13 | 13 | 256 | 13 | 13 | 384 | 13 | 13 | 384 | 256 | 6 | 6 | 256 | 4096 | 4096 | 1000 | softmax",
+      "native_shapes": 78,
+      "groups": 6,
+      "pictures": 0
+    },
+    {
+      "slide": 6,
+      "text": "",
+      "native_shapes": 17,
+      "groups": 3,
+      "pictures": 0
+    },
+    {
+      "slide": 7,
+      "text": "CONV | 3x3 | ， | stride=1 | ， | 32 kernels | 32 | 32 | 3 | 32 | 32 | 32 | 3 | 3 | 32 | 32 | 32 | Max POOL | 2 | x2 | , | stride=2 | 32 | 16 | 16 | CONV | 3x3 | ， | stride=1 | ， | 64 kernels | 16 | 16 | 16 | 16 | 64 | Max POOL | 2 | x2 | , | stride=2 | CONV | 3x3, | 128 kernels | 8 | 64 | 8 | 8 | 8 | 8 | 8 | 128 | Max POOL | 2 | x2 | , | stride=2 | 4 | 4 | 128 | FC | FC | 2048 | 512 | 10 | softmax | SENet | 16 | 64 | 16",
+      "native_shapes": 91,
+      "groups": 6,
+      "pictures": 0
+    },
+    {
+      "slide": 8,
+      "text": "Max POOL | 2x2, | stride=2 | 8 | 8 | CONV | 3x3 | ， | stride=1 | ， | 96 kernels | Max POOL | 2 | x2 | , | stride=2 | CONV | 3x3, | 256 kernels | CONV | 3x3, | 384 kernels | CONV | 3x3, | 384 kernels | Max POOL | 2x2, | stride=2 | CONV | 3x3, | 256 kernels | FC | FC | 32 | 32 | 3 | 32 | 32 | 96 | 16 | 96 | 16 | 16 | 16 | 256 | 8 | 8 | 256 | 8 | 8 | 8 | 8 | 384 | 256 | 4 | 4 | 256 | 4096 | 512 | 10 | softmax | 3 | 3 | SENet | SENet | SENet | 384",
+      "native_shapes": 104,
+      "groups": 10,
+      "pictures": 0
+    },
+    {
+      "slide": 9,
+      "text": "4 | 6 | 8 | 1 | 5 | 3 | 9 | 7 | 2 | 3 | 1 | 5 | 6 | 3 | 3 | 2 | 0 | 0 | 5 | 0 | 7 | 0 | 6 | 0 | 0 | 0 | 1 | 2 | 0 | 0 | 0 | 0 | 8 | 5 | 9 | 5 | 5 | 2 | 6 | 7 | Pooling Indices | （池化索引） | Max Pooling | （最大池化） | Unpooling | （反池化） | 池化 | 2 | 4 | 1 | 3 | 5 | 0 | 9 | 4 | 2 | 3 | 0 | 8 | 0 | 7 | 4 | 4 | 平均池化 | 步长为 | 2 | ，大小为 | 2 | × | 2 | 最大池化 | 步长为 | 2 | ，大小为 | 2 | × | 2 | 4 | 5 | 8 | 9 | 3 | 3 | 2 | 6 | （ | 1 | ） | （ | 2 | ）",
+      "native_shapes": 88,
+      "groups": 10,
+      "pictures": 0
+    },
+    {
+      "slide": 10,
+      "text": "转置 | 卷积 | ,  k = 3, s = 2, p = 0 | 卷积 | , k = 3, s = 1, p = 0 | 卷积 | / | 转置卷积",
+      "native_shapes": 141,
+      "groups": 16,
+      "pictures": 0
+    },
+    {
+      "slide": 11,
+      "text": "D | ropout 网络模型 | Before Dropout | After Dropout",
+      "native_shapes": 25,
+      "groups": 3,
+      "pictures": 22
+    },
+    {
+      "slide": 12,
+      "text": "全连接层结构 | ... | ... | ... | 输入层 | 隐藏层 | 输出层 | （ | 1 | ） | ... | Input Layer | Fully Connected Layer | Output Layer | （ | 2 | ）",
+      "native_shapes": 37,
+      "groups": 8,
+      "pictures": 20
+    },
+    {
+      "slide": 13,
+      "text": "MLP  | 多层感知器 | （ | 1 | ） | （ | 2 | ） | Σ | Σ | Σ | 1 | Softmax | 1 | x | 1 | x | 2 | Σ | Σ | Σ | Σ | Softmax  | Output Layer | Hidden Layer | Input Layer | ... | ... | ... | Softmax | w | 1 | w | 2 | Input Layer | Output Layer | Hidden Layer",
+      "native_shapes": 55,
+      "groups": 10,
+      "pictures": 22
+    },
+    {
+      "slide": 14,
+      "text": "input |  image | output | 128 | 64 | 64 | 1 | 128 | 256 | 256 | 512 | 512 | 1024 | 1024 | 512 | 512 | 256 | 256 | 128 | 128 | 64 | 64 | 1 | Conv 3 | × | 3, ReLU | copy and crop | Max Pooling 2 | × | 2 | Up Conv 2 | × | 2 | Conv 1 | × | 1 | U-Net | https://arxiv.org/abs/1505.04597 | Original image",
+      "native_shapes": 65,
+      "groups": 5,
+      "pictures": 1
+    },
+    {
+      "slide": 15,
+      "text": "RNN | Unfold",
+      "native_shapes": 7,
+      "groups": 1,
+      "pictures": 24
+    },
+    {
+      "slide": 16,
+      "text": "空洞卷积 | Original image",
+      "native_shapes": 896,
+      "groups": 6,
+      "pictures": 1
+    },
+    {
+      "slide": 17,
+      "text": "可分离卷积 | （ | 2 | ）逐点卷积 | （ | 1 | ）深度卷积 | NxN | NxN | 3 Channel Input | Filters | × | 3 | Maps | × | 3 | NxN | NxN | Maps | × | 3 | Filters | × | 4 | Maps | × | 4",
+      "native_shapes": 61,
+      "groups": 17,
+      "pictures": 0
+    },
+    {
+      "slide": 18,
+      "text": "决策树 | ( | Decision Tree | ) | DataSet | Majority Voting / Averaging | Tree-1 | Tree-2 | Tree-3 | Final Result",
+      "native_shapes": 31,
+      "groups": 6,
+      "pictures": 0
+    },
+    {
+      "slide": 19,
+      "text": "支持向量机 | ( | Support Vector Machine | )",
+      "native_shapes": 62,
+      "groups": 4,
+      "pictures": 0
+    },
+    {
+      "slide": 20,
+      "text": "Mamba | Original image | https://arxiv.org/pdf/2312.00752 | SSM | Conv | SSM | Conv | Linear | Projection | Sequence | transformation | Nonlinearity | (activation or | multiplication) | H3 | Gated MLP | Mamba",
+      "native_shapes": 44,
+      "groups": 16,
+      "pictures": 4
+    },
+    {
+      "slide": 21,
+      "text": "Strandard | Snake | ~ | ~ | y type | convolution | x type | convolution | ... | Bilinear | interpolation | ... | ~ | ~ | 动态蛇形卷积 | Dilated | Deformable | Original image | https://arxiv.org/abs/2307.08388",
+      "native_shapes": 523,
+      "groups": 33,
+      "pictures": 52
+    },
+    {
+      "slide": 22,
+      "text": "3 | × | 3 conv, 64 | 3 | × | 3 conv, 64 | 3 | × | 3 conv, 128 | 3 | × | 3 conv, 128 | 3 | × | 3 conv, 512 | 3 | × | 3 conv, 512 | 3 | × | 3 conv, 512 | 3 | × | 3 conv, 512 | 3 | × | 3 conv, 512 | 3 | × | 3 conv, 512 | 3 | × | 3 conv, 512 | 3 | × | 3 conv, 512 | pool, /2 | pool, /2 | 3 | × | 3 conv, 256 | 3 | × | 3 conv, 256 | 3 | × | 3 conv, 256 | 3 | × | 3 conv, 256 | pool, /2 | pool, /2 | fc 4096 | fc 4096 | fc 1000 | pool, /2 | image | VGG-19 | 7 | × | 7 conv, 64, /2 | pool, /2 | 3 | × | 3 conv, 64 | 3 | × | 3 conv, 64 | 3 | × | 3 conv, 64 | 3 | × | 3 conv, 64 | 3 | × | 3 conv, 64 | 3 | × | 3 conv, 64 | 3 | × | 3 conv, 128, /2 | 3 | × | 3 conv, 128 | 3 | × | 3 conv, 128 | 3 | × | 3 conv, 128 | 3 | × | 3 conv, 128 | 3 | × | 3 conv, 128 | 3 | × | 3 conv, 128 | 3 | × | 3 conv, 128 | 3 | × | 3 conv, 256, /2 | 3 | × | 3 conv, 256 | 3 | × | 3 conv, 256 | 3 | × | 3 conv, 256 | 3 | × | 3 conv, 256 | 3 | × | 3 conv, 256 | 3 | × | 3 conv, 256 | 3 | × | 3 conv, 256 | 3 | × | 3 conv, 256 | 3 | × | 3 conv, 256 | 3 | × | 3 conv, 256 | 3 | × | 3 conv, 256 | 3 | × | 3 conv, 512, /2 | 3 | × | 3 conv, 512 | 3 | × | 3 conv, 512 | 3 | × | 3 conv, 512 | 3 | × | 3 conv, 512 | 3 | × | 3 conv, 512 | fc 1000 | avg pool | image | 34-layer | 7 | × | 7 conv, 64, /2 | pool, /2 | 3 | × | 3 conv, 64 | 3 | × | 3 conv, 64 | 3 | × | 3 conv, 64 | 3 | × | 3 conv, 64 | 3 | × | 3 conv, 64 | 3 | × | 3 conv, 64 | 3 | × | 3 conv, 128, /2 | 3 | × | 3 conv, 128 | 3 | × | 3 conv, 128 | 3 | × | 3 conv, 128 | 3 | × | 3 conv, 128 | 3 | × | 3 conv, 128 | 3 | × | 3 conv, 128 | 3 | × | 3 conv, 128 | 3 | × | 3 conv, 256, /2 | 3 | × | 3 conv, 256 | 3 | × | 3 conv, 256 | 3 | × | 3 conv, 256 | 3 | × | 3 conv, 256 | 3 | × | 3 conv, 256 | 3 | × | 3 conv, 256 | 3 | × | 3 conv, 256 | 3 | × | 3 conv, 256 | 3 | × | 3 conv, 256 | 3 | × | 3 conv, 256 | 3 | × | 3 conv, 256 | 3 | × | 3 conv, 512, /2 | 3 | × | 3 conv, 512 | 3 | × | 3 conv, 512 | 3 | × | 3 conv, 512 | 3 | × | 3 conv, 512 | 3 | × | 3 conv, 512 | fc 1000 | avg pool | image | 34-layer | VGG-19/Plain Network/Residual Network | Original image | https://arxiv.org/abs/1512.03385",
+      "native_shapes": 105,
+      "groups": 3,
+      "pictures": 17
+    },
+    {
+      "slide": 23,
+      "text": "残差块(Residual Block) | 3 | × | 3, 64 | 3 | × | 3, 64 | 64-d | relu | relu | 1 | × | 1, 64 | 3 | × | 3, 64 | 1 | × | 1, 256 | relu | relu | relu | 256-d | Original image | https://arxiv.org/abs/1512.03385",
+      "native_shapes": 17,
+      "groups": 4,
+      "pictures": 1
+    },
+    {
+      "slide": 24,
+      "text": "CBAM | Input Feature | Refined Feature | Channel | Attention Module | Spatial | Attention Module | Original image | https://arxiv.org/abs/1807.06521",
+      "native_shapes": 16,
+      "groups": 5,
+      "pictures": 1
+    },
+    {
+      "slide": 25,
+      "text": "Squeeze-and-Excitation block | ’ | ’ | ’ | 1 | × | 1 | × | C | 1 | × | 1 | × | C | Original image | https://arxiv.org/abs/1709.01507",
+      "native_shapes": 48,
+      "groups": 5,
+      "pictures": 17
+    },
+    {
+      "slide": 26,
+      "text": "Transformer | Original image | https://proceedings.neurips.cc/paper/2017/file/3f5ee243547dee91fbd053c1c4a845aa-Paper.pdf | Multi-Head | Attention | Add & Norm | Input | Embedding | Output | Embedding | Feed | Forward | Add & Norm | Masked | Multi-Head | Attention | Add & Norm | Multi-Head | Attention | Add & Norm | Feed | Forward | Add & Norm | Linear | Softmax | O | utput | Probablities | P | ositional | Encoding | P | ositional | Encoding | Inputs | Outputs | (Shifted right) | N | × | N | ×",
+      "native_shapes": 34,
+      "groups": 9,
+      "pictures": 1
+    },
+    {
+      "slide": 27,
+      "text": "Swin  | Transformer | Original image | https://arxiv.org/abs/2103.14030 | MLP | LN | LN | MLP | LN | LN | Swin | Transformer | Block | Swin | Transformer | Block | Swin | Transformer | Block | Swin | Transformer | Block | Images | Patch Partition | Patch Merging | Patch Merging | Patch Merging | Linear Embedding | Stage 1 | Stage 2 | Stage 3 | Stage 4 | × | 2 | × | 2 | × | 6 | × | 2 | W-MSA | W-MSA",
+      "native_shapes": 51,
+      "groups": 20,
+      "pictures": 14
+    },
+    {
+      "slide": 28,
+      "text": "Visual Transformer(ViT) | Original image | Transformer Encoder | * | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | Patch + Position | Embedding | * Extra learnable | [class] embedding | Linear Projection of Flattened Patches | MLP | Head | Class | Bird | Ball | Car | ... | Vision Transformer (ViT) | MLP | Norm | Norm | Multi-Head | Attention | Embedded | Patches | Transformer Encoder | https://arxiv.org/pdf/2010.11929.pdf",
+      "native_shapes": 54,
+      "groups": 7,
+      "pictures": 1
+    },
+    {
+      "slide": 29,
+      "text": "location-sensing transformer (LST) | Original image | https://arxiv.org/abs/2207.02255 | Multi-Head Deformable | Self-Attention | Add & Norm | 3 | × | 3 Conv | 3 | × | 3 Conv | GELU | GN | Encoder | M | × | BC-FFN | ... | v | Multi-Head Deformable | Cross-Attention | Add & Norm | BC-FFN | Decoder | M | × | Location-guided queries | Position encoding | Add | 3 | × | 3 Conv | Convolution layer | S | × | S | Feature Grids | T | 3- | T | 5 | Resize | Flatten | Restore",
+      "native_shapes": 96,
+      "groups": 21,
+      "pictures": 15
+    },
+    {
+      "slide": 30,
+      "text": "Scaled Dot-Product Attention/ | Multi-Head Attention | (多头注意力) | MatMul | SoftMax | Mask (opt.) | Scale | MatMul | Q | K | V | Scaled Dot-Product Attention | Concat | Linear | Linear | Linear | Linear | Multi-Head Attention | Scaled Dot-Product | Attention | Original image | https://proceedings.neurips.cc/paper/2017/file/3f5ee243547dee91fbd053c1c4a845aa-Paper.pdf",
+      "native_shapes": 28,
+      "groups": 8,
+      "pictures": 2
+    },
+    {
+      "slide": 31,
+      "text": "ASPP | 模块 | Conv | Kernel: 3 | × | 3 | rate | : 6 | rate = 6 | Conv | Kernel: 3 | × | 3 | rate | : 12 | Conv | Kernel: 3 | × | 3 | rate | : 24 | Conv | Kernel: 3 | × | 3 | rate | : 18 | rate = 12 | rate = 18 | rate = 24 | Input Feature Map | Atrous Spatial Pyramid Pooling | Original image | https://arxiv.org/abs/1606.00915",
+      "native_shapes": 61,
+      "groups": 12,
+      "pictures": 1
+    },
+    {
+      "slide": 32,
+      "text": "1 | × | 1 conv | + | 2 | × |  up | predict | predict | predict",
+      "native_shapes": 15,
+      "groups": 3,
+      "pictures": 0
+    },
+    {
+      "slide": 33,
+      "text": "UNet++ | 整体架构 | 𝓛 | Backbone | Down-sampling | Up-sampling | Skip connection | Convolution | Original image | https://arxiv.org/abs/1912.05074",
+      "native_shapes": 26,
+      "groups": 5,
+      "pictures": 18
+    },
+    {
+      "slide": 34,
+      "text": "Yolov5s | = | = | = | = | = | = | Focus | CBL | CSP1_1 | CSP1_3 | CBL | CSP1_3 | CBL | CBL | SPP | CSP2_1 | CBL | CSP2_1 | Concat | 上采样 | 上采样 | conv | CBL | CSP2_1 | Concat | Concat | Concat | CSP2_1 | CSP2_1 | CBL | CBL | conv | conv | CBL | CBL | CBL | add | BN | Conv | Leaky | relu | Res | unit | Res | unit | CBL | Conv | CSP1_X | Conv | Concat | BN | Leaky | relu | CBL | CSP2_X | CBL | CBL | Conv | Leaky | relu | BN | CBL | Concat | Conv | Focus | slice | slice | slice | slice | Concat | CBL | SPP | CBL | Maxpool | CBL | Concat | Maxpool | Maxpool",
+      "native_shapes": 155,
+      "groups": 27,
+      "pictures": 0
+    },
+    {
+      "slide": 35,
+      "text": "BiGAN 双向生成对抗网络 | Original image | https://arxiv.org/pdf/1605.09782 | features | data",
+      "native_shapes": 20,
+      "groups": 6,
+      "pictures": 11
+    },
+    {
+      "slide": 36,
+      "text": "GAN 生成对抗网络 | Original image | D | ( | x | ) | Real | Fake | or | Z | G | D | G | (z) | X | data | J | D | J | G | G | Noise | Latent | Space | D | Discriminator | Is D | Correct? | Generated | Fake | Samples | Fine Tune Training | Generator | Real | Samples",
+      "native_shapes": 57,
+      "groups": 10,
+      "pictures": 2
+    },
+    {
+      "slide": 37,
+      "text": "Original image | MDGCN | https://www.sciencedirect.com/science/article/abs/pii/S0968090X22002479 | Output Layer | Fusion Layer | Dynamic Graph Convolution Layer | Graph Structure Estimation Layer | LSTM | LSTM | LSTM | LSTM | ... | ... | ... | ... | Attention-based | Aggregation | Spectral | Clustering | Memory Matrix | ST-blocks | X | 1 | X | 2 | X | 3 | X | T | A | Observed Data | Missing Data | Imputed Data | Graph Structure | Bidirectional Recurrent Network | Dynamic Graph Convolution Network | External Memory Network",
+      "native_shapes": 172,
+      "groups": 43,
+      "pictures": 10
+    },
+    {
+      "slide": 38,
+      "text": "LSTNet 长期和短期时间序列网络 | Original image | https://arxiv.org/pdf/1703.07015 | Time | Autoregressive | Prediction | Linear | Bypass | Multivariate Time series | Convolutional Layer | Recurrent and Recurrent-skip layer | Fully connected and element-wise sum output",
+      "native_shapes": 120,
+      "groups": 20,
+      "pictures": 1
+    },
+    {
+      "slide": 39,
+      "text": "STGSA | Original image | https://ieeexplore.ieee.org/document/10007913 | v | j | v | i | A | sij | v | j | v | i | A | sij | v | j | v | i | A | sij | v | j | v | i | A | sij | v | j | v | i | A | sij | . . . | Long-range spatial-temporal dependencies | Localized spatial-temporal dependencies",
+      "native_shapes": 48,
+      "groups": 14,
+      "pictures": 6
+    },
+    {
+      "slide": 40,
+      "text": " Attention U-Net整体架构 | F | 2 | × | H | 2 | × | W | 2 | × | D | 2 | 1 | × | H | 1 | × | W | 1 | × | D | 1 | F | 1 | × | H | 1 | × | W | 1 | × | D | 1 | F | 2 | × | H | 2 | × | W | 2 | × | D | 2 | F | 1 | × | H | 2 | × | W | 2 | × | D | 2 | F | 2 | × | H | 3 | × | W | 3 | × | D | 3 | F | 3 | × | H | 3 | × | W | 3 | × | D | 3 | F | 3 | × | H | 4 | × | W | 4 | × | D | 4 | F | 4 | × | H | 4 | × | W | 4 | × | D | 4 | F | 3 | × | H | 3 | × | W | 3 | × | D | 3 | F | 3 | × | H | 3 | × | W | 3 | × | D | 3 | F | 2 | × | H | 2 | × | W | 2 | × | D | 2 | F | 2 | × | H | 3 | × | W | 3 | × | D | 3 | F | 1 | × | H | 2 | × | W | 2 | × | D | 2 | F | 1 | × | H | 1 | × | W | 1 | × | D | 1 | F | 1 | × | H | 1 | × | W | 1 | × | D | 1 | F | 1 | × | H | 1 | × | W | 1 | × | D | 1 | Input Image | Segmentation Map | ( | Conv |  3 | × | 3 | × | 3 | + | ReLU | ) | ( | × | 2 | ) | Upsampling(by 2) | Skip Connection | Max-pooling(by 2) | Gating Signal(Query) | Concatenation | Attention Gate | Original image | https://arxiv.org/abs/1804.03999",
+      "native_shapes": 77,
+      "groups": 26,
+      "pictures": 1
+    },
+    {
+      "slide": 41,
+      "text": "长短期记忆网络LSTM | A | X | t | h | t | h | t | X | t | h | t+1 | X | t+1 | h | t-1 | X | t-1 | A | A | Original image | http://colah.github.io/posts/2015-08-Understanding-LSTMs/",
+      "native_shapes": 56,
+      "groups": 41,
+      "pictures": 29
+    },
+    {
+      "slide": 42,
+      "text": "双向LSTM | concat | concat | concat | concat | embedding | LSTM | LSTM | LSTM | LSTM | LSTM | LSTM | LSTM | LSTM | x | 0 | x | 1 | x | 2 | x | 3 | Fc | softmax | last sequence | （ | 1 | ） | （ | 2 | ）",
+      "native_shapes": 67,
+      "groups": 11,
+      "pictures": 20
+    },
+    {
+      "slide": 43,
+      "text": "双向LSTM | Bcakward | Forward | https://arxiv.org/pdf/1801.02143 | Original image",
+      "native_shapes": 23,
+      "groups": 2,
+      "pictures": 22
+    },
+    {
+      "slide": 44,
+      "text": "Dense Pseudo-Label | (DPL)   | perturbation | teacher | student | EMA  Update | Dense Pseudo-Label | (Ours) | Pseudo-box Label | NMS | thresholding | label assign | Unlabeled Image | Original image | https://arxiv.org/abs/2207.02541",
+      "native_shapes": 27,
+      "groups": 5,
+      "pictures": 3
+    },
+    {
+      "slide": 45,
+      "text": "DALL·E 2 模型框架 | text | encoder | img | encoder | CLIP objective | prior | decoder | Original image",
+      "native_shapes": 81,
+      "groups": 11,
+      "pictures": 1
+    },
+    {
+      "slide": 46,
+      "text": "Latent Diffusion Model |  (LDMs) | Diffusion Process | Latent Space | ε | 𝓓 | Semantic | Map | Images | Repres | entations | Text | 𝓩 | 𝓩 | Pixel Space | T | 𝓩 | T | 𝓩 | Conditioning | 𝓩 | T | - | 1 | Denoising U-Net | ϵ | θ | Q | K V | Q | K V | Q | K V | Q | K V | τ | θ | × | ( | T | - | 1) | Original image | https://arxiv.org/abs/2112.10752",
+      "native_shapes": 63,
+      "groups": 17,
+      "pictures": 3
+    },
+    {
+      "slide": 47,
+      "text": "Quality-awa | r | e Dynamic M emory Network (QDMN)  | Original image | https://arxiv.org/abs/2207.07922v1 | Dec | Space-Time | Memory Read | Concat | Memory Bank: |  Past frames with object mask | Enc | M | Enc | M | Enc | M | Threshold | Filter | Reference Frame | Output: |   | M | t | Query: |  current frame  | I | t | Reference Frame | Good | POOR",
+      "native_shapes": 312,
+      "groups": 24,
+      "pictures": 1
+    },
+    {
+      "slide": 48,
+      "text": "Vision Permutator | Original image | https://arxiv.org/abs/2106.12368 | Class Prediction | A Sequence of Permutators | Global Average Pooling + Linear | Patch Embedding with Linear Projection | Channel-MLP | LayerNorm | Permute-MLP | LayerNorm | Permutator",
+      "native_shapes": 26,
+      "groups": 7,
+      "pictures": 1
+    },
+    {
+      "slide": 49,
+      "text": "SGE  | M | odule | Original image | https://arxiv.org/abs/1905.09646 | ...... | ...... | N | G | σ | Input | ...... | ...... | 𝓧 | ...... | 𝓧 | ...... | ^ | g | a | C | H | W",
+      "native_shapes": 37,
+      "groups": 13,
+      "pictures": 1
+    },
+    {
+      "slide": 50,
+      "text": "Illustration of global circular convolution on horizontal direction | Original image | https://arxiv.org/abs/2203.03952 | Input | Output | ParC-H",
+      "native_shapes": 37,
+      "groups": 9,
+      "pictures": 1
+    },
+    {
+      "slide": 51,
+      "text": "杂项 | 1 | = | = | = | ^",
+      "native_shapes": 187,
+      "groups": 38,
+      "pictures": 0
+    },
+    {
+      "slide": 52,
+      "text": "杂项 | 2 | Attention",
+      "native_shapes": 197,
+      "groups": 25,
+      "pictures": 16
+    },
+    {
+      "slide": 53,
+      "text": "杂项 | 3",
+      "native_shapes": 47,
+      "groups": 0,
+      "pictures": 0
+    }
+  ],
+  "usage": "Native slide copy; preserve original references. Example parameters are not user experiment data."
+}

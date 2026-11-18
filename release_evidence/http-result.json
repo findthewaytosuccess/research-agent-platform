@@ -1,0 +1,13 @@
+{
+  "test": "real loopback HTTP, two-turn upload + paired spec + report",
+  "first_status": "needs_evidence",
+  "second_status": "completed",
+  "provider": "offline",
+  "private_input": true,
+  "matched_in_chat": [
+    "2/3",
+    "1/3",
+    "I1"
+  ],
+  "success": true
+}

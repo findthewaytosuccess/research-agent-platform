@@ -1,0 +1,61 @@
+[
+  {
+    "id": "ieee-transactions",
+    "phase": "journal article; standard Transactions branch",
+    "source_url": "https://ctan.org/pkg/ieeetran",
+    "url": "https://mirror.math.princeton.edu/pub/CTAN/macros/latex/contrib/IEEEtran.zip",
+    "filename": "IEEEtran.zip",
+    "upstream_entry": "bare_jrnl.tex",
+    "local_entry": "ieee-transactions/main.tex",
+    "class_file": "IEEEtran.cls",
+    "original_bundled": true,
+    "local_origin": "kit_authored_for_publisher_class"
+  },
+  {
+    "id": "elsevier-elsarticle",
+    "phase": "preprint; numerical references",
+    "source_url": "https://www.elsevier.com/researcher/author/policies-and-guidelines/latex-instructions",
+    "url": "https://assets.ctfassets.net/o78em1y1w4i4/4MpsJHO0MOJ2xZuwGTAbOZ/7bc64af36477c5d6cfce335a1f872363/elsarticle.zip",
+    "filename": "elsarticle.zip",
+    "upstream_entry": "elsarticle-template-num.tex",
+    "local_entry": "elsevier-elsarticle/main.tex",
+    "class_file": "elsarticle.cls",
+    "original_bundled": true,
+    "local_origin": "kit_authored_for_publisher_class"
+  },
+  {
+    "id": "elsevier-cas-sc",
+    "phase": "single-column CAS; numerical references",
+    "source_url": "https://www.elsevier.com/researcher/author/policies-and-guidelines/latex-instructions",
+    "url": "https://assets.ctfassets.net/o78em1y1w4i4/5uFmLZJTPDMAUjFnHRpjj8/6f19a979146eb93263763d87a894ab0d/els-cas-templates.zip",
+    "filename": "els-cas-templates.zip",
+    "upstream_entry": "cas-sc-template.tex",
+    "local_entry": "elsevier-cas-sc/main.tex",
+    "class_file": "cas-sc.cls",
+    "original_bundled": true,
+    "local_origin": "kit_authored_for_publisher_class"
+  },
+  {
+    "id": "elsevier-cas-dc",
+    "phase": "double-column CAS; numerical references",
+    "source_url": "https://www.elsevier.com/researcher/author/policies-and-guidelines/latex-instructions",
+    "url": "https://assets.ctfassets.net/o78em1y1w4i4/5uFmLZJTPDMAUjFnHRpjj8/6f19a979146eb93263763d87a894ab0d/els-cas-templates.zip",
+    "filename": "els-cas-templates.zip",
+    "upstream_entry": "cas-dc-template.tex",
+    "local_entry": "elsevier-cas-dc/main.tex",
+    "class_file": "cas-dc.cls",
+    "original_bundled": true,
+    "local_origin": "kit_authored_for_publisher_class"
+  },
+  {
+    "id": "ieee-pes-word",
+    "phase": "IEEE PES Transactions / OAJPE; Word 2016 version 2",
+    "source_url": "https://ieee-pes.org/publications/authors-kit/templates-and-sample-of-pes-technical-papers/",
+    "url": "https://ieee-pes.org/wp-content/uploads/2023/01/pg4-sample-word-template-2.docx",
+    "filename": "pg4-sample-word-template-2.docx",
+    "upstream_entry": "pg4-sample-word-template-2.docx",
+    "local_entry": "ieee-pes-word/word-integration-demo.docx",
+    "original_bundled": true,
+    "local_origin": "generic_synthetic_word_anchors_not_an_ieee_template"
+  }
+]

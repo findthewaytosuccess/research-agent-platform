@@ -1,0 +1,1 @@
+{"metrics":{"absolute_tolerance":"0","checked_value":"21","operation":"mean","selected_rows":3},"reason":"原始 CSV 重算值超出主张容差。","status":"mismatch"}

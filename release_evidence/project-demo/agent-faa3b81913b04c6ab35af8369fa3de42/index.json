@@ -1,0 +1,27 @@
+{
+  "database": "/workspace/scratch/86edff3401d1/checks/packdemo/project-demo-238a8600ac03/knowledge/lexical.sqlite",
+  "document_ids": [
+    "local-1c25a6d5a5630788db26e7d9",
+    "local-6b1734ddf3de7ace8c7082b0"
+  ],
+  "documents_added": 2,
+  "documents_updated": 0,
+  "documents_unchanged": 0,
+  "chunks_added": 2,
+  "metadata_only": 0,
+  "embedding": "lexical",
+  "model": null,
+  "retrieval_mode": "lexical_bm25",
+  "stats": {
+    "documents": 2,
+    "versions": 2,
+    "chunks": 2,
+    "embeddings": 0,
+    "schema_version": 1,
+    "database": "/workspace/scratch/86edff3401d1/checks/packdemo/project-demo-238a8600ac03/knowledge/lexical.sqlite",
+    "embedding": "lexical",
+    "embedding_model": null,
+    "retrieval_mode": "lexical_bm25",
+    "vectors_for_current_model": 0
+  }
+}

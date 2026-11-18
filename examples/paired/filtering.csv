@@ -1,0 +1,10 @@
+trajectory,method,repeat,rmse
+T1,KF,1,2
+T1,Ref,1,1
+T1,Ref,2,5
+T2,KF,1,1
+T2,Ref,1,2
+T2,Ref,2,4
+T3,KF,1,2
+T3,Ref,1,2
+T3,Ref,2,2

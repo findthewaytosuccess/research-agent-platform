@@ -1,0 +1,65 @@
+{
+  "neurips-2026": {
+    "filename": "Formatting_Instructions_For_NeurIPS_2026.zip",
+    "sha256": "82473931e3ef710fcd3f4a8cd4119b9de32e56825f90f9e5a6d55f2d01b817d9",
+    "size_bytes": 20259,
+    "catalog_url": "https://media.neurips.cc/Conferences/NeurIPS2026/Formatting_Instructions_For_NeurIPS_2026.zip",
+    "acquisition": "included_in_kit"
+  },
+  "icml-2026": {
+    "filename": "icml2026.zip",
+    "sha256": "8b29290f5828e176debb57ea9cc00252502973d55ea561a2f18a7f0a326bfc6c",
+    "size_bytes": 228368,
+    "catalog_url": "https://media.icml.cc/Conferences/ICML2026/Styles/icml2026.zip",
+    "acquisition": "included_in_kit"
+  },
+  "acl-2026": {
+    "filename": "acl-style-files-master.zip",
+    "sha256": "bead1eec1aa2c4de8596ddcdd5ac22917f38b2c8441b853ff13015c0b0b8b92e",
+    "size_bytes": 36949,
+    "catalog_url": "https://github.com/acl-org/acl-style-files/archive/refs/heads/master.zip",
+    "acquisition": "included_in_kit"
+  },
+  "cvpr-2026": {
+    "filename": "cvpr-author-kit-2026.zip",
+    "sha256": "f03514dd813f668e78419f651d9d5a2b227d0425069d17db4767e0006fc19e8a",
+    "size_bytes": 30592,
+    "catalog_url": "https://github.com/cvpr-org/author-kit/archive/12909ae437f6dbc7435069cfdb4ca44c18e6a02f.zip",
+    "acquisition": "included_in_kit"
+  },
+  "kdd-2026": {
+    "filename": "acmart.zip",
+    "sha256": "81977a834f5cfd5302c37181ede34d2663eeea60604d1d89230e3c5e74b9a4bb",
+    "size_bytes": 9899159,
+    "catalog_url": "https://mirror.math.princeton.edu/pub/CTAN/macros/latex/contrib/acmart.zip",
+    "acquisition": "included_in_kit"
+  },
+  "ieee-transactions": {
+    "filename": "IEEEtran.zip",
+    "sha256": "e0cd4f5afbd42c8076092280e72b3e0a5111efe501d35de9f715cfb8da313cb4",
+    "size_bytes": 1727001,
+    "catalog_url": "https://mirror.math.princeton.edu/pub/CTAN/macros/latex/contrib/IEEEtran.zip",
+    "acquisition": "included_in_kit"
+  },
+  "elsevier-elsarticle": {
+    "filename": "elsarticle.zip",
+    "sha256": "0b093093e84db49f99bcc9a7c3f69ed1fb61b0147c6d296427aff7963e7f50f6",
+    "size_bytes": 1430199,
+    "catalog_url": "https://assets.ctfassets.net/o78em1y1w4i4/4MpsJHO0MOJ2xZuwGTAbOZ/7bc64af36477c5d6cfce335a1f872363/elsarticle.zip",
+    "acquisition": "included_in_kit"
+  },
+  "elsevier-cas": {
+    "filename": "els-cas-templates.zip",
+    "sha256": "36d97da01c6bbd134f315bff6c3de553735e2550444a6ddd4f869ddc67a20757",
+    "size_bytes": 3305507,
+    "catalog_url": "https://assets.ctfassets.net/o78em1y1w4i4/5uFmLZJTPDMAUjFnHRpjj8/6f19a979146eb93263763d87a894ab0d/els-cas-templates.zip",
+    "acquisition": "included_in_kit"
+  },
+  "ieee-pes-word": {
+    "filename": "pg4-sample-word-template-2.docx",
+    "sha256": "e8fffe32a9700bceaf13d6e361b2901ee5e7e0dccd9acb0b959de76ffea51551",
+    "size_bytes": 185958,
+    "catalog_url": "https://ieee-pes.org/wp-content/uploads/2023/01/pg4-sample-word-template-2.docx",
+    "acquisition": "included_in_kit"
+  }
+}

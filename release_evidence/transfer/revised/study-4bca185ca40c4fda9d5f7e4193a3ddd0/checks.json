@@ -1,0 +1,18 @@
+[
+  {
+    "case_id": "C1",
+    "case_file": "protocol.json",
+    "run_id": "7aa2950f649d4611aca054c4e5f3af78",
+    "bundle": "checks/7aa2950f649d4611aca054c4e5f3af78",
+    "run_dir": "/workspace/scratch/86edff3401d1/checks/finalbench/transfer-22b209e00c044ae09aed9f41ec142981/revised/study-4bca185ca40c4fda9d5f7e4193a3ddd0/checks/7aa2950f649d4611aca054c4e5f3af78",
+    "status": "supported",
+    "reason": "在给定筛选规则和容差内与预设数值一致。",
+    "verification_recomputed": true,
+    "metrics": {
+      "checked_value": "21",
+      "selected_rows": 3,
+      "operation": "mean",
+      "absolute_tolerance": "0"
+    }
+  }
+]

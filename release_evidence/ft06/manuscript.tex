@@ -1,0 +1,85 @@
+\documentclass[11pt,letterpaper]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{fontspec}
+\usepackage{graphicx}
+\usepackage{booktabs,longtable,array}
+\usepackage[hidelinks]{hyperref}
+\usepackage{amsmath,amssymb}
+\usepackage{xcolor}
+\pagecolor{white}
+\usepackage{caption}
+\captionsetup{font={small,color=black}}
+\setlength{\parskip}{5pt}
+\setlength{\heavyrulewidth}{1pt}
+\setlength{\lightrulewidth}{0.5pt}
+\usepackage[UTF8,scheme=plain,fontset=none,heading=true]{ctex}
+\setCJKmainfont[BoldFont={SimSun},ItalicFont={SimSun},BoldItalicFont={SimSun}]{SimSun}
+\setCJKsansfont[BoldFont={SimSun},ItalicFont={SimSun}]{SimSun}
+\ctexset{section={format=\color{black}\sffamily\mdseries\fontsize{14}{18}\selectfont},subsection={format=\color{black}\sffamily\mdseries}}
+\renewcommand{\abstractname}{摘要}
+\renewcommand{\refname}{参考文献}
+\renewcommand{\figurename}{图}
+\renewcommand{\tablename}{表}
+\setmainfont[BoldFont={Times New Roman Bold},ItalicFont={Times New Roman Italic},BoldItalicFont={Times New Roman Bold Italic}]{Times New Roman}
+\setsansfont{Times New Roman}
+\title{\color{black}\sffamily\mdseries\fontsize{20}{25}\selectfont FT06 留档排程的可行性与工期核验}
+\author{}
+\date{}
+\begin{document}\color{black}
+\maketitle
+\begin{abstract}
+这份记录中共有 36 道工序，最大结束时间为 55。要确认它能否作为可行排程，还须逐项检查作业工序的先后关系和机器的互斥约束。
+
+待检验的主张是这份留档排程满足标准不可抢占作业车间约束，工期等于 55。
+\end{abstract}
+\section{研究背景}
+工期可从已登记的结束时间计算。若同一台机器在相同时间段承担了两道工序，即使最后结束时间与声明一致，企业也无法执行这一排程。
+
+\section{研究假设}
+待检验的主张是这份留档排程满足标准不可抢占作业车间约束，工期等于 55。
+
+\section{方法与实验设计}
+读取冻结的实例和排程文件，逐项核对工序标识、持续时间、机器分配及作业内先后关系，再按机器检查时间区间重叠。
+
+\section{预注册实验设置}
+本轮数值实验使用以下冻结参数。有限预算与实例选择属于本项目的复核配置，不能自动等同于原论文全部实验设置。
+
+\begingroup\color{black}\renewcommand{\arraystretch}{1.25}
+\begin{longtable}{>{\centering\arraybackslash}m{0.450\linewidth}>{\centering\arraybackslash}m{0.450\linewidth}}
+\caption{实验证据 E1 的冻结参数}\\
+\toprule
+参数 & 值 \\
+\midrule\endfirsthead
+\toprule
+参数 & 值 \\
+\midrule\endhead
+semantics & "standard\_nonpreemptive\_jssp" \\
+\bottomrule
+\end{longtable}
+\endgroup
+\section{可核验的实验结果}
+以下数值来自本轮选择的实验包，并已从原始产物独立重算。结论只适用于各项冻结输入、方法与预算。
+
+实验证据 E1 核验“FT06 留档排程是否可行且工期等于 55”。结论为排程不可行（mismatch）。M0 上 J3/op1 与 J2/op3 重叠。预设目标值为 55；最大结束时间为 55；冲突区间为 [21, 22]。
+
+\begingroup\color{black}\renewcommand{\arraystretch}{1.25}
+\begin{longtable}{>{\centering\arraybackslash}m{0.450\linewidth}>{\centering\arraybackslash}m{0.450\linewidth}}
+\caption{实验证据 E1 的核验指标}\\
+\toprule
+指标 & 值 \\
+\midrule\endfirsthead
+\toprule
+指标 & 值 \\
+\midrule\endhead
+operations & 36 \\
+expected\_operations & 36 \\
+max\_end & 55 \\
+conflict\_machine & 0 \\
+overlap\_interval & [21, 22] \\
+\bottomrule
+\end{longtable}
+\endgroup
+\section{局限与后续工作}
+结论只涉及所选留档排程的可行性。若要评估求解器性能或另一个排程，须提供对应输入及运行记录。
+
+\end{document}

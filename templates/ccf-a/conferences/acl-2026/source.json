@@ -1,0 +1,23 @@
+{
+  "id": "acl-2026",
+  "venue": "ACL",
+  "year": 2026,
+  "track": "main conference",
+  "stage": "anonymous review",
+  "author_kit_original_included": true,
+  "local_start": "starter.tex",
+  "local_start_origin": "originally authored derivative workflow starter using public package interface, does not include publisher template",
+  "ccf_source": "https://www.ccf.org.cn/Academic_Evaluation/AI/",
+  "guidelines": "https://2026.aclweb.org/calls/main_conference_papers/",
+  "download_url": "https://github.com/acl-org/acl-style-files/archive/refs/heads/master.zip",
+  "upstream_entry": "acl_latex.tex",
+  "required_upstream": [
+    "acl.sty",
+    "acl_natbib.bst"
+  ],
+  "revision": "d5adc823ff0f80f98c80405ca0ab66c68e684409",
+  "rules": "ACL 2026 long/short: 8/4 main-text pages; Limitations before references; see ARR.",
+  "official_archive_bundled": true,
+  "included": "official_package_and_authored_starter",
+  "local_verification": "原件状态、内容校验和 SHA-256 见根目录 catalog.json 的 sources。有关本机编译的记录另见包内说明。"
+}

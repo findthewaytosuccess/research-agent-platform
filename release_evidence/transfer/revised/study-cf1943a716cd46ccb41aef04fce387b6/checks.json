@@ -1,0 +1,131 @@
+[
+  {
+    "case_id": "C1",
+    "case_file": "protocol.json",
+    "run_id": "653336198f1642a5a830025b9f1681be",
+    "bundle": "checks/653336198f1642a5a830025b9f1681be",
+    "run_dir": "/workspace/scratch/86edff3401d1/checks/finalbench/transfer-22b209e00c044ae09aed9f41ec142981/revised/study-cf1943a716cd46ccb41aef04fce387b6/checks/653336198f1642a5a830025b9f1681be",
+    "status": "mismatch",
+    "reason": "按预注册的 best 口径，在 4 个完整配对上严格胜出 1 次，平局计入分母；胜率未达到阈值 0.5。",
+    "verification_recomputed": true,
+    "metrics": {
+      "candidate": "A",
+      "baselines": [
+        "B"
+      ],
+      "direction": "higher",
+      "selected_rule": "best",
+      "min_win_rate": 0.5,
+      "units_observed": 4,
+      "units_paired": 4,
+      "excluded": {},
+      "missing_policy": "reject",
+      "changed_units": [
+        "U1",
+        "U2"
+      ],
+      "per_unit": [
+        {
+          "unit": "U1",
+          "candidate": "50",
+          "repeat_counts": {
+            "A": 1,
+            "B": 2
+          },
+          "mean": {
+            "baseline_values": {
+              "B": "48"
+            },
+            "reference": "48",
+            "outcome": "win"
+          },
+          "best": {
+            "baseline_values": {
+              "B": "51"
+            },
+            "reference": "51",
+            "outcome": "loss"
+          }
+        },
+        {
+          "unit": "U2",
+          "candidate": "63",
+          "repeat_counts": {
+            "A": 1,
+            "B": 2
+          },
+          "mean": {
+            "baseline_values": {
+              "B": "62"
+            },
+            "reference": "62",
+            "outcome": "win"
+          },
+          "best": {
+            "baseline_values": {
+              "B": "66"
+            },
+            "reference": "66",
+            "outcome": "loss"
+          }
+        },
+        {
+          "unit": "U3",
+          "candidate": "38",
+          "repeat_counts": {
+            "A": 1,
+            "B": 2
+          },
+          "mean": {
+            "baseline_values": {
+              "B": "35"
+            },
+            "reference": "35",
+            "outcome": "win"
+          },
+          "best": {
+            "baseline_values": {
+              "B": "36"
+            },
+            "reference": "36",
+            "outcome": "win"
+          }
+        },
+        {
+          "unit": "U4",
+          "candidate": "64",
+          "repeat_counts": {
+            "A": 1,
+            "B": 2
+          },
+          "mean": {
+            "baseline_values": {
+              "B": "68"
+            },
+            "reference": "68",
+            "outcome": "loss"
+          },
+          "best": {
+            "baseline_values": {
+              "B": "69"
+            },
+            "reference": "69",
+            "outcome": "loss"
+          }
+        }
+      ],
+      "mean": {
+        "win": 3,
+        "tie": 0,
+        "loss": 1,
+        "win_rate": "3/4"
+      },
+      "best": {
+        "win": 1,
+        "tie": 0,
+        "loss": 3,
+        "win_rate": "1/4"
+      }
+    }
+  }
+]

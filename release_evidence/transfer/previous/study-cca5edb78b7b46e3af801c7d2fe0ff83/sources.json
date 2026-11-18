@@ -1,0 +1,19 @@
+{
+  "sources": [
+    {
+      "id": "S1",
+      "name": "note.md",
+      "sha256": "4fd2e8135c884ebd698b8437c1abf9010d6bd90b32f444787a69a69709785a65",
+      "empty_pages": []
+    }
+  ],
+  "line_map": [
+    {
+      "corpus_line": 1,
+      "source_id": "S1",
+      "page": null,
+      "line": 1,
+      "label": "S1:L1"
+    }
+  ]
+}

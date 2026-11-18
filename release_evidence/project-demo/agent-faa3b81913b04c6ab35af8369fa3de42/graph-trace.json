@@ -1,0 +1,109 @@
+[
+  {
+    "step": 1,
+    "node": "classify_intent",
+    "status": "running",
+    "elapsed_seconds": 0.003
+  },
+  {
+    "step": 2,
+    "node": "classify_intent",
+    "status": "completed",
+    "elapsed_seconds": 0.008,
+    "outputs": [
+      "intent",
+      "tasks"
+    ]
+  },
+  {
+    "step": 3,
+    "node": "local_documents",
+    "status": "running",
+    "elapsed_seconds": 0.01
+  },
+  {
+    "step": 4,
+    "node": "local_documents",
+    "status": "completed",
+    "elapsed_seconds": 0.01,
+    "outputs": [
+      "downloaded",
+      "pinned_ids"
+    ]
+  },
+  {
+    "step": 5,
+    "node": "index_documents",
+    "status": "running",
+    "elapsed_seconds": 0.012
+  },
+  {
+    "step": 6,
+    "node": "index_documents",
+    "status": "completed",
+    "elapsed_seconds": 0.026,
+    "outputs": [
+      "index"
+    ]
+  },
+  {
+    "step": 7,
+    "node": "retrieve",
+    "status": "running",
+    "elapsed_seconds": 0.029
+  },
+  {
+    "step": 8,
+    "node": "retrieve",
+    "status": "completed",
+    "elapsed_seconds": 0.031,
+    "outputs": [
+      "hits"
+    ]
+  },
+  {
+    "step": 9,
+    "node": "synthesize",
+    "status": "running",
+    "elapsed_seconds": 0.033
+  },
+  {
+    "step": 10,
+    "node": "synthesize",
+    "status": "completed",
+    "elapsed_seconds": 0.039,
+    "outputs": [
+      "synthesis"
+    ]
+  },
+  {
+    "step": 11,
+    "node": "protocol",
+    "status": "running",
+    "elapsed_seconds": 0.041
+  },
+  {
+    "step": 12,
+    "node": "protocol",
+    "status": "completed",
+    "elapsed_seconds": 0.051,
+    "outputs": [
+      "draft"
+    ]
+  },
+  {
+    "step": 13,
+    "node": "report",
+    "status": "running",
+    "elapsed_seconds": 0.054
+  },
+  {
+    "step": 14,
+    "node": "report",
+    "status": "completed",
+    "elapsed_seconds": 0.058,
+    "outputs": [
+      "result"
+    ]
+  }
+]

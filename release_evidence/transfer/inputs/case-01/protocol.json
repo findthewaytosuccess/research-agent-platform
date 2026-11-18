@@ -1,0 +1,21 @@
+{
+  "id": "trial",
+  "title": "传感器校准 A 组 score 均值核算",
+  "mode": "execute",
+  "adapter": "table_summary",
+  "source": "note.md",
+  "inputs": {
+    "table": "data.csv"
+  },
+  "parameters": {
+    "column": "score",
+    "operation": "mean",
+    "where": {
+      "batch": "A"
+    }
+  },
+  "claim": {
+    "expected": 21,
+    "absolute_tolerance": 0
+  }
+}

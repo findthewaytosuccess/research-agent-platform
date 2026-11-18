@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f8f9f8">
+  <title>ReproProof · 科研助手</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <script defer src="/static/paired_form.js"></script>
+  <script defer src="/static/app.js"></script>
+</head>
+<body>
+<svg class="icon-definitions" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20 11.5a8 8 0 0 1-8 8H5l-3 2V11.5a9 9 0 0 1 18 0Z"/><path d="M7 9h8M7 13h5"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 5.5C8.5 3 5 3 3 4v15c3-1 6-1 9 1 3-2 6-2 9-1V4c-2-1-5.5-1-9 1.5ZM12 6v14"/></symbol>
+  <symbol id="i-flask" viewBox="0 0 24 24"><path d="M9 3h6M10 3v6L4.5 18a2 2 0 0 0 1.8 3h11.4a2 2 0 0 0 1.8-3L14 9V3M7 14h10"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 3v17h17M8 15l4-6 4 3 5-7"/></symbol>
+  <symbol id="i-tool" viewBox="0 0 24 24"><path d="M8 5V2m8 3V2M6 5h12v5a6 6 0 0 1-12 0V5Zm6 11v6"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6h7m4 0h5M4 12h2m4 0h10M4 18h11m4 0h1"/><circle cx="13" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="m6 11 6-6 6 6M12 5v14"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></symbol>
+  <symbol id="i-paperclip" viewBox="0 0 24 24"><path d="m9 12 6-6a3 3 0 0 1 4 4l-8 8a5 5 0 0 1-7-7l8-8M7 14l8-8"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></symbol>
+  <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 3h7v7M21 3 10 14M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5L12 3Z"/></symbol>
+</svg>
+
+<div id="sidebar-overlay" class="sidebar-overlay" hidden></div>
+<aside id="sidebar" class="sidebar" aria-label="研究对话">
+  <a class="brand" href="/" aria-label="ReproProof 首页"><span class="brand-mark">R<span>·</span></span><span>ReproProof</span><span class="brand-beta">LAB</span></a>
+  <button id="new-chat" class="new-chat"><svg class="icon"><use href="#i-plus"/></svg>新建研究<span class="key-hint">⌘ K</span></button>
+  <div class="history-title">研究记录</div>
+  <nav id="chat-list" class="chat-list" aria-label="历史研究"></nav>
+  <div id="history-empty" class="history-empty">每个问题，都可以从这里继续。</div>
+  <div class="sidebar-bottom">
+    <button id="ideas-button" class="sidebar-action"><svg class="icon"><use href="#i-spark"/></svg><span>Idea 库与写作</span><span id="ideas-count" class="tiny-count">—</span></button>
+    <button id="library-button" class="sidebar-action"><svg class="icon"><use href="#i-book"/></svg><span>文献库</span><span id="library-count" class="tiny-count">—</span></button>
+    <button id="scientific-tools-button" class="sidebar-action"><svg class="icon"><use href="#i-chart"/></svg><span>绘图与科研工具</span></button>
+    <button id="connections-button" class="sidebar-action"><svg class="icon"><use href="#i-tool"/></svg><span>工具与连接</span><span id="connection-count" class="tiny-count">0</span></button>
+    <button id="settings-button" class="sidebar-action"><svg class="icon"><use href="#i-sliders"/></svg><span>研究设置</span></button>
+    <div class="workspace-label"><span class="status-dot"></span><span>本地科研工作区</span><span class="version-label">LOCAL</span></div>
+  </div>
+</aside>
+
+<main class="workspace">
+  <header class="topbar">
+    <div class="topbar-left"><button id="sidebar-toggle" class="icon-button mobile-toggle" aria-label="展开研究记录" aria-expanded="false"><svg class="icon"><use href="#i-panel"/></svg></button><button id="model-button" class="model-button" aria-label="选择研究模型"><span id="provider-display">自动选择模型</span><svg class="icon small"><use href="#i-down"/></svg></button></div>
+    <div class="topbar-right"><span id="chat-title" class="chat-title">新的研究</span><button id="evidence-button" class="quiet-button" aria-label="查看研究证据"><svg class="icon"><use href="#i-book"/></svg><span>证据</span></button></div>
+  </header>
+
+  <div id="conversation-scroll" class="conversation-scroll">
+    <section id="welcome" class="welcome">
+      <div class="welcome-symbol" aria-hidden="true"><svg class="icon"><use href="#i-spark"/></svg></div>
+      <div class="eyebrow">从问题出发，让证据说话</div>
+      <h1>今天想研究什么？</h1>
+      <p class="welcome-description">查找文献，比较证据，设计实验。<br>让每一步思考，都有可以追溯的依据。</p>
+      <div class="starter-grid">
+        <button class="starter" data-starter="literature"><svg class="icon"><use href="#i-book"/></svg><strong>调研一个新主题</strong><span>搜集论文，比较方法与证据</span></button>
+        <button class="starter" data-starter="organize"><svg class="icon"><use href="#i-book"/></svg><strong>整理我的文献</strong><span>主题文库、证据矩阵与引用</span></button>
+        <button class="starter" data-starter="reproduction"><svg class="icon"><use href="#i-flask"/></svg><strong>复现一篇论文</strong><span>先形成方案，再按流程实验</span></button>
+        <button class="starter" data-starter="materials"><svg class="icon"><use href="#i-flask"/></svg><strong>分析一组实验数据</strong><span>核算结果，明确结论边界</span></button>
+        <button class="starter" data-starter="ode"><svg class="icon"><use href="#i-chart"/></svg><strong>验证一个计算方法</strong><span>运行实验，独立检查误差</span></button>
+        <button class="starter" data-starter="filter"><svg class="icon"><use href="#i-search"/></svg><strong>寻找下一步实验</strong><span>梳理缺口，提出可检验假设</span></button>
+      </div>
+    </section>
+    <section id="messages" class="messages" role="log" aria-label="研究对话" aria-live="polite"></section>
+    <div id="scroll-anchor"></div>
+  </div>
+
+  <section class="composer-zone" aria-label="输入研究问题">
+    <div id="selection-chips" class="selection-chips" hidden></div>
+    <form id="composer" class="composer">
+      <label class="sr-only" for="question">研究问题</label>
+      <textarea id="question" rows="1" placeholder="提出一个问题，或描述你想验证的想法…" maxlength="1600"></textarea>
+      <div class="composer-toolbar"><div class="composer-tools">
+        <button id="sources-button" type="button" class="composer-icon" aria-label="选择研究资料" title="选择研究资料"><svg class="icon"><use href="#i-paperclip"/></svg></button>
+        <button id="tools-button" type="button" class="composer-tool"><svg class="icon"><use href="#i-tool"/></svg><span>工具</span><span id="selected-tools-count" hidden></span></button>
+        <button id="options-button" type="button" class="composer-tool"><svg class="icon"><use href="#i-sliders"/></svg><span>研究选项</span></button>
+      </div><button id="send" type="submit" class="send-button" aria-label="发送研究问题" disabled><svg class="icon"><use href="#i-arrow"/></svg></button></div>
+    </form>
+    <p class="composer-note"><span id="composer-state">根据来源回答，重要结论请核验。</span><span class="keyboard-note">Enter 发送 · Shift + Enter 换行</span></p>
+  </section>
+</main>
+
+<div id="drawer-overlay" class="drawer-overlay" hidden></div>
+<aside id="drawer" class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" hidden>
+  <header class="drawer-header"><div><span class="eyebrow">研究工作区</span><h2 id="drawer-title">研究设置</h2></div><button id="drawer-close" class="icon-button" aria-label="关闭侧栏"><svg class="icon"><use href="#i-close"/></svg></button></header>
+  <nav class="drawer-tabs" aria-label="侧栏内容"><button data-panel="settings">设置</button><button data-panel="materials">资料</button><button data-panel="ideas">Idea</button><button data-panel="library">文库</button><button data-panel="scientific-tools">绘图工具</button><button data-panel="mcp">连接</button><button data-panel="evidence">证据</button></nav>
+  <div class="drawer-body">
+    <section data-drawer-panel="settings">
+      <div class="field"><label for="provider">研究模型</label><select id="provider"><option value="auto">自动 · 有密钥时使用 DeepSeek</option><option value="deepseek">DeepSeek</option><option value="local">本地兼容模型</option><option value="offline">离线基线</option></select><small id="model-status">正在检查模型配置…</small></div>
+      <div class="field"><label for="intent-provider">意图识别</label><select id="intent-provider"><option value="model">使用研究模型</option><option value="jev">Jev · TypeSafe</option><option value="auto">自动 · 已配置时使用 Jev</option><option value="offline">离线规则</option></select><small id="jev-status"></small></div>
+      <div class="field"><label for="embedding">文献检索</label><select id="embedding"><option value="fastembed">本地向量 + 词项混合检索</option><option value="lexical">词项检索基线</option></select><small>向量模型在本机运行，首次使用需要下载模型。</small></div>
+      <label class="switch-row"><span><strong>联网查找公开文献</strong><small>获取可访问的摘要或开放全文</small></span><input id="network" type="checkbox" checked></label>
+      <div class="number-fields"><div class="field"><label for="papers">论文数量上限</label><input id="papers" type="number" min="1" max="8" value="5"></div><div class="field"><label for="experiments">实验次数上限</label><input id="experiments" type="number" min="0" max="5" value="2"></div></div>
+      <div class="field"><label for="actions">实验工具动作预算</label><input id="actions" type="number" min="1" max="32" value="16"></div>
+      <div class="subtle-note">选择远程模型时，会发送研究问题与本轮取阅的文本片段。服务密钥始终保留在后端；私有资料可使用本地模型。</div>
+    </section>
+    <section data-drawer-panel="materials" hidden>
+      <div class="panel-intro"><h3>给研究补充一些材料</h3><p>可直接调研公开文献，也可以选择随包资料与候选实验。</p></div>
+      <div class="field"><label for="selected-idea">本轮研究 idea</label><select id="selected-idea"><option value="">不使用 idea</option></select><small>选择后可直接问“帮我基于这个 idea 写论文”。远程写作遵循该 idea 的授权设置。</small><button id="open-idea-editor" class="text-button" type="button">管理 idea 与写作依据</button></div>
+      <div class="field"><label for="selected-manuscript">待排版文稿</label><select id="selected-manuscript"><option value="">使用本会话最近文稿</option></select><small>提出字体、颜色或表格要求后，智能体会读取排版 skill、执行工具并检查结果。未选择时只查找本会话的文稿。</small><button id="manuscripts-refresh" type="button" class="text-button">刷新文稿列表</button><p id="manuscript-status" class="field-help" role="status"></p></div>
+<div class="field"><label for="paper-template">会刊模板</label><select id="paper-template"><option value="">通用科研版式</option></select><small>选定后优先保留会刊原件样式。LaTeX 模板输出源码与 PDF；Word 模板输出 DOCX 与 PDF。未填写的投稿条件会列入检查报告。</small></div>
+<div class="field"><label for="paper-template-stage">稿件阶段</label><select id="paper-template-stage"><option value="default">模板默认阶段</option><option value="review">匿名审稿草稿</option><option value="final">署名草稿（仍需作者审核）</option></select></div>
+<div class="field"><label for="paper-submission-id">投稿编号（可选）</label><input id="paper-submission-id" maxlength="32" placeholder="例如 CVPR 的真实稿件编号"></div>
+      <div class="field"><label for="file-upload">本会话附件</label><input id="file-upload" type="file" accept=".pdf,.csv,.txt,.md" multiple><small>PDF、CSV 和 UTF-8 文本，每份最大 12 MiB。选择私有附件后使用本地或离线模型与本地词项检索。</small><div id="chat-uploads" aria-live="polite"></div></div>
+      <div class="field"><label for="source-scope">取材范围</label><select id="source-scope"><option value="auto">有指定资料时只读指定资料</option><option value="selected">只读选中资料</option><option value="expand">保留原资料，并扩展公开检索</option></select></div>
+      <details id="paired-settings" class="config-details"><summary>配对比较的参数与判定条件</summary><div class="field"><label for="paired-mode">本轮配对协议</label><select id="paired-mode" ><option value="none">沿用任务或已选协议</option><option value="form">填写本轮 CSV 比较条件</option><option value="json">导入 JSON 协议</option></select></div><div id="paired-fields" class="paired-fields" hidden><div class="field"><label for="paired-unit">配对单位列</label><input id="paired-unit" type="text" value="unit" placeholder="如 instance 或 trajectory"></div>
+<div class="field"><label for="paired-method">方法列</label><input id="paired-method" type="text" value="method" placeholder=""></div>
+<div class="field"><label for="paired-repeat">重复编号列</label><input id="paired-repeat" type="text" value="repeat" placeholder=""></div>
+<div class="field"><label for="paired-value">指标数值列</label><input id="paired-value" type="text" value="value" placeholder="如 makespan 或 rmse"></div>
+<div class="field"><label for="paired-candidate">候选方法</label><input id="paired-candidate" type="text" value="" placeholder="如 DF"></div>
+<div class="field"><label for="paired-baselines">基线方法</label><input id="paired-baselines" type="text" value="" placeholder="多个名称以逗号分隔"></div>
+<div class="field"><label for="paired-direction">指标方向</label><select id="paired-direction" ><option value="lower">越小越好</option><option value="higher">越大越好</option></select></div>
+<div class="field"><label for="paired-rule">预注册比较口径</label><select id="paired-rule" ><option value="mean">基线重复均值</option><option value="best">基线最佳重复</option></select></div>
+<div class="field"><label for="paired-n-candidate">每单位候选重复次数</label><input id="paired-n-candidate" type="number" value="1" placeholder=""></div>
+<div class="field"><label for="paired-n-baseline">每单位基线重复次数</label><input id="paired-n-baseline" type="number" value="" placeholder="可选"></div>
+<div class="field"><label for="paired-missing">缺失单位处理</label><select id="paired-missing" ><option value="reject">缺失时停止判定</option><option value="complete">仅统计完整的配对单位</option></select></div>
+<div class="field"><label for="paired-threshold">严格胜率阈值</label><input id="paired-threshold" type="text" value="0.5" placeholder="0 至 1"></div></div><div class="field" id="paired-json-fields" hidden><label for="paired-spec">配对协议 JSON</label><textarea class="code-editor" id="paired-spec" rows="4"></textarea></div></details>
+      <div class="field"><label for="paper-refs">指定论文</label><textarea id="paper-refs" class="paper-reference-input" rows="4" maxlength="6000" placeholder="每行一篇：arXiv 链接、DOI 或 library:文库ID"></textarea><small>可从文献库点“复现这篇”填入。缺少全文、数据或可执行条件时，会在方案中列出。</small></div>
+      <div class="field"><label for="collection">本轮文库 / 项目</label><input id="collection" type="text" maxlength="120" value="默认文库"></div>
+      <label class="switch-row"><span><strong>仅制定复现方案</strong><small>保存排版方案与缺口，本轮不执行实验</small></span><input id="plan-only" type="checkbox"></label>
+      <h4>资料</h4><div id="sources" class="file-list"></div>
+      <h4>候选实验协议</h4><div id="cases" class="file-list"></div>
+      <div class="subtle-note">候选协议会经过条件与预算检查后再决定是否执行。自有数据请使用本会话附件。</div>
+    </section>
+    <section data-drawer-panel="ideas" hidden>
+      <div class="panel-intro"><h3>管理研究想法与写作依据</h3><p>保留问题、假设、方法与限制，明确关联文献和实验记录，再生成可编辑论文。</p></div>
+      <form id="ideas-search-form" class="library-search-form"><label class="sr-only" for="ideas-query">搜索 idea</label><input id="ideas-query" type="search" maxlength="600" placeholder="搜索题目、问题或标签"><button class="icon-button" type="submit" aria-label="搜索 idea"><svg class="icon"><use href="#i-search"/></svg></button></form>
+      <div class="button-row"><button id="idea-new" type="button" class="secondary-button"><svg class="icon"><use href="#i-plus"/></svg>新建 idea</button><button id="ideas-refresh" type="button" class="text-button">刷新</button></div>
+      <p id="ideas-status" class="field-help" role="status"></p><div id="ideas-list" class="library-papers"></div>
+      <form id="idea-editor" class="idea-editor" hidden>
+        <div class="idea-editor-heading"><h3 id="idea-editor-title">新建 idea</h3><button id="idea-editor-close" type="button" class="icon-button" aria-label="关闭 idea 编辑器"><svg class="icon"><use href="#i-close"/></svg></button></div>
+        <p id="idea-version" class="field-help"></p>
+        <div class="field"><label for="idea-title">题目</label><input id="idea-title" type="text" maxlength="240" required placeholder="具体的研究主题"></div>
+        <div class="field"><label for="idea-question">研究问题</label><textarea id="idea-question" class="idea-textarea" rows="3" maxlength="12000" placeholder="希望回答什么问题？"></textarea></div>
+        <div class="field"><label for="idea-hypothesis">待检假设</label><textarea id="idea-hypothesis" class="idea-textarea" rows="3" maxlength="12000" placeholder="可观察预测与可反驳条件"></textarea></div>
+        <div class="field"><label for="idea-method">拟采用的方法</label><textarea id="idea-method" class="idea-textarea" rows="3" maxlength="20000" placeholder="方法、对照与评价方式；未知条件可以留空"></textarea></div>
+        <details class="idea-detail"><summary>动机、贡献与限制</summary><div class="field"><label for="idea-motivation">研究动机</label><textarea id="idea-motivation" class="idea-textarea" rows="3" maxlength="20000"></textarea></div><div class="field"><label for="idea-contribution">预期贡献</label><textarea id="idea-contribution" class="idea-textarea" rows="3" maxlength="12000" placeholder="预期贡献不等于已经得到的结果"></textarea></div><div class="field"><label for="idea-limitations">已知限制</label><textarea id="idea-limitations" class="idea-textarea" rows="3" maxlength="20000"></textarea></div></details>
+        <div class="number-fields"><div class="field"><label for="idea-status">工作状态</label><select id="idea-status"><option value="idea">想法</option><option value="planned">已规划</option><option value="tested">已有试验记录</option><option value="writing">撰写中</option></select></div><div class="field"><label for="idea-language">文稿语言</label><select id="idea-language"><option value="zh">中文</option><option value="en">English</option></select></div></div>
+        <div class="field"><label for="idea-tags">标签</label><input id="idea-tags" type="text" maxlength="2400" placeholder="逗号分隔，例如：优化, 待验证"></div>
+        <div class="field"><label for="idea-authors">作者</label><input id="idea-authors" type="text" maxlength="9000" placeholder="逗号分隔；可以留空，不自动推断署名"></div>
+        <details class="idea-detail" open><summary>选择写作依据</summary><p class="field-help">只引用已选择的文献和实验记录。工作状态不会替代实验核验。</p><h4>文献</h4><div id="idea-citations" class="idea-reference-list"></div><h4>实验记录</h4><div id="idea-evidence" class="idea-reference-list"></div><button id="idea-references-refresh" class="text-button" type="button">刷新可选依据</button></details>
+        <label class="idea-remote"><input id="idea-allow-remote" type="checkbox"><span>允许将此 idea 及所选文献片段、实验核验结果发送到所选远程模型</span></label>
+        <p class="field-help">默认仅在本地保存；此选项只作用于当前 idea。缺失或未核验的结果不能写成已完成实验。</p>
+        <div class="field"><label for="idea-diagram-engine">流程图工具</label><select id="idea-diagram-engine"><option value="svg">本地图形（SVG）</option><option value="visio">Visio（需要本机可用）</option></select><small>统计图来自实际数据；流程图和统计结果分别记录。</small></div>
+<div class="field"><label for="idea-template">会刊模板</label><select id="idea-template"><option value="">通用科研版式</option></select><small>选定后优先保留会刊原件样式。LaTeX 模板输出源码与 PDF；Word 模板输出 DOCX 与 PDF。未填写的投稿条件会列入检查报告。</small></div>
+<div class="field"><label for="idea-template-stage">稿件阶段</label><select id="idea-template-stage"><option value="default">模板默认阶段</option><option value="review">匿名审稿草稿</option><option value="final">署名草稿（仍需作者审核）</option></select></div>
+<div class="field"><label for="idea-submission-id">投稿编号（可选）</label><input id="idea-submission-id" maxlength="32" placeholder="例如 CVPR 的真实稿件编号"></div>
+        <div class="field"><label for="idea-formatting-request">论文排版要求</label><textarea id="idea-formatting-request" class="idea-textarea" rows="3" maxlength="1600" placeholder="例如：标题纯黑，中文宋体，英文 Times New Roman；白底三线表，文字上下左右居中。"></textarea><small>留空时使用项目默认规范；写作后自动读取排版技能，导出并进行机器检查。视觉与期刊要求仍需作者审阅。</small></div>
+        <div class="button-row idea-editor-actions"><button id="idea-save" class="secondary-button" type="submit">保存 idea</button><button id="idea-write" class="primary-button" type="button">生成 LaTeX 与 Word</button></div>
+        <p id="idea-save-status" class="field-help" role="status"></p>
+      </form>
+    </section>
+    <section data-drawer-panel="scientific-tools" hidden>
+      <form id="paper-figure-form">
+        <h3>论文统计图与方法图</h3>
+        <p class="field-help">使用本会话的真实数据或方法章节。缺少数据或指标定义时会列出缺项；生成后可下载 PDF、SVG、预览和核验记录。</p>
+        <div class="field"><label for="pf-kind">绘图类型</label><select id="pf-kind"><option value="line">折线</option><option value="grouped_bar">分组柱状</option><option value="scatter">散点</option><option value="box">箱线</option><option value="heatmap">热力图</option><option value="band">误差带</option><option value="method">方法架构图</option></select></div>
+        <div class="field"><label for="pf-file">数据 CSV/JSON 或方法 Markdown/TXT</label><input id="pf-file" type="file" accept=".csv,.json,.md,.txt" required></div>
+        <div class="field"><label for="pf-reference">参考图（可选，仅迁移配色与布局）</label><input id="pf-reference" type="file" accept=".png,.jpg,.jpeg"></div>
+        <div class="field"><label for="pf-x">横轴列名</label><input id="pf-x" value="x"></div>
+        <div class="field"><label for="pf-y">指标列名</label><input id="pf-y" value="value"></div>
+        <div class="field"><label for="pf-series">算法列名</label><input id="pf-series" value="algorithm"></div>
+        <div class="field"><label for="pf-unit">指标单位</label><input id="pf-unit" placeholder="例如 s、ms、dimensionless"></div>
+        <div class="field"><label for="pf-xunit">横轴单位（数值横轴必填）</label><input id="pf-xunit" placeholder="例如 step、s、dimensionless"></div>
+        <div class="field"><label for="pf-number">数值定义</label><select id="pf-number"><option value="integer">整数：精确比较</option><option value="float">浮点：指定绝对和相对容差</option></select></div>
+        <div class="field"><label for="pf-tolerance">浮点容差 atol, rtol</label><input id="pf-tolerance" placeholder="例如 1e-9, 1e-9"></div>
+        <div class="field"><label for="pf-aggregate">重复结果处理</label><select id="pf-aggregate"><option value="none">不聚合</option><option value="mean">均值</option><option value="min">最小值（最好值）</option><option value="max">最大值</option></select></div>
+        <details><summary>多面板、误差定义、DF 统计及论文模板</summary><label for="pf-spec">完整规格 JSON（填写时替代上方统计字段）</label><textarea id="pf-spec" class="code-editor" rows="9" spellcheck="false" placeholder='{"kind":"statistical","panels":[...]}'></textarea><p class="field-help">格式见项目 examples/paper_figures。误差带须声明重复列、误差公式和重复含义；单次结果不能产生随机种子误差。</p></details>
+        <div class="button-row"><button class="primary-button" type="submit">生成并核验</button><button id="pf-cancel" class="secondary-button" type="button">取消本次绘图</button></div>
+        <div class="field"><label for="pf-resume">恢复任务目录（从报告复制）</label><input id="pf-resume" placeholder="figures/paper-figure-…"></div>
+        <div class="field"><label for="pf-patch">局部修改（可选）</label><textarea id="pf-patch" rows="2" placeholder='{"panel_id":"panel1","legend":"outside"}'></textarea></div>
+        <button id="pf-resume-button" class="secondary-button" type="button">恢复并重新核验</button><p id="pf-status" class="field-help" role="status"></p>
+      </form>
+      <div class="panel-intro"><h3>绘图与科研工具</h3><p>这里显示后端实际登记的能力和当前可用状态。论文任务会附上可用的实验图与流程图。</p></div>
+      <div class="button-row"><button id="scientific-tools-refresh" type="button" class="secondary-button">刷新工具状态</button><button id="tools-open-ideas" type="button" class="text-button">选择 idea 撰写论文</button></div>
+      <div class="button-row"><button id="draw-network" type="button" class="secondary-button">使用PPT模板画网络结构</button><button id="draw-satellite" type="button" class="secondary-button">画卫星场景示意图</button></div><p class="field-help">支持原生PPT模板复制、Python矢量预览和Visio图稿。示意图不代表实验或仿真结果。</p>
+      <p id="scientific-tools-status" class="field-help" role="status"></p><div id="scientific-tools-list" class="library-papers"></div>
+      <div class="subtle-note">LaTeX 源码导出和 PDF 编译是不同步骤；Visio、编译器等依赖未就绪时会明确说明，不伪装成成功。</div>
+    </section>
+    <section data-drawer-panel="library" hidden>
+      <div class="panel-intro"><h3>让读过的文献积累下来</h3><p>按专题归档、标记阅读进度，保留来源级别和研究笔记。</p></div>
+      <form id="library-search-form" class="library-search-form"><label class="sr-only" for="library-query">搜索文献库</label><input id="library-query" type="search" maxlength="600" placeholder="搜索题名、作者、DOI 或标签"><button class="icon-button" type="submit" aria-label="搜索文献库"><svg class="icon"><use href="#i-search"/></svg></button></form>
+      <div class="field"><label for="library-collection">筛选文库</label><select id="library-collection"><option value="">全部文库</option></select></div>
+      <div class="button-row"><button id="library-refresh" class="text-button">刷新文库</button><button id="library-export" class="secondary-button"><svg class="icon"><use href="#i-external"/></svg>导出当前文库</button></div>
+      <p id="library-status" class="field-help" role="status"></p>
+      <div id="library-export-links" class="library-export-links" hidden></div>
+      <div id="library-papers" class="library-papers"></div>
+      <div class="subtle-note">“全文 / 摘要 / 题录”表示取得的资料范围；“已读”是阅读标记，不表示论文结论已独立验证。</div>
+    </section>
+    <section data-drawer-panel="mcp" hidden>
+      <div class="panel-intro"><h3>连接你的研究工具</h3><p>通过 MCP 发现工具、资源和提示模板，再选择本轮允许使用的能力。</p></div>
+      <div class="button-row"><button id="mcp-demo" class="secondary-button"><svg class="icon"><use href="#i-plus"/></svg>启用本地示例</button><button id="mcp-refresh" class="text-button">刷新连接</button></div>
+      <div id="mcp-servers" class="mcp-servers"></div>
+      <div id="mcp-inspection" hidden></div>
+      <details class="config-details"><summary>编辑服务器配置</summary><p class="field-help">填写完整配置，保存将替换当前服务器配置。凭据只填写环境变量名，不填写密钥正文。</p><label class="sr-only" for="mcp-config">MCP 服务器 JSON 配置</label><textarea id="mcp-config" class="code-editor" rows="12" spellcheck="false">{"version": 1, "servers": {}}</textarea><button id="mcp-save" class="primary-button">保存服务器配置</button><p id="mcp-config-status" class="field-help" role="status"></p></details>
+      <div id="mcp-call-panel" class="tool-call-panel" hidden><h3 id="mcp-call-title">试运行工具</h3><p id="mcp-call-description" class="field-help"></p><label for="mcp-arguments">调用参数（JSON）</label><textarea id="mcp-arguments" class="code-editor" rows="7" spellcheck="false">{}</textarea><button id="mcp-call" class="primary-button">按此参数调用工具</button><pre id="mcp-call-result" class="tool-result" role="status" hidden></pre></div>
+    </section>
+    <section data-drawer-panel="evidence" hidden>
+      <div class="panel-intro"><h3>每一步都有迹可循</h3><p id="evidence-description">研究完成后，报告、来源片段和实验回执会显示在这里。</p></div>
+      <div id="evidence-summary"></div><div id="evidence-links" class="evidence-links"></div>
+    </section>
+  </div>
+</aside>
+<div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>

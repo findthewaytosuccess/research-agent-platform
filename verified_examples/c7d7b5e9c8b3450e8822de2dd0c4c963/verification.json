@@ -1,0 +1,1 @@
+{"metrics":{"absolute_error":0.051473191171442334,"absolute_tolerance":0.005,"analytic_endpoint":0.36787944117144233,"endpoint":0.31640625,"steps":4},"reason":"实际运行的终点误差超过预设容限。","status":"mismatch"}

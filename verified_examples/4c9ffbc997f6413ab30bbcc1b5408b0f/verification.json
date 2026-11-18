@@ -1,0 +1,1 @@
+{"metrics":{"conflict_machine":0,"expected_operations":36,"max_end":55,"operations":36,"overlap_interval":[21,22]},"reason":"M0 上 J3/op1 与 J2/op3 重叠。","status":"mismatch"}

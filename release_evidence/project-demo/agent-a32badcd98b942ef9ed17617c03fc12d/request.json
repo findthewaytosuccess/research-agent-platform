@@ -1,0 +1,135 @@
+{
+  "project_id": "paired-review",
+  "source_scope": "selected",
+  "paired_spec": {
+    "parameters": {
+      "unit_column": "instance",
+      "method_column": "method",
+      "repeat_column": "repeat",
+      "value_column": "makespan",
+      "candidate": "DF",
+      "baselines": [
+        "Base"
+      ],
+      "direction": "lower",
+      "missing": "reject",
+      "candidate_repeats": 1,
+      "baseline_repeats": 2
+    },
+    "claim": {
+      "rule": "mean",
+      "min_win_rate": 0.5
+    }
+  },
+  "previous_revision": {
+    "schema_version": 1,
+    "tables": [],
+    "project_id": "paired-review",
+    "run": "agent-faa3b81913b04c6ab35af8369fa3de42",
+    "parent_run": null,
+    "question": "比较两份方法笔记，随后核验 DF 对 Base 的工期配对胜率，使用所选注册设计，并生成研究报告。",
+    "experiment_question": "比较两份方法笔记，随后核验 DF 对 Base 的工期配对胜率，使用所选注册设计，并生成研究报告。",
+    "review_requested": true,
+    "review_question": "比较两份方法笔记，随后核验 DF 对 Base 的工期配对胜率，使用所选注册设计，并生成研究报告。",
+    "review_pending": false,
+    "experiment_pending": true,
+    "status": "needs_evidence",
+    "tasks": [
+      {
+        "task": "review",
+        "status": "completed",
+        "synthesis_mode": "offline_extracts",
+        "document_ids": [
+          "local-1c25a6d5a5630788db26e7d9",
+          "local-6b1734ddf3de7ace8c7082b0"
+        ],
+        "evidence_ids": [
+          "ch_a4a265e1d78410c78c9b4583",
+          "ch_61f69a92f6c6117268236b44"
+        ],
+        "requires_comparison": true,
+        "artifact": "synthesis.json"
+      },
+      {
+        "task": "experiment",
+        "status": "needs_evidence",
+        "evidence_ids": [],
+        "reason": "配对比较需要一张长表 CSV。",
+        "artifact": null
+      },
+      {
+        "task": "report",
+        "status": "completed",
+        "artifact": "research.md"
+      }
+    ],
+    "documents": [
+      {
+        "id": "local-1c25a6d5a5630788db26e7d9",
+        "title": "mean_protocol.md",
+        "sha256": "1c25a6d5a5630788db26e7d90764cf561a043f9ef81815e64659fe0c8ceecf41"
+      },
+      {
+        "id": "local-6b1734ddf3de7ace8c7082b0",
+        "title": "best_protocol.md",
+        "sha256": "6b1734ddf3de7ace8c7082b0cb133557708afad520d7c2c04b05994b6cf5a11a"
+      }
+    ],
+    "cases": [],
+    "paired_spec": {
+      "parameters": {
+        "unit_column": "instance",
+        "method_column": "method",
+        "repeat_column": "repeat",
+        "value_column": "makespan",
+        "candidate": "DF",
+        "baselines": [
+          "Base"
+        ],
+        "direction": "lower",
+        "missing": "reject",
+        "candidate_repeats": 1,
+        "baseline_repeats": 2
+      },
+      "claim": {
+        "rule": "mean",
+        "min_win_rate": 0.5
+      }
+    },
+    "private": false,
+    "artifact_hashes": {
+      "synthesis.json": "96d230c4119109f2d49109b267a7fe3ec9c003d86a0e8750949b62df62364c44",
+      "retrieval.json": "d946ffcc23b80526e2d5b7f33752aa96dc9f6aceaae10172e88baaa2e67fcb68",
+      "result.json": "0315bb1fba4eba4fbdac74705193d117ed2f17182180d6669f6c5ebdd882f56e",
+      "documents.json": "d841339a75db0f354bf1e623186ba236d1d114bbd76ed4b5e9a977d5b2b505e2"
+    }
+  },
+  "question": "我补了 CSV，请继续上轮配对比较，列出两种口径并写入报告。",
+  "provider": "offline",
+  "sources": [
+    "/workspace/scratch/86edff3401d1/review/ReproProof-Local-Codex/examples/paired/scheduling.csv"
+  ],
+  "cases": [],
+  "network": false,
+  "paper_limit": 5,
+  "embedding": "lexical",
+  "max_rounds": 2,
+  "max_actions": 16,
+  "max_experiments": 2,
+  "database": "/workspace/scratch/86edff3401d1/checks/packdemo/project-demo-238a8600ac03/knowledge/lexical.sqlite",
+  "schema_version": 4,
+  "intent_provider": "model",
+  "conversation": [],
+  "mcp_config": null,
+  "mcp_servers": [],
+  "paper_refs": [],
+  "collection": "默认文库",
+  "reproduction_execute": true,
+  "idea_id": null,
+  "writing_formats": [
+    "latex",
+    "docx"
+  ],
+  "diagram_engine": "svg",
+  "manuscript_run": null
+}

@@ -1,0 +1,10 @@
+{
+  "id": "material-a-mean",
+  "title": "合成材料数据 A 组三行的平均导热率",
+  "adapter": "table_summary",
+  "mode": "execute",
+  "source": "protocol.md",
+  "inputs": {"table": "measurements.csv"},
+  "parameters": {"operation": "mean", "column": "conductivity", "where": {"material":"A"}},
+  "claim": {"expected": 2.2, "absolute_tolerance": 1e-9}
+}

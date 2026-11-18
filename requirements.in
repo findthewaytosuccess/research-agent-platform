@@ -1,0 +1,8 @@
+langgraph>=1.0,<2
+langgraph-checkpoint-sqlite>=3.0,<4
+fastembed>=0.7,<1
+pypdf>=6,<7
+mcp>=1.26,<2
+jsonschema>=4.23,<5
+matplotlib>=3.10,<4
+pywin32>=311; sys_platform == 'win32'

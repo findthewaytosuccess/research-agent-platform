@@ -1,0 +1,18 @@
+{
+  "id": "jssp-pass",
+  "title": "FT06 留档排程是否可行且工期等于 55",
+  "adapter": "jssp_schedule",
+  "mode": "audit",
+  "source": "source.md",
+  "inputs": {
+    "instance": "data/instance.json",
+    "schedule": "data/valid.json"
+  },
+  "parameters": {
+    "semantics": "standard_nonpreemptive_jssp"
+  },
+  "claim": {
+    "metric": "feasible_makespan",
+    "expected": 55
+  }
+}

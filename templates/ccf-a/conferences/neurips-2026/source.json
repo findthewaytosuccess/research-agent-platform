@@ -1,0 +1,27 @@
+{
+  "ccf": "A",
+  "ccf_category": "人工智能",
+  "ccf_source": "https://www.ccf.org.cn/Academic_Evaluation/AI/",
+  "year": 2026,
+  "track": "main",
+  "stage": "review",
+  "word_offered": false,
+  "included": "official_package_and_authored_starter",
+  "presentation_file": "main.tex",
+  "official_archive_bundled": true,
+  "check_date": "2026-11-13",
+  "id": "neurips-2026",
+  "venue": "NeurIPS",
+  "guidelines": "https://neurips.cc/Conferences/2026/MainTrackHandbook",
+  "source_page": "https://neurips.cc/Conferences/2026/CallForPapers",
+  "download_url": "https://media.neurips.cc/Conferences/NeurIPS2026/Formatting_Instructions_For_NeurIPS_2026.zip",
+  "archive_filename": "Formatting_Instructions_For_NeurIPS_2026.zip",
+  "original_entry": "neurips_2026.tex",
+  "must_find": [
+    "neurips_2026.sty",
+    "checklist.tex"
+  ],
+  "body_pages": 9,
+  "review_notes": "主会匿名审稿；正文的 9 页包含图表。参考文献、可选技术附录与必填 checklist 另计。",
+  "local_verification": "原件状态、内容校验和 SHA-256 见根目录 catalog.json 的 sources。有关本机编译的记录另见包内说明。"
+}

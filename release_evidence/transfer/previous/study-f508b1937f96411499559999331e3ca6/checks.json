@@ -1,0 +1,18 @@
+[
+  {
+    "case_id": "C1",
+    "case_file": "protocol.json",
+    "run_id": "fec18be0ed6f42b7b1d19a87ae40dd17",
+    "bundle": "checks/fec18be0ed6f42b7b1d19a87ae40dd17",
+    "run_dir": "/workspace/scratch/86edff3401d1/checks/finalbench/transfer-22b209e00c044ae09aed9f41ec142981/previous/study-f508b1937f96411499559999331e3ca6/checks/fec18be0ed6f42b7b1d19a87ae40dd17",
+    "status": "mismatch",
+    "reason": "原始 CSV 重算值超出主张容差。",
+    "verification_recomputed": true,
+    "metrics": {
+      "checked_value": "21",
+      "selected_rows": 3,
+      "operation": "mean",
+      "absolute_tolerance": "0"
+    }
+  }
+]

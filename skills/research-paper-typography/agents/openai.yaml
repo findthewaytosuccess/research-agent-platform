@@ -1,0 +1,4 @@
+interface:
+  display_name: "科研论文字体与排版"
+  short_description: "按用户规范统一科研论文的字体、标题和三线表，核对 Word 与 PDF 输出"
+  default_prompt: "使用 $research-paper-typography 按已确认的字体与表格规范排版这篇论文，保留内容，渲染 Word 和 LaTeX PDF 后逐页核验。"

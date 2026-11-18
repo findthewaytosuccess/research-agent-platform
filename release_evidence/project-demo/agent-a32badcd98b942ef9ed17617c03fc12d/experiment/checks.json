@@ -1,0 +1,108 @@
+[
+  {
+    "case_id": "C1",
+    "case_file": "case.json",
+    "run_id": "c2287729f113439da27c2601d0813345",
+    "bundle": "checks/c2287729f113439da27c2601d0813345",
+    "run_dir": "/workspace/scratch/86edff3401d1/checks/packdemo/project-demo-238a8600ac03/agent-a32badcd98b942ef9ed17617c03fc12d/experiment/checks/c2287729f113439da27c2601d0813345",
+    "status": "supported",
+    "reason": "按预注册的 mean 口径，在 3 个完整配对上严格胜出 2 次，平局计入分母；胜率达到阈值 0.5。",
+    "verification_recomputed": true,
+    "metrics": {
+      "candidate": "DF",
+      "baselines": [
+        "Base"
+      ],
+      "direction": "lower",
+      "selected_rule": "mean",
+      "min_win_rate": 0.5,
+      "units_observed": 3,
+      "units_paired": 3,
+      "excluded": {},
+      "missing_policy": "reject",
+      "changed_units": [
+        "I1"
+      ],
+      "per_unit": [
+        {
+          "unit": "I1",
+          "candidate": "10",
+          "repeat_counts": {
+            "DF": 1,
+            "Base": 2
+          },
+          "mean": {
+            "baseline_values": {
+              "Base": "12"
+            },
+            "reference": "12",
+            "outcome": "win"
+          },
+          "best": {
+            "baseline_values": {
+              "Base": "8"
+            },
+            "reference": "8",
+            "outcome": "loss"
+          }
+        },
+        {
+          "unit": "I2",
+          "candidate": "11",
+          "repeat_counts": {
+            "DF": 1,
+            "Base": 2
+          },
+          "mean": {
+            "baseline_values": {
+              "Base": "13"
+            },
+            "reference": "13",
+            "outcome": "win"
+          },
+          "best": {
+            "baseline_values": {
+              "Base": "12"
+            },
+            "reference": "12",
+            "outcome": "win"
+          }
+        },
+        {
+          "unit": "I3",
+          "candidate": "10",
+          "repeat_counts": {
+            "DF": 1,
+            "Base": 2
+          },
+          "mean": {
+            "baseline_values": {
+              "Base": "10"
+            },
+            "reference": "10",
+            "outcome": "tie"
+          },
+          "best": {
+            "baseline_values": {
+              "Base": "10"
+            },
+            "reference": "10",
+            "outcome": "tie"
+          }
+        }
+      ],
+      "mean": {
+        "win": 2,
+        "tie": 1,
+        "loss": 0,
+        "win_rate": "2/3"
+      },
+      "best": {
+        "win": 1,
+        "tie": 1,
+        "loss": 1,
+        "win_rate": "1/3"
+      }
+    }
+  }
+]

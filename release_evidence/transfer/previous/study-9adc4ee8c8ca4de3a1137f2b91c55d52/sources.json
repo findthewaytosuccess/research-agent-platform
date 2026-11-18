@@ -1,0 +1,116 @@
+{
+  "sources": [
+    {
+      "id": "S1",
+      "name": "note.md",
+      "sha256": "6cd0d0c4e01dfbb4a0e627c97f8cf0e087007206f55f1c981246831d32476308",
+      "empty_pages": []
+    },
+    {
+      "id": "S2",
+      "name": "data.csv",
+      "sha256": "76b802b11e59265221e3a9d02522e6439ec8f112c8bf82e9af2169fd8fe0412d",
+      "empty_pages": []
+    }
+  ],
+  "line_map": [
+    {
+      "corpus_line": 1,
+      "source_id": "S1",
+      "page": null,
+      "line": 1,
+      "label": "S1:L1"
+    },
+    {
+      "corpus_line": 2,
+      "source_id": "S2",
+      "page": null,
+      "line": 1,
+      "label": "S2:L1"
+    },
+    {
+      "corpus_line": 3,
+      "source_id": "S2",
+      "page": null,
+      "line": 2,
+      "label": "S2:L2"
+    },
+    {
+      "corpus_line": 4,
+      "source_id": "S2",
+      "page": null,
+      "line": 3,
+      "label": "S2:L3"
+    },
+    {
+      "corpus_line": 5,
+      "source_id": "S2",
+      "page": null,
+      "line": 4,
+      "label": "S2:L4"
+    },
+    {
+      "corpus_line": 6,
+      "source_id": "S2",
+      "page": null,
+      "line": 5,
+      "label": "S2:L5"
+    },
+    {
+      "corpus_line": 7,
+      "source_id": "S2",
+      "page": null,
+      "line": 6,
+      "label": "S2:L6"
+    },
+    {
+      "corpus_line": 8,
+      "source_id": "S2",
+      "page": null,
+      "line": 7,
+      "label": "S2:L7"
+    },
+    {
+      "corpus_line": 9,
+      "source_id": "S2",
+      "page": null,
+      "line": 8,
+      "label": "S2:L8"
+    },
+    {
+      "corpus_line": 10,
+      "source_id": "S2",
+      "page": null,
+      "line": 9,
+      "label": "S2:L9"
+    },
+    {
+      "corpus_line": 11,
+      "source_id": "S2",
+      "page": null,
+      "line": 10,
+      "label": "S2:L10"
+    },
+    {
+      "corpus_line": 12,
+      "source_id": "S2",
+      "page": null,
+      "line": 11,
+      "label": "S2:L11"
+    },
+    {
+      "corpus_line": 13,
+      "source_id": "S2",
+      "page": null,
+      "line": 12,
+      "label": "S2:L12"
+    },
+    {
+      "corpus_line": 14,
+      "source_id": "S2",
+      "page": null,
+      "line": 13,
+      "label": "S2:L13"
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "id": "paired-trial",
+  "title": "信号分类轨迹的精度得分配对胜率",
+  "adapter": "paired_comparison",
+  "mode": "execute",
+  "source": "note.md",
+  "inputs": {
+    "table": "data.csv"
+  },
+  "parameters": {
+    "unit_column": "unit",
+    "method_column": "method",
+    "repeat_column": "repeat",
+    "value_column": "value",
+    "candidate": "A",
+    "baselines": [
+      "B"
+    ],
+    "direction": "higher",
+    "candidate_repeats": 1,
+    "baseline_repeats": 2,
+    "missing": "reject"
+  },
+  "claim": {
+    "rule": "best",
+    "min_win_rate": 0.5
+  }
+}

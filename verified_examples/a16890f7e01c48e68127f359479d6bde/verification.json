@@ -1,0 +1,1 @@
+{"metrics":{"expected_operations":36,"makespan":55,"max_end":55,"operations":36},"reason":"记录的标准 JSSP 排程满足约束，重算工期与声明吻合。","status":"supported"}

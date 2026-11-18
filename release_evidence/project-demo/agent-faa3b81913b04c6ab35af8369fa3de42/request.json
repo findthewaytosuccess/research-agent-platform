@@ -1,0 +1,54 @@
+{
+  "project_id": "paired-review",
+  "source_scope": "selected",
+  "paired_spec": {
+    "parameters": {
+      "unit_column": "instance",
+      "method_column": "method",
+      "repeat_column": "repeat",
+      "value_column": "makespan",
+      "candidate": "DF",
+      "baselines": [
+        "Base"
+      ],
+      "direction": "lower",
+      "missing": "reject",
+      "candidate_repeats": 1,
+      "baseline_repeats": 2
+    },
+    "claim": {
+      "rule": "mean",
+      "min_win_rate": 0.5
+    }
+  },
+  "previous_revision": {},
+  "question": "比较两份方法笔记，随后核验 DF 对 Base 的工期配对胜率，使用所选注册设计，并生成研究报告。",
+  "provider": "offline",
+  "sources": [
+    "/workspace/scratch/86edff3401d1/review/ReproProof-Local-Codex/examples/project_demo/mean_protocol.md",
+    "/workspace/scratch/86edff3401d1/review/ReproProof-Local-Codex/examples/project_demo/best_protocol.md"
+  ],
+  "cases": [],
+  "network": false,
+  "paper_limit": 5,
+  "embedding": "lexical",
+  "max_rounds": 2,
+  "max_actions": 16,
+  "max_experiments": 2,
+  "database": "/workspace/scratch/86edff3401d1/checks/packdemo/project-demo-238a8600ac03/knowledge/lexical.sqlite",
+  "schema_version": 4,
+  "intent_provider": "model",
+  "conversation": [],
+  "mcp_config": null,
+  "mcp_servers": [],
+  "paper_refs": [],
+  "collection": "默认文库",
+  "reproduction_execute": true,
+  "idea_id": null,
+  "writing_formats": [
+    "latex",
+    "docx"
+  ],
+  "diagram_engine": "svg",
+  "manuscript_run": null
+}

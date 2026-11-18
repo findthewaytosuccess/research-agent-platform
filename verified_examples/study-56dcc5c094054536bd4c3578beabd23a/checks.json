@@ -1,0 +1,9 @@
+[
+  {
+    "case_file": "mean.json",
+    "run_id": "41acddd47cfb4fe1840cb8a1ee34f6ed",
+    "bundle": "checks/41acddd47cfb4fe1840cb8a1ee34f6ed",
+    "status": "supported",
+    "verification_recomputed": true
+  }
+]

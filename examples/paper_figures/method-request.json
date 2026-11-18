@@ -1,0 +1,15 @@
+{
+  "kind": "method",
+  "method_path": "method.md",
+  "data_kind": "documented_software_workflow",
+  "provider": "offline",
+  "style": {
+    "font_family": "Times New Roman",
+    "width_inches": 6.8,
+    "height_inches": 5,
+    "columns": 3
+  },
+  "caption": {
+    "text": "Deterministic paper-figure workflow. Directed connections are grounded in the accompanying method description; publication requires independent checks."
+  }
+}

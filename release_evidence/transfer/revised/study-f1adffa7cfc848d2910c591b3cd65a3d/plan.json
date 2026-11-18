@@ -1,0 +1,4941 @@
+{
+  "schema_version": 2,
+  "kind": "research_workflow",
+  "question": "请核算传感器校准 A 组 score 列的均值是否等于 22，绝对容差 0。",
+  "provider": "offline",
+  "model": null,
+  "policy": "adaptive",
+  "execution_label": "已实跑离线策略",
+  "scientific_status": "pending_verification",
+  "experiment_executed": false,
+  "hypotheses": [
+    {
+      "statement": "待检验：问题中的目标差异可能来自所比较因素，也可能来自测量条件或方法假设。研究问题：请核算传感器校准 A 组 score 列的均值是否等于 22，绝对容差 0。",
+      "prediction": "在预先固定测量条件、样本划分和评价指标后，目标效应应在独立重复中保持方向；阈值待预注册。",
+      "falsification": "匹配条件后差异消失或反向，或对照解释同样符合观测，则不能支持原假设。",
+      "next_experiment": "比较目标因素组与匹配对照组，保留逐次原始记录；分别改变一项可疑条件以区分替代解释。先补齐原文方法、指标、独立样本/轨迹及容差。",
+      "citations": [],
+      "status": "untested",
+      "unknown_conditions": null
+    }
+  ],
+  "experiments": [
+    {
+      "case_id": "C1",
+      "method": "比较目标因素组与匹配对照组，保留逐次原始记录；分别改变一项可疑条件以区分替代解释。先补齐原文方法、指标、独立样本/轨迹及容差。",
+      "controls": "保持协议指定参数与输入快照；原文未提供的条件为 null，不能推断总体因果关系。",
+      "missing_evidence": "缺少可用证据 table (data.csv)：FileNotFoundError: [Errno 2] No such file or directory: '/workspace/scratch/86edff3401d1/checks/finalbench/transfer-22b209e00c044ae09aed9f41ec142981/inputs/case-03/data.csv'",
+      "status": "planned",
+      "unreported_conditions": null
+    }
+  ],
+  "source_evidence": [
+    {
+      "start": 1,
+      "end": 1,
+      "excerpts": [
+        {
+          "line": 1,
+          "text": "[S1:L1] 实验记录只有方法说明，原始 CSV 未交付。",
+          "truncated": false
+        }
+      ]
+    }
+  ],
+  "trace": [
+    {
+      "step": 1,
+      "action": "search_source",
+      "arguments": {
+        "query": "请核算传感器校准 A 组 score 列的均值是否等于 22，绝对容差 0。"
+      },
+      "state_before": {
+        "question": "请核算传感器校准 A 组 score 列的均值是否等于 22，绝对容差 0。",
+        "source_lines": 1,
+        "capabilities": [
+          {
+            "name": "ode_decay",
+            "mode": "execute",
+            "description": "执行线性衰减初值问题的前向欧拉积分，以离散闭式递推与连续解析解独立核验。",
+            "required_evidence": [
+              "初值 y0、衰减率 k、终止时间 end_time、步数 steps",
+              "预先给定终点绝对误差容限",
+              "协议来源文件"
+            ],
+            "input_schema": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "method",
+                "y0",
+                "k",
+                "end_time",
+                "steps"
+              ],
+              "properties": {
+                "method": {
+                  "const": "forward_euler"
+                },
+                "y0": {
+                  "type": "number"
+                },
+                "k": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "end_time": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "steps": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 20000
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "metric",
+                "absolute_tolerance"
+              ],
+              "properties": {
+                "metric": {
+                  "const": "endpoint_absolute_error"
+                },
+                "absolute_tolerance": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            },
+            "limitations": "只核验指定线性初值问题及步数，不能推出任意微分方程的精度。",
+            "next_experiment": "保持初值、衰减率和终止时间不变，将步数加倍（仍不超过 20000），比较独立核验的终点误差，以区分离散误差与递推实现错误。"
+          },
+          {
+            "name": "table_summary",
+            "mode": "execute",
+            "description": "执行 CSV 的 count/mean/min/max；验证端以 Decimal 从冻结 CSV 重新计算。",
+            "required_evidence": [
+              "含目标数值列的 UTF-8 CSV",
+              "统计操作、等值筛选规则",
+              "预先给定目标值及绝对容差",
+              "协议来源文件"
+            ],
+            "input_schema": {
+              "type": "object",
+              "required": [
+                "table"
+              ],
+              "properties": {
+                "table": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "operation",
+                "column"
+              ],
+              "properties": {
+                "operation": {
+                  "enum": [
+                    "count",
+                    "mean",
+                    "min",
+                    "max"
+                  ]
+                },
+                "column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "where": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "expected",
+                "absolute_tolerance"
+              ],
+              "properties": {
+                "expected": {
+                  "type": "number"
+                },
+                "absolute_tolerance": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            },
+            "limitations": "只证明指定行、列和筛选规则的算术一致性；单位、独立样品、校准和因果解释需另外取证。",
+            "next_experiment": "取得带独立样品编号、单位及采集条件的新批次原始记录；冻结同一列与筛选规则后再计算，并比较批次差异与批次内重复测量差异。"
+          },
+          {
+            "name": "paired_comparison",
+            "mode": "execute",
+            "description": "按相同实例/轨迹配对，比较候选平均值与各基线重复的均值、最好值，独立核算两种口径下的胜平负。",
+            "required_evidence": [
+              "长表 CSV，一行一个单位、方法、重复编号、有限指标值",
+              "目标方法、基线、指标方向、缺失策略、胜率阈值"
+            ],
+            "input_schema": {
+              "type": "object",
+              "required": [
+                "table"
+              ],
+              "properties": {
+                "table": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "unit_column",
+                "method_column",
+                "repeat_column",
+                "value_column",
+                "candidate",
+                "baselines",
+                "direction",
+                "missing",
+                "candidate_repeats"
+              ],
+              "properties": {
+                "unit_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "method_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "repeat_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "value_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "candidate": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "baselines": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 32,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "direction": {
+                  "enum": [
+                    "lower",
+                    "higher"
+                  ]
+                },
+                "missing": {
+                  "enum": [
+                    "reject",
+                    "complete"
+                  ]
+                },
+                "candidate_repeats": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100000
+                },
+                "baseline_repeats": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100000
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "rule",
+                "min_win_rate"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "rule": {
+                  "enum": [
+                    "mean",
+                    "best"
+                  ]
+                },
+                "min_win_rate": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                }
+              }
+            },
+            "limitations": "描述冻结输入中完整配对的胜率；未观测单位、其他预算与显著性需要额外论证。",
+            "next_experiment": "在新实例或独立噪声轨迹上固定口径、重复次数和评价指标，检查相同结论是否保持。"
+          },
+          {
+            "name": "jssp_schedule",
+            "mode": "audit",
+            "description": "核验已有标准不可抢占排程的工序、先后顺序、机器互斥与工期；不运行求解器。",
+            "required_evidence": [
+              "原始 jobs 实例",
+              "逐工序完整排程与存档工期",
+              "预先给定目标工期",
+              "协议来源文件"
+            ],
+            "input_schema": {
+              "type": "object",
+              "required": [
+                "instance",
+                "schedule"
+              ],
+              "properties": {
+                "instance": {
+                  "type": "string"
+                },
+                "schedule": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "semantics"
+              ],
+              "properties": {
+                "semantics": {
+                  "const": "standard_nonpreemptive_jssp"
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "metric",
+                "expected"
+              ],
+              "properties": {
+                "metric": {
+                  "const": "feasible_makespan"
+                },
+                "expected": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            },
+            "limitations": "只审计已有排程的可行性及目标工期，不证明求解器已重跑或全局最优性。",
+            "next_experiment": "保持原始实例不变，提供第二份独立生成的逐工序排程；在比较工期前逐项复核机器互斥和工序先后，以区分标量工期吻合与真实可行性。"
+          }
+        ],
+        "seen_lines": [],
+        "candidate_cases": [
+          "C1"
+        ],
+        "inspected": {},
+        "hypotheses": [],
+        "designs": {},
+        "executed": [],
+        "verified": {},
+        "actions_remaining": 16,
+        "experiments_remaining": 1,
+        "discovery_allowed": false
+      },
+      "result": {
+        "excerpts": []
+      },
+      "state_after": {
+        "question": "请核算传感器校准 A 组 score 列的均值是否等于 22，绝对容差 0。",
+        "source_lines": 1,
+        "capabilities": [
+          {
+            "name": "ode_decay",
+            "mode": "execute",
+            "description": "执行线性衰减初值问题的前向欧拉积分，以离散闭式递推与连续解析解独立核验。",
+            "required_evidence": [
+              "初值 y0、衰减率 k、终止时间 end_time、步数 steps",
+              "预先给定终点绝对误差容限",
+              "协议来源文件"
+            ],
+            "input_schema": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "method",
+                "y0",
+                "k",
+                "end_time",
+                "steps"
+              ],
+              "properties": {
+                "method": {
+                  "const": "forward_euler"
+                },
+                "y0": {
+                  "type": "number"
+                },
+                "k": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "end_time": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "steps": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 20000
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "metric",
+                "absolute_tolerance"
+              ],
+              "properties": {
+                "metric": {
+                  "const": "endpoint_absolute_error"
+                },
+                "absolute_tolerance": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            },
+            "limitations": "只核验指定线性初值问题及步数，不能推出任意微分方程的精度。",
+            "next_experiment": "保持初值、衰减率和终止时间不变，将步数加倍（仍不超过 20000），比较独立核验的终点误差，以区分离散误差与递推实现错误。"
+          },
+          {
+            "name": "table_summary",
+            "mode": "execute",
+            "description": "执行 CSV 的 count/mean/min/max；验证端以 Decimal 从冻结 CSV 重新计算。",
+            "required_evidence": [
+              "含目标数值列的 UTF-8 CSV",
+              "统计操作、等值筛选规则",
+              "预先给定目标值及绝对容差",
+              "协议来源文件"
+            ],
+            "input_schema": {
+              "type": "object",
+              "required": [
+                "table"
+              ],
+              "properties": {
+                "table": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "operation",
+                "column"
+              ],
+              "properties": {
+                "operation": {
+                  "enum": [
+                    "count",
+                    "mean",
+                    "min",
+                    "max"
+                  ]
+                },
+                "column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "where": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "expected",
+                "absolute_tolerance"
+              ],
+              "properties": {
+                "expected": {
+                  "type": "number"
+                },
+                "absolute_tolerance": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            },
+            "limitations": "只证明指定行、列和筛选规则的算术一致性；单位、独立样品、校准和因果解释需另外取证。",
+            "next_experiment": "取得带独立样品编号、单位及采集条件的新批次原始记录；冻结同一列与筛选规则后再计算，并比较批次差异与批次内重复测量差异。"
+          },
+          {
+            "name": "paired_comparison",
+            "mode": "execute",
+            "description": "按相同实例/轨迹配对，比较候选平均值与各基线重复的均值、最好值，独立核算两种口径下的胜平负。",
+            "required_evidence": [
+              "长表 CSV，一行一个单位、方法、重复编号、有限指标值",
+              "目标方法、基线、指标方向、缺失策略、胜率阈值"
+            ],
+            "input_schema": {
+              "type": "object",
+              "required": [
+                "table"
+              ],
+              "properties": {
+                "table": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "unit_column",
+                "method_column",
+                "repeat_column",
+                "value_column",
+                "candidate",
+                "baselines",
+                "direction",
+                "missing",
+                "candidate_repeats"
+              ],
+              "properties": {
+                "unit_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "method_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "repeat_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "value_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "candidate": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "baselines": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 32,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "direction": {
+                  "enum": [
+                    "lower",
+                    "higher"
+                  ]
+                },
+                "missing": {
+                  "enum": [
+                    "reject",
+                    "complete"
+                  ]
+                },
+                "candidate_repeats": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100000
+                },
+                "baseline_repeats": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100000
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "rule",
+                "min_win_rate"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "rule": {
+                  "enum": [
+                    "mean",
+                    "best"
+                  ]
+                },
+                "min_win_rate": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                }
+              }
+            },
+            "limitations": "描述冻结输入中完整配对的胜率；未观测单位、其他预算与显著性需要额外论证。",
+            "next_experiment": "在新实例或独立噪声轨迹上固定口径、重复次数和评价指标，检查相同结论是否保持。"
+          },
+          {
+            "name": "jssp_schedule",
+            "mode": "audit",
+            "description": "核验已有标准不可抢占排程的工序、先后顺序、机器互斥与工期；不运行求解器。",
+            "required_evidence": [
+              "原始 jobs 实例",
+              "逐工序完整排程与存档工期",
+              "预先给定目标工期",
+              "协议来源文件"
+            ],
+            "input_schema": {
+              "type": "object",
+              "required": [
+                "instance",
+                "schedule"
+              ],
+              "properties": {
+                "instance": {
+                  "type": "string"
+                },
+                "schedule": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "semantics"
+              ],
+              "properties": {
+                "semantics": {
+                  "const": "standard_nonpreemptive_jssp"
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "metric",
+                "expected"
+              ],
+              "properties": {
+                "metric": {
+                  "const": "feasible_makespan"
+                },
+                "expected": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            },
+            "limitations": "只审计已有排程的可行性及目标工期，不证明求解器已重跑或全局最优性。",
+            "next_experiment": "保持原始实例不变，提供第二份独立生成的逐工序排程；在比较工期前逐项复核机器互斥和工序先后，以区分标量工期吻合与真实可行性。"
+          }
+        ],
+        "seen_lines": [],
+        "candidate_cases": [
+          "C1"
+        ],
+        "inspected": {},
+        "hypotheses": [],
+        "designs": {},
+        "executed": [],
+        "verified": {},
+        "actions_remaining": 15,
+        "experiments_remaining": 1,
+        "discovery_allowed": false
+      },
+      "elapsed_seconds": 0.0015625360001649824
+    },
+    {
+      "step": 2,
+      "action": "read_lines",
+      "arguments": {
+        "start": 1,
+        "end": 1
+      },
+      "state_before": {
+        "question": "请核算传感器校准 A 组 score 列的均值是否等于 22，绝对容差 0。",
+        "source_lines": 1,
+        "capabilities": [
+          {
+            "name": "ode_decay",
+            "mode": "execute",
+            "description": "执行线性衰减初值问题的前向欧拉积分，以离散闭式递推与连续解析解独立核验。",
+            "required_evidence": [
+              "初值 y0、衰减率 k、终止时间 end_time、步数 steps",
+              "预先给定终点绝对误差容限",
+              "协议来源文件"
+            ],
+            "input_schema": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "method",
+                "y0",
+                "k",
+                "end_time",
+                "steps"
+              ],
+              "properties": {
+                "method": {
+                  "const": "forward_euler"
+                },
+                "y0": {
+                  "type": "number"
+                },
+                "k": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "end_time": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "steps": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 20000
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "metric",
+                "absolute_tolerance"
+              ],
+              "properties": {
+                "metric": {
+                  "const": "endpoint_absolute_error"
+                },
+                "absolute_tolerance": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            },
+            "limitations": "只核验指定线性初值问题及步数，不能推出任意微分方程的精度。",
+            "next_experiment": "保持初值、衰减率和终止时间不变，将步数加倍（仍不超过 20000），比较独立核验的终点误差，以区分离散误差与递推实现错误。"
+          },
+          {
+            "name": "table_summary",
+            "mode": "execute",
+            "description": "执行 CSV 的 count/mean/min/max；验证端以 Decimal 从冻结 CSV 重新计算。",
+            "required_evidence": [
+              "含目标数值列的 UTF-8 CSV",
+              "统计操作、等值筛选规则",
+              "预先给定目标值及绝对容差",
+              "协议来源文件"
+            ],
+            "input_schema": {
+              "type": "object",
+              "required": [
+                "table"
+              ],
+              "properties": {
+                "table": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "operation",
+                "column"
+              ],
+              "properties": {
+                "operation": {
+                  "enum": [
+                    "count",
+                    "mean",
+                    "min",
+                    "max"
+                  ]
+                },
+                "column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "where": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "expected",
+                "absolute_tolerance"
+              ],
+              "properties": {
+                "expected": {
+                  "type": "number"
+                },
+                "absolute_tolerance": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            },
+            "limitations": "只证明指定行、列和筛选规则的算术一致性；单位、独立样品、校准和因果解释需另外取证。",
+            "next_experiment": "取得带独立样品编号、单位及采集条件的新批次原始记录；冻结同一列与筛选规则后再计算，并比较批次差异与批次内重复测量差异。"
+          },
+          {
+            "name": "paired_comparison",
+            "mode": "execute",
+            "description": "按相同实例/轨迹配对，比较候选平均值与各基线重复的均值、最好值，独立核算两种口径下的胜平负。",
+            "required_evidence": [
+              "长表 CSV，一行一个单位、方法、重复编号、有限指标值",
+              "目标方法、基线、指标方向、缺失策略、胜率阈值"
+            ],
+            "input_schema": {
+              "type": "object",
+              "required": [
+                "table"
+              ],
+              "properties": {
+                "table": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "unit_column",
+                "method_column",
+                "repeat_column",
+                "value_column",
+                "candidate",
+                "baselines",
+                "direction",
+                "missing",
+                "candidate_repeats"
+              ],
+              "properties": {
+                "unit_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "method_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "repeat_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "value_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "candidate": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "baselines": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 32,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "direction": {
+                  "enum": [
+                    "lower",
+                    "higher"
+                  ]
+                },
+                "missing": {
+                  "enum": [
+                    "reject",
+                    "complete"
+                  ]
+                },
+                "candidate_repeats": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100000
+                },
+                "baseline_repeats": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100000
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "rule",
+                "min_win_rate"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "rule": {
+                  "enum": [
+                    "mean",
+                    "best"
+                  ]
+                },
+                "min_win_rate": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                }
+              }
+            },
+            "limitations": "描述冻结输入中完整配对的胜率；未观测单位、其他预算与显著性需要额外论证。",
+            "next_experiment": "在新实例或独立噪声轨迹上固定口径、重复次数和评价指标，检查相同结论是否保持。"
+          },
+          {
+            "name": "jssp_schedule",
+            "mode": "audit",
+            "description": "核验已有标准不可抢占排程的工序、先后顺序、机器互斥与工期；不运行求解器。",
+            "required_evidence": [
+              "原始 jobs 实例",
+              "逐工序完整排程与存档工期",
+              "预先给定目标工期",
+              "协议来源文件"
+            ],
+            "input_schema": {
+              "type": "object",
+              "required": [
+                "instance",
+                "schedule"
+              ],
+              "properties": {
+                "instance": {
+                  "type": "string"
+                },
+                "schedule": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "semantics"
+              ],
+              "properties": {
+                "semantics": {
+                  "const": "standard_nonpreemptive_jssp"
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "metric",
+                "expected"
+              ],
+              "properties": {
+                "metric": {
+                  "const": "feasible_makespan"
+                },
+                "expected": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            },
+            "limitations": "只审计已有排程的可行性及目标工期，不证明求解器已重跑或全局最优性。",
+            "next_experiment": "保持原始实例不变，提供第二份独立生成的逐工序排程；在比较工期前逐项复核机器互斥和工序先后，以区分标量工期吻合与真实可行性。"
+          }
+        ],
+        "seen_lines": [],
+        "candidate_cases": [
+          "C1"
+        ],
+        "inspected": {},
+        "hypotheses": [],
+        "designs": {},
+        "executed": [],
+        "verified": {},
+        "actions_remaining": 15,
+        "experiments_remaining": 1,
+        "discovery_allowed": false
+      },
+      "result": {
+        "excerpts": [
+          {
+            "line": 1,
+            "text": "[S1:L1] 实验记录只有方法说明，原始 CSV 未交付。",
+            "truncated": false
+          }
+        ]
+      },
+      "state_after": {
+        "question": "请核算传感器校准 A 组 score 列的均值是否等于 22，绝对容差 0。",
+        "source_lines": 1,
+        "capabilities": [
+          {
+            "name": "ode_decay",
+            "mode": "execute",
+            "description": "执行线性衰减初值问题的前向欧拉积分，以离散闭式递推与连续解析解独立核验。",
+            "required_evidence": [
+              "初值 y0、衰减率 k、终止时间 end_time、步数 steps",
+              "预先给定终点绝对误差容限",
+              "协议来源文件"
+            ],
+            "input_schema": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "method",
+                "y0",
+                "k",
+                "end_time",
+                "steps"
+              ],
+              "properties": {
+                "method": {
+                  "const": "forward_euler"
+                },
+                "y0": {
+                  "type": "number"
+                },
+                "k": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "end_time": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "steps": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 20000
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "metric",
+                "absolute_tolerance"
+              ],
+              "properties": {
+                "metric": {
+                  "const": "endpoint_absolute_error"
+                },
+                "absolute_tolerance": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            },
+            "limitations": "只核验指定线性初值问题及步数，不能推出任意微分方程的精度。",
+            "next_experiment": "保持初值、衰减率和终止时间不变，将步数加倍（仍不超过 20000），比较独立核验的终点误差，以区分离散误差与递推实现错误。"
+          },
+          {
+            "name": "table_summary",
+            "mode": "execute",
+            "description": "执行 CSV 的 count/mean/min/max；验证端以 Decimal 从冻结 CSV 重新计算。",
+            "required_evidence": [
+              "含目标数值列的 UTF-8 CSV",
+              "统计操作、等值筛选规则",
+              "预先给定目标值及绝对容差",
+              "协议来源文件"
+            ],
+            "input_schema": {
+              "type": "object",
+              "required": [
+                "table"
+              ],
+              "properties": {
+                "table": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "operation",
+                "column"
+              ],
+              "properties": {
+                "operation": {
+                  "enum": [
+                    "count",
+                    "mean",
+                    "min",
+                    "max"
+                  ]
+                },
+                "column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "where": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "expected",
+                "absolute_tolerance"
+              ],
+              "properties": {
+                "expected": {
+                  "type": "number"
+                },
+                "absolute_tolerance": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            },
+            "limitations": "只证明指定行、列和筛选规则的算术一致性；单位、独立样品、校准和因果解释需另外取证。",
+            "next_experiment": "取得带独立样品编号、单位及采集条件的新批次原始记录；冻结同一列与筛选规则后再计算，并比较批次差异与批次内重复测量差异。"
+          },
+          {
+            "name": "paired_comparison",
+            "mode": "execute",
+            "description": "按相同实例/轨迹配对，比较候选平均值与各基线重复的均值、最好值，独立核算两种口径下的胜平负。",
+            "required_evidence": [
+              "长表 CSV，一行一个单位、方法、重复编号、有限指标值",
+              "目标方法、基线、指标方向、缺失策略、胜率阈值"
+            ],
+            "input_schema": {
+              "type": "object",
+              "required": [
+                "table"
+              ],
+              "properties": {
+                "table": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "unit_column",
+                "method_column",
+                "repeat_column",
+                "value_column",
+                "candidate",
+                "baselines",
+                "direction",
+                "missing",
+                "candidate_repeats"
+              ],
+              "properties": {
+                "unit_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "method_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "repeat_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "value_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "candidate": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "baselines": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 32,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "direction": {
+                  "enum": [
+                    "lower",
+                    "higher"
+                  ]
+                },
+                "missing": {
+                  "enum": [
+                    "reject",
+                    "complete"
+                  ]
+                },
+                "candidate_repeats": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100000
+                },
+                "baseline_repeats": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100000
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "rule",
+                "min_win_rate"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "rule": {
+                  "enum": [
+                    "mean",
+                    "best"
+                  ]
+                },
+                "min_win_rate": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                }
+              }
+            },
+            "limitations": "描述冻结输入中完整配对的胜率；未观测单位、其他预算与显著性需要额外论证。",
+            "next_experiment": "在新实例或独立噪声轨迹上固定口径、重复次数和评价指标，检查相同结论是否保持。"
+          },
+          {
+            "name": "jssp_schedule",
+            "mode": "audit",
+            "description": "核验已有标准不可抢占排程的工序、先后顺序、机器互斥与工期；不运行求解器。",
+            "required_evidence": [
+              "原始 jobs 实例",
+              "逐工序完整排程与存档工期",
+              "预先给定目标工期",
+              "协议来源文件"
+            ],
+            "input_schema": {
+              "type": "object",
+              "required": [
+                "instance",
+                "schedule"
+              ],
+              "properties": {
+                "instance": {
+                  "type": "string"
+                },
+                "schedule": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "semantics"
+              ],
+              "properties": {
+                "semantics": {
+                  "const": "standard_nonpreemptive_jssp"
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "metric",
+                "expected"
+              ],
+              "properties": {
+                "metric": {
+                  "const": "feasible_makespan"
+                },
+                "expected": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            },
+            "limitations": "只审计已有排程的可行性及目标工期，不证明求解器已重跑或全局最优性。",
+            "next_experiment": "保持原始实例不变，提供第二份独立生成的逐工序排程；在比较工期前逐项复核机器互斥和工序先后，以区分标量工期吻合与真实可行性。"
+          }
+        ],
+        "seen_lines": [
+          1
+        ],
+        "candidate_cases": [
+          "C1"
+        ],
+        "inspected": {},
+        "hypotheses": [],
+        "designs": {},
+        "executed": [],
+        "verified": {},
+        "actions_remaining": 14,
+        "experiments_remaining": 1,
+        "discovery_allowed": false
+      },
+      "elapsed_seconds": 0.0002803219999805151
+    },
+    {
+      "step": 3,
+      "action": "inspect_case",
+      "arguments": {
+        "case_id": "C1"
+      },
+      "state_before": {
+        "question": "请核算传感器校准 A 组 score 列的均值是否等于 22，绝对容差 0。",
+        "source_lines": 1,
+        "capabilities": [
+          {
+            "name": "ode_decay",
+            "mode": "execute",
+            "description": "执行线性衰减初值问题的前向欧拉积分，以离散闭式递推与连续解析解独立核验。",
+            "required_evidence": [
+              "初值 y0、衰减率 k、终止时间 end_time、步数 steps",
+              "预先给定终点绝对误差容限",
+              "协议来源文件"
+            ],
+            "input_schema": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "method",
+                "y0",
+                "k",
+                "end_time",
+                "steps"
+              ],
+              "properties": {
+                "method": {
+                  "const": "forward_euler"
+                },
+                "y0": {
+                  "type": "number"
+                },
+                "k": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "end_time": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "steps": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 20000
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "metric",
+                "absolute_tolerance"
+              ],
+              "properties": {
+                "metric": {
+                  "const": "endpoint_absolute_error"
+                },
+                "absolute_tolerance": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            },
+            "limitations": "只核验指定线性初值问题及步数，不能推出任意微分方程的精度。",
+            "next_experiment": "保持初值、衰减率和终止时间不变，将步数加倍（仍不超过 20000），比较独立核验的终点误差，以区分离散误差与递推实现错误。"
+          },
+          {
+            "name": "table_summary",
+            "mode": "execute",
+            "description": "执行 CSV 的 count/mean/min/max；验证端以 Decimal 从冻结 CSV 重新计算。",
+            "required_evidence": [
+              "含目标数值列的 UTF-8 CSV",
+              "统计操作、等值筛选规则",
+              "预先给定目标值及绝对容差",
+              "协议来源文件"
+            ],
+            "input_schema": {
+              "type": "object",
+              "required": [
+                "table"
+              ],
+              "properties": {
+                "table": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "operation",
+                "column"
+              ],
+              "properties": {
+                "operation": {
+                  "enum": [
+                    "count",
+                    "mean",
+                    "min",
+                    "max"
+                  ]
+                },
+                "column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "where": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "expected",
+                "absolute_tolerance"
+              ],
+              "properties": {
+                "expected": {
+                  "type": "number"
+                },
+                "absolute_tolerance": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            },
+            "limitations": "只证明指定行、列和筛选规则的算术一致性；单位、独立样品、校准和因果解释需另外取证。",
+            "next_experiment": "取得带独立样品编号、单位及采集条件的新批次原始记录；冻结同一列与筛选规则后再计算，并比较批次差异与批次内重复测量差异。"
+          },
+          {
+            "name": "paired_comparison",
+            "mode": "execute",
+            "description": "按相同实例/轨迹配对，比较候选平均值与各基线重复的均值、最好值，独立核算两种口径下的胜平负。",
+            "required_evidence": [
+              "长表 CSV，一行一个单位、方法、重复编号、有限指标值",
+              "目标方法、基线、指标方向、缺失策略、胜率阈值"
+            ],
+            "input_schema": {
+              "type": "object",
+              "required": [
+                "table"
+              ],
+              "properties": {
+                "table": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "unit_column",
+                "method_column",
+                "repeat_column",
+                "value_column",
+                "candidate",
+                "baselines",
+                "direction",
+                "missing",
+                "candidate_repeats"
+              ],
+              "properties": {
+                "unit_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "method_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "repeat_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "value_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "candidate": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "baselines": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 32,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "direction": {
+                  "enum": [
+                    "lower",
+                    "higher"
+                  ]
+                },
+                "missing": {
+                  "enum": [
+                    "reject",
+                    "complete"
+                  ]
+                },
+                "candidate_repeats": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100000
+                },
+                "baseline_repeats": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100000
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "rule",
+                "min_win_rate"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "rule": {
+                  "enum": [
+                    "mean",
+                    "best"
+                  ]
+                },
+                "min_win_rate": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                }
+              }
+            },
+            "limitations": "描述冻结输入中完整配对的胜率；未观测单位、其他预算与显著性需要额外论证。",
+            "next_experiment": "在新实例或独立噪声轨迹上固定口径、重复次数和评价指标，检查相同结论是否保持。"
+          },
+          {
+            "name": "jssp_schedule",
+            "mode": "audit",
+            "description": "核验已有标准不可抢占排程的工序、先后顺序、机器互斥与工期；不运行求解器。",
+            "required_evidence": [
+              "原始 jobs 实例",
+              "逐工序完整排程与存档工期",
+              "预先给定目标工期",
+              "协议来源文件"
+            ],
+            "input_schema": {
+              "type": "object",
+              "required": [
+                "instance",
+                "schedule"
+              ],
+              "properties": {
+                "instance": {
+                  "type": "string"
+                },
+                "schedule": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "semantics"
+              ],
+              "properties": {
+                "semantics": {
+                  "const": "standard_nonpreemptive_jssp"
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "metric",
+                "expected"
+              ],
+              "properties": {
+                "metric": {
+                  "const": "feasible_makespan"
+                },
+                "expected": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            },
+            "limitations": "只审计已有排程的可行性及目标工期，不证明求解器已重跑或全局最优性。",
+            "next_experiment": "保持原始实例不变，提供第二份独立生成的逐工序排程；在比较工期前逐项复核机器互斥和工序先后，以区分标量工期吻合与真实可行性。"
+          }
+        ],
+        "seen_lines": [
+          1
+        ],
+        "candidate_cases": [
+          "C1"
+        ],
+        "inspected": {},
+        "hypotheses": [],
+        "designs": {},
+        "executed": [],
+        "verified": {},
+        "actions_remaining": 14,
+        "experiments_remaining": 1,
+        "discovery_allowed": false
+      },
+      "result": {
+        "adapter": "table_summary",
+        "mode": "execute",
+        "title": "传感器校准 A 组 score 均值核算",
+        "ready": false,
+        "gaps": [
+          "缺少可用证据 table (data.csv)：FileNotFoundError: [Errno 2] No such file or directory: '/workspace/scratch/86edff3401d1/checks/finalbench/transfer-22b209e00c044ae09aed9f41ec142981/inputs/case-03/data.csv'"
+        ],
+        "protocol": {
+          "id": "trial",
+          "title": "传感器校准 A 组 score 均值核算",
+          "mode": "execute",
+          "adapter": "table_summary",
+          "source": "note.md",
+          "inputs": {
+            "table": "data.csv"
+          },
+          "parameters": {
+            "column": "score",
+            "operation": "mean",
+            "where": {
+              "batch": "A"
+            }
+          },
+          "claim": {
+            "expected": 22,
+            "absolute_tolerance": 0
+          }
+        },
+        "capability": {
+          "name": "table_summary",
+          "mode": "execute",
+          "description": "执行 CSV 的 count/mean/min/max；验证端以 Decimal 从冻结 CSV 重新计算。",
+          "required_evidence": [
+            "含目标数值列的 UTF-8 CSV",
+            "统计操作、等值筛选规则",
+            "预先给定目标值及绝对容差",
+            "协议来源文件"
+          ],
+          "input_schema": {
+            "type": "object",
+            "required": [
+              "table"
+            ],
+            "properties": {
+              "table": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          "parameters_schema": {
+            "type": "object",
+            "required": [
+              "operation",
+              "column"
+            ],
+            "properties": {
+              "operation": {
+                "enum": [
+                  "count",
+                  "mean",
+                  "min",
+                  "max"
+                ]
+              },
+              "column": {
+                "type": "string",
+                "minLength": 1
+              },
+              "where": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              }
+            },
+            "additionalProperties": false
+          },
+          "claim_schema": {
+            "type": "object",
+            "required": [
+              "expected",
+              "absolute_tolerance"
+            ],
+            "properties": {
+              "expected": {
+                "type": "number"
+              },
+              "absolute_tolerance": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "additionalProperties": false
+          },
+          "limitations": "只证明指定行、列和筛选规则的算术一致性；单位、独立样品、校准和因果解释需另外取证。",
+          "next_experiment": "取得带独立样品编号、单位及采集条件的新批次原始记录；冻结同一列与筛选规则后再计算，并比较批次差异与批次内重复测量差异。"
+        }
+      },
+      "state_after": {
+        "question": "请核算传感器校准 A 组 score 列的均值是否等于 22，绝对容差 0。",
+        "source_lines": 1,
+        "capabilities": [
+          {
+            "name": "ode_decay",
+            "mode": "execute",
+            "description": "执行线性衰减初值问题的前向欧拉积分，以离散闭式递推与连续解析解独立核验。",
+            "required_evidence": [
+              "初值 y0、衰减率 k、终止时间 end_time、步数 steps",
+              "预先给定终点绝对误差容限",
+              "协议来源文件"
+            ],
+            "input_schema": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "method",
+                "y0",
+                "k",
+                "end_time",
+                "steps"
+              ],
+              "properties": {
+                "method": {
+                  "const": "forward_euler"
+                },
+                "y0": {
+                  "type": "number"
+                },
+                "k": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "end_time": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "steps": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 20000
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "metric",
+                "absolute_tolerance"
+              ],
+              "properties": {
+                "metric": {
+                  "const": "endpoint_absolute_error"
+                },
+                "absolute_tolerance": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            },
+            "limitations": "只核验指定线性初值问题及步数，不能推出任意微分方程的精度。",
+            "next_experiment": "保持初值、衰减率和终止时间不变，将步数加倍（仍不超过 20000），比较独立核验的终点误差，以区分离散误差与递推实现错误。"
+          },
+          {
+            "name": "table_summary",
+            "mode": "execute",
+            "description": "执行 CSV 的 count/mean/min/max；验证端以 Decimal 从冻结 CSV 重新计算。",
+            "required_evidence": [
+              "含目标数值列的 UTF-8 CSV",
+              "统计操作、等值筛选规则",
+              "预先给定目标值及绝对容差",
+              "协议来源文件"
+            ],
+            "input_schema": {
+              "type": "object",
+              "required": [
+                "table"
+              ],
+              "properties": {
+                "table": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "operation",
+                "column"
+              ],
+              "properties": {
+                "operation": {
+                  "enum": [
+                    "count",
+                    "mean",
+                    "min",
+                    "max"
+                  ]
+                },
+                "column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "where": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "expected",
+                "absolute_tolerance"
+              ],
+              "properties": {
+                "expected": {
+                  "type": "number"
+                },
+                "absolute_tolerance": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            },
+            "limitations": "只证明指定行、列和筛选规则的算术一致性；单位、独立样品、校准和因果解释需另外取证。",
+            "next_experiment": "取得带独立样品编号、单位及采集条件的新批次原始记录；冻结同一列与筛选规则后再计算，并比较批次差异与批次内重复测量差异。"
+          },
+          {
+            "name": "paired_comparison",
+            "mode": "execute",
+            "description": "按相同实例/轨迹配对，比较候选平均值与各基线重复的均值、最好值，独立核算两种口径下的胜平负。",
+            "required_evidence": [
+              "长表 CSV，一行一个单位、方法、重复编号、有限指标值",
+              "目标方法、基线、指标方向、缺失策略、胜率阈值"
+            ],
+            "input_schema": {
+              "type": "object",
+              "required": [
+                "table"
+              ],
+              "properties": {
+                "table": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "unit_column",
+                "method_column",
+                "repeat_column",
+                "value_column",
+                "candidate",
+                "baselines",
+                "direction",
+                "missing",
+                "candidate_repeats"
+              ],
+              "properties": {
+                "unit_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "method_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "repeat_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "value_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "candidate": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "baselines": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 32,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "direction": {
+                  "enum": [
+                    "lower",
+                    "higher"
+                  ]
+                },
+                "missing": {
+                  "enum": [
+                    "reject",
+                    "complete"
+                  ]
+                },
+                "candidate_repeats": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100000
+                },
+                "baseline_repeats": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100000
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "rule",
+                "min_win_rate"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "rule": {
+                  "enum": [
+                    "mean",
+                    "best"
+                  ]
+                },
+                "min_win_rate": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                }
+              }
+            },
+            "limitations": "描述冻结输入中完整配对的胜率；未观测单位、其他预算与显著性需要额外论证。",
+            "next_experiment": "在新实例或独立噪声轨迹上固定口径、重复次数和评价指标，检查相同结论是否保持。"
+          },
+          {
+            "name": "jssp_schedule",
+            "mode": "audit",
+            "description": "核验已有标准不可抢占排程的工序、先后顺序、机器互斥与工期；不运行求解器。",
+            "required_evidence": [
+              "原始 jobs 实例",
+              "逐工序完整排程与存档工期",
+              "预先给定目标工期",
+              "协议来源文件"
+            ],
+            "input_schema": {
+              "type": "object",
+              "required": [
+                "instance",
+                "schedule"
+              ],
+              "properties": {
+                "instance": {
+                  "type": "string"
+                },
+                "schedule": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "semantics"
+              ],
+              "properties": {
+                "semantics": {
+                  "const": "standard_nonpreemptive_jssp"
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "metric",
+                "expected"
+              ],
+              "properties": {
+                "metric": {
+                  "const": "feasible_makespan"
+                },
+                "expected": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            },
+            "limitations": "只审计已有排程的可行性及目标工期，不证明求解器已重跑或全局最优性。",
+            "next_experiment": "保持原始实例不变，提供第二份独立生成的逐工序排程；在比较工期前逐项复核机器互斥和工序先后，以区分标量工期吻合与真实可行性。"
+          }
+        ],
+        "seen_lines": [
+          1
+        ],
+        "candidate_cases": [
+          "C1"
+        ],
+        "inspected": {
+          "C1": {
+            "adapter": "table_summary",
+            "mode": "execute",
+            "title": "传感器校准 A 组 score 均值核算",
+            "ready": false,
+            "gaps": [
+              "缺少可用证据 table (data.csv)：FileNotFoundError: [Errno 2] No such file or directory: '/workspace/scratch/86edff3401d1/checks/finalbench/transfer-22b209e00c044ae09aed9f41ec142981/inputs/case-03/data.csv'"
+            ],
+            "protocol": {
+              "id": "trial",
+              "title": "传感器校准 A 组 score 均值核算",
+              "mode": "execute",
+              "adapter": "table_summary",
+              "source": "note.md",
+              "inputs": {
+                "table": "data.csv"
+              },
+              "parameters": {
+                "column": "score",
+                "operation": "mean",
+                "where": {
+                  "batch": "A"
+                }
+              },
+              "claim": {
+                "expected": 22,
+                "absolute_tolerance": 0
+              }
+            },
+            "capability": {
+              "name": "table_summary",
+              "mode": "execute",
+              "description": "执行 CSV 的 count/mean/min/max；验证端以 Decimal 从冻结 CSV 重新计算。",
+              "required_evidence": [
+                "含目标数值列的 UTF-8 CSV",
+                "统计操作、等值筛选规则",
+                "预先给定目标值及绝对容差",
+                "协议来源文件"
+              ],
+              "input_schema": {
+                "type": "object",
+                "required": [
+                  "table"
+                ],
+                "properties": {
+                  "table": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "parameters_schema": {
+                "type": "object",
+                "required": [
+                  "operation",
+                  "column"
+                ],
+                "properties": {
+                  "operation": {
+                    "enum": [
+                      "count",
+                      "mean",
+                      "min",
+                      "max"
+                    ]
+                  },
+                  "column": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "where": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "additionalProperties": false
+              },
+              "claim_schema": {
+                "type": "object",
+                "required": [
+                  "expected",
+                  "absolute_tolerance"
+                ],
+                "properties": {
+                  "expected": {
+                    "type": "number"
+                  },
+                  "absolute_tolerance": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                },
+                "additionalProperties": false
+              },
+              "limitations": "只证明指定行、列和筛选规则的算术一致性；单位、独立样品、校准和因果解释需另外取证。",
+              "next_experiment": "取得带独立样品编号、单位及采集条件的新批次原始记录；冻结同一列与筛选规则后再计算，并比较批次差异与批次内重复测量差异。"
+            }
+          }
+        },
+        "hypotheses": [],
+        "designs": {},
+        "executed": [],
+        "verified": {},
+        "actions_remaining": 13,
+        "experiments_remaining": 1,
+        "discovery_allowed": false
+      },
+      "elapsed_seconds": 0.0006851029997960723
+    },
+    {
+      "step": 4,
+      "action": "hypothesize",
+      "arguments": {
+        "statement": "待检验：问题中的目标差异可能来自所比较因素，也可能来自测量条件或方法假设。研究问题：请核算传感器校准 A 组 score 列的均值是否等于 22，绝对容差 0。",
+        "prediction": "在预先固定测量条件、样本划分和评价指标后，目标效应应在独立重复中保持方向；阈值待预注册。",
+        "falsification": "匹配条件后差异消失或反向，或对照解释同样符合观测，则不能支持原假设。",
+        "next_experiment": "比较目标因素组与匹配对照组，保留逐次原始记录；分别改变一项可疑条件以区分替代解释。先补齐原文方法、指标、独立样本/轨迹及容差。",
+        "citations": []
+      },
+      "state_before": {
+        "question": "请核算传感器校准 A 组 score 列的均值是否等于 22，绝对容差 0。",
+        "source_lines": 1,
+        "capabilities": [
+          {
+            "name": "ode_decay",
+            "mode": "execute",
+            "description": "执行线性衰减初值问题的前向欧拉积分，以离散闭式递推与连续解析解独立核验。",
+            "required_evidence": [
+              "初值 y0、衰减率 k、终止时间 end_time、步数 steps",
+              "预先给定终点绝对误差容限",
+              "协议来源文件"
+            ],
+            "input_schema": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "method",
+                "y0",
+                "k",
+                "end_time",
+                "steps"
+              ],
+              "properties": {
+                "method": {
+                  "const": "forward_euler"
+                },
+                "y0": {
+                  "type": "number"
+                },
+                "k": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "end_time": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "steps": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 20000
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "metric",
+                "absolute_tolerance"
+              ],
+              "properties": {
+                "metric": {
+                  "const": "endpoint_absolute_error"
+                },
+                "absolute_tolerance": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            },
+            "limitations": "只核验指定线性初值问题及步数，不能推出任意微分方程的精度。",
+            "next_experiment": "保持初值、衰减率和终止时间不变，将步数加倍（仍不超过 20000），比较独立核验的终点误差，以区分离散误差与递推实现错误。"
+          },
+          {
+            "name": "table_summary",
+            "mode": "execute",
+            "description": "执行 CSV 的 count/mean/min/max；验证端以 Decimal 从冻结 CSV 重新计算。",
+            "required_evidence": [
+              "含目标数值列的 UTF-8 CSV",
+              "统计操作、等值筛选规则",
+              "预先给定目标值及绝对容差",
+              "协议来源文件"
+            ],
+            "input_schema": {
+              "type": "object",
+              "required": [
+                "table"
+              ],
+              "properties": {
+                "table": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "operation",
+                "column"
+              ],
+              "properties": {
+                "operation": {
+                  "enum": [
+                    "count",
+                    "mean",
+                    "min",
+                    "max"
+                  ]
+                },
+                "column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "where": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "expected",
+                "absolute_tolerance"
+              ],
+              "properties": {
+                "expected": {
+                  "type": "number"
+                },
+                "absolute_tolerance": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            },
+            "limitations": "只证明指定行、列和筛选规则的算术一致性；单位、独立样品、校准和因果解释需另外取证。",
+            "next_experiment": "取得带独立样品编号、单位及采集条件的新批次原始记录；冻结同一列与筛选规则后再计算，并比较批次差异与批次内重复测量差异。"
+          },
+          {
+            "name": "paired_comparison",
+            "mode": "execute",
+            "description": "按相同实例/轨迹配对，比较候选平均值与各基线重复的均值、最好值，独立核算两种口径下的胜平负。",
+            "required_evidence": [
+              "长表 CSV，一行一个单位、方法、重复编号、有限指标值",
+              "目标方法、基线、指标方向、缺失策略、胜率阈值"
+            ],
+            "input_schema": {
+              "type": "object",
+              "required": [
+                "table"
+              ],
+              "properties": {
+                "table": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "unit_column",
+                "method_column",
+                "repeat_column",
+                "value_column",
+                "candidate",
+                "baselines",
+                "direction",
+                "missing",
+                "candidate_repeats"
+              ],
+              "properties": {
+                "unit_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "method_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "repeat_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "value_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "candidate": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "baselines": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 32,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "direction": {
+                  "enum": [
+                    "lower",
+                    "higher"
+                  ]
+                },
+                "missing": {
+                  "enum": [
+                    "reject",
+                    "complete"
+                  ]
+                },
+                "candidate_repeats": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100000
+                },
+                "baseline_repeats": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100000
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "rule",
+                "min_win_rate"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "rule": {
+                  "enum": [
+                    "mean",
+                    "best"
+                  ]
+                },
+                "min_win_rate": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                }
+              }
+            },
+            "limitations": "描述冻结输入中完整配对的胜率；未观测单位、其他预算与显著性需要额外论证。",
+            "next_experiment": "在新实例或独立噪声轨迹上固定口径、重复次数和评价指标，检查相同结论是否保持。"
+          },
+          {
+            "name": "jssp_schedule",
+            "mode": "audit",
+            "description": "核验已有标准不可抢占排程的工序、先后顺序、机器互斥与工期；不运行求解器。",
+            "required_evidence": [
+              "原始 jobs 实例",
+              "逐工序完整排程与存档工期",
+              "预先给定目标工期",
+              "协议来源文件"
+            ],
+            "input_schema": {
+              "type": "object",
+              "required": [
+                "instance",
+                "schedule"
+              ],
+              "properties": {
+                "instance": {
+                  "type": "string"
+                },
+                "schedule": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "semantics"
+              ],
+              "properties": {
+                "semantics": {
+                  "const": "standard_nonpreemptive_jssp"
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "metric",
+                "expected"
+              ],
+              "properties": {
+                "metric": {
+                  "const": "feasible_makespan"
+                },
+                "expected": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            },
+            "limitations": "只审计已有排程的可行性及目标工期，不证明求解器已重跑或全局最优性。",
+            "next_experiment": "保持原始实例不变，提供第二份独立生成的逐工序排程；在比较工期前逐项复核机器互斥和工序先后，以区分标量工期吻合与真实可行性。"
+          }
+        ],
+        "seen_lines": [
+          1
+        ],
+        "candidate_cases": [
+          "C1"
+        ],
+        "inspected": {
+          "C1": {
+            "adapter": "table_summary",
+            "mode": "execute",
+            "title": "传感器校准 A 组 score 均值核算",
+            "ready": false,
+            "gaps": [
+              "缺少可用证据 table (data.csv)：FileNotFoundError: [Errno 2] No such file or directory: '/workspace/scratch/86edff3401d1/checks/finalbench/transfer-22b209e00c044ae09aed9f41ec142981/inputs/case-03/data.csv'"
+            ],
+            "protocol": {
+              "id": "trial",
+              "title": "传感器校准 A 组 score 均值核算",
+              "mode": "execute",
+              "adapter": "table_summary",
+              "source": "note.md",
+              "inputs": {
+                "table": "data.csv"
+              },
+              "parameters": {
+                "column": "score",
+                "operation": "mean",
+                "where": {
+                  "batch": "A"
+                }
+              },
+              "claim": {
+                "expected": 22,
+                "absolute_tolerance": 0
+              }
+            },
+            "capability": {
+              "name": "table_summary",
+              "mode": "execute",
+              "description": "执行 CSV 的 count/mean/min/max；验证端以 Decimal 从冻结 CSV 重新计算。",
+              "required_evidence": [
+                "含目标数值列的 UTF-8 CSV",
+                "统计操作、等值筛选规则",
+                "预先给定目标值及绝对容差",
+                "协议来源文件"
+              ],
+              "input_schema": {
+                "type": "object",
+                "required": [
+                  "table"
+                ],
+                "properties": {
+                  "table": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "parameters_schema": {
+                "type": "object",
+                "required": [
+                  "operation",
+                  "column"
+                ],
+                "properties": {
+                  "operation": {
+                    "enum": [
+                      "count",
+                      "mean",
+                      "min",
+                      "max"
+                    ]
+                  },
+                  "column": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "where": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "additionalProperties": false
+              },
+              "claim_schema": {
+                "type": "object",
+                "required": [
+                  "expected",
+                  "absolute_tolerance"
+                ],
+                "properties": {
+                  "expected": {
+                    "type": "number"
+                  },
+                  "absolute_tolerance": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                },
+                "additionalProperties": false
+              },
+              "limitations": "只证明指定行、列和筛选规则的算术一致性；单位、独立样品、校准和因果解释需另外取证。",
+              "next_experiment": "取得带独立样品编号、单位及采集条件的新批次原始记录；冻结同一列与筛选规则后再计算，并比较批次差异与批次内重复测量差异。"
+            }
+          }
+        },
+        "hypotheses": [],
+        "designs": {},
+        "executed": [],
+        "verified": {},
+        "actions_remaining": 13,
+        "experiments_remaining": 1,
+        "discovery_allowed": false
+      },
+      "result": {
+        "statement": "待检验：问题中的目标差异可能来自所比较因素，也可能来自测量条件或方法假设。研究问题：请核算传感器校准 A 组 score 列的均值是否等于 22，绝对容差 0。",
+        "prediction": "在预先固定测量条件、样本划分和评价指标后，目标效应应在独立重复中保持方向；阈值待预注册。",
+        "falsification": "匹配条件后差异消失或反向，或对照解释同样符合观测，则不能支持原假设。",
+        "next_experiment": "比较目标因素组与匹配对照组，保留逐次原始记录；分别改变一项可疑条件以区分替代解释。先补齐原文方法、指标、独立样本/轨迹及容差。",
+        "citations": [],
+        "status": "untested",
+        "unknown_conditions": null
+      },
+      "state_after": {
+        "question": "请核算传感器校准 A 组 score 列的均值是否等于 22，绝对容差 0。",
+        "source_lines": 1,
+        "capabilities": [
+          {
+            "name": "ode_decay",
+            "mode": "execute",
+            "description": "执行线性衰减初值问题的前向欧拉积分，以离散闭式递推与连续解析解独立核验。",
+            "required_evidence": [
+              "初值 y0、衰减率 k、终止时间 end_time、步数 steps",
+              "预先给定终点绝对误差容限",
+              "协议来源文件"
+            ],
+            "input_schema": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "method",
+                "y0",
+                "k",
+                "end_time",
+                "steps"
+              ],
+              "properties": {
+                "method": {
+                  "const": "forward_euler"
+                },
+                "y0": {
+                  "type": "number"
+                },
+                "k": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "end_time": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "steps": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 20000
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "metric",
+                "absolute_tolerance"
+              ],
+              "properties": {
+                "metric": {
+                  "const": "endpoint_absolute_error"
+                },
+                "absolute_tolerance": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            },
+            "limitations": "只核验指定线性初值问题及步数，不能推出任意微分方程的精度。",
+            "next_experiment": "保持初值、衰减率和终止时间不变，将步数加倍（仍不超过 20000），比较独立核验的终点误差，以区分离散误差与递推实现错误。"
+          },
+          {
+            "name": "table_summary",
+            "mode": "execute",
+            "description": "执行 CSV 的 count/mean/min/max；验证端以 Decimal 从冻结 CSV 重新计算。",
+            "required_evidence": [
+              "含目标数值列的 UTF-8 CSV",
+              "统计操作、等值筛选规则",
+              "预先给定目标值及绝对容差",
+              "协议来源文件"
+            ],
+            "input_schema": {
+              "type": "object",
+              "required": [
+                "table"
+              ],
+              "properties": {
+                "table": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "operation",
+                "column"
+              ],
+              "properties": {
+                "operation": {
+                  "enum": [
+                    "count",
+                    "mean",
+                    "min",
+                    "max"
+                  ]
+                },
+                "column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "where": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "expected",
+                "absolute_tolerance"
+              ],
+              "properties": {
+                "expected": {
+                  "type": "number"
+                },
+                "absolute_tolerance": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            },
+            "limitations": "只证明指定行、列和筛选规则的算术一致性；单位、独立样品、校准和因果解释需另外取证。",
+            "next_experiment": "取得带独立样品编号、单位及采集条件的新批次原始记录；冻结同一列与筛选规则后再计算，并比较批次差异与批次内重复测量差异。"
+          },
+          {
+            "name": "paired_comparison",
+            "mode": "execute",
+            "description": "按相同实例/轨迹配对，比较候选平均值与各基线重复的均值、最好值，独立核算两种口径下的胜平负。",
+            "required_evidence": [
+              "长表 CSV，一行一个单位、方法、重复编号、有限指标值",
+              "目标方法、基线、指标方向、缺失策略、胜率阈值"
+            ],
+            "input_schema": {
+              "type": "object",
+              "required": [
+                "table"
+              ],
+              "properties": {
+                "table": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "unit_column",
+                "method_column",
+                "repeat_column",
+                "value_column",
+                "candidate",
+                "baselines",
+                "direction",
+                "missing",
+                "candidate_repeats"
+              ],
+              "properties": {
+                "unit_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "method_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "repeat_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "value_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "candidate": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "baselines": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 32,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "direction": {
+                  "enum": [
+                    "lower",
+                    "higher"
+                  ]
+                },
+                "missing": {
+                  "enum": [
+                    "reject",
+                    "complete"
+                  ]
+                },
+                "candidate_repeats": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100000
+                },
+                "baseline_repeats": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100000
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "rule",
+                "min_win_rate"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "rule": {
+                  "enum": [
+                    "mean",
+                    "best"
+                  ]
+                },
+                "min_win_rate": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                }
+              }
+            },
+            "limitations": "描述冻结输入中完整配对的胜率；未观测单位、其他预算与显著性需要额外论证。",
+            "next_experiment": "在新实例或独立噪声轨迹上固定口径、重复次数和评价指标，检查相同结论是否保持。"
+          },
+          {
+            "name": "jssp_schedule",
+            "mode": "audit",
+            "description": "核验已有标准不可抢占排程的工序、先后顺序、机器互斥与工期；不运行求解器。",
+            "required_evidence": [
+              "原始 jobs 实例",
+              "逐工序完整排程与存档工期",
+              "预先给定目标工期",
+              "协议来源文件"
+            ],
+            "input_schema": {
+              "type": "object",
+              "required": [
+                "instance",
+                "schedule"
+              ],
+              "properties": {
+                "instance": {
+                  "type": "string"
+                },
+                "schedule": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "semantics"
+              ],
+              "properties": {
+                "semantics": {
+                  "const": "standard_nonpreemptive_jssp"
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "metric",
+                "expected"
+              ],
+              "properties": {
+                "metric": {
+                  "const": "feasible_makespan"
+                },
+                "expected": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            },
+            "limitations": "只审计已有排程的可行性及目标工期，不证明求解器已重跑或全局最优性。",
+            "next_experiment": "保持原始实例不变，提供第二份独立生成的逐工序排程；在比较工期前逐项复核机器互斥和工序先后，以区分标量工期吻合与真实可行性。"
+          }
+        ],
+        "seen_lines": [
+          1
+        ],
+        "candidate_cases": [
+          "C1"
+        ],
+        "inspected": {
+          "C1": {
+            "adapter": "table_summary",
+            "mode": "execute",
+            "title": "传感器校准 A 组 score 均值核算",
+            "ready": false,
+            "gaps": [
+              "缺少可用证据 table (data.csv)：FileNotFoundError: [Errno 2] No such file or directory: '/workspace/scratch/86edff3401d1/checks/finalbench/transfer-22b209e00c044ae09aed9f41ec142981/inputs/case-03/data.csv'"
+            ],
+            "protocol": {
+              "id": "trial",
+              "title": "传感器校准 A 组 score 均值核算",
+              "mode": "execute",
+              "adapter": "table_summary",
+              "source": "note.md",
+              "inputs": {
+                "table": "data.csv"
+              },
+              "parameters": {
+                "column": "score",
+                "operation": "mean",
+                "where": {
+                  "batch": "A"
+                }
+              },
+              "claim": {
+                "expected": 22,
+                "absolute_tolerance": 0
+              }
+            },
+            "capability": {
+              "name": "table_summary",
+              "mode": "execute",
+              "description": "执行 CSV 的 count/mean/min/max；验证端以 Decimal 从冻结 CSV 重新计算。",
+              "required_evidence": [
+                "含目标数值列的 UTF-8 CSV",
+                "统计操作、等值筛选规则",
+                "预先给定目标值及绝对容差",
+                "协议来源文件"
+              ],
+              "input_schema": {
+                "type": "object",
+                "required": [
+                  "table"
+                ],
+                "properties": {
+                  "table": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "parameters_schema": {
+                "type": "object",
+                "required": [
+                  "operation",
+                  "column"
+                ],
+                "properties": {
+                  "operation": {
+                    "enum": [
+                      "count",
+                      "mean",
+                      "min",
+                      "max"
+                    ]
+                  },
+                  "column": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "where": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "additionalProperties": false
+              },
+              "claim_schema": {
+                "type": "object",
+                "required": [
+                  "expected",
+                  "absolute_tolerance"
+                ],
+                "properties": {
+                  "expected": {
+                    "type": "number"
+                  },
+                  "absolute_tolerance": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                },
+                "additionalProperties": false
+              },
+              "limitations": "只证明指定行、列和筛选规则的算术一致性；单位、独立样品、校准和因果解释需另外取证。",
+              "next_experiment": "取得带独立样品编号、单位及采集条件的新批次原始记录；冻结同一列与筛选规则后再计算，并比较批次差异与批次内重复测量差异。"
+            }
+          }
+        },
+        "hypotheses": [
+          {
+            "statement": "待检验：问题中的目标差异可能来自所比较因素，也可能来自测量条件或方法假设。研究问题：请核算传感器校准 A 组 score 列的均值是否等于 22，绝对容差 0。",
+            "prediction": "在预先固定测量条件、样本划分和评价指标后，目标效应应在独立重复中保持方向；阈值待预注册。",
+            "falsification": "匹配条件后差异消失或反向，或对照解释同样符合观测，则不能支持原假设。",
+            "next_experiment": "比较目标因素组与匹配对照组，保留逐次原始记录；分别改变一项可疑条件以区分替代解释。先补齐原文方法、指标、独立样本/轨迹及容差。",
+            "citations": [],
+            "status": "untested",
+            "unknown_conditions": null
+          }
+        ],
+        "designs": {},
+        "executed": [],
+        "verified": {},
+        "actions_remaining": 12,
+        "experiments_remaining": 1,
+        "discovery_allowed": false
+      },
+      "elapsed_seconds": 0.0002956760004053649
+    },
+    {
+      "step": 5,
+      "action": "design_experiment",
+      "arguments": {
+        "case_id": "C1",
+        "method": "比较目标因素组与匹配对照组，保留逐次原始记录；分别改变一项可疑条件以区分替代解释。先补齐原文方法、指标、独立样本/轨迹及容差。",
+        "controls": "保持协议指定参数与输入快照；原文未提供的条件为 null，不能推断总体因果关系。",
+        "missing_evidence": "缺少可用证据 table (data.csv)：FileNotFoundError: [Errno 2] No such file or directory: '/workspace/scratch/86edff3401d1/checks/finalbench/transfer-22b209e00c044ae09aed9f41ec142981/inputs/case-03/data.csv'"
+      },
+      "state_before": {
+        "question": "请核算传感器校准 A 组 score 列的均值是否等于 22，绝对容差 0。",
+        "source_lines": 1,
+        "capabilities": [
+          {
+            "name": "ode_decay",
+            "mode": "execute",
+            "description": "执行线性衰减初值问题的前向欧拉积分，以离散闭式递推与连续解析解独立核验。",
+            "required_evidence": [
+              "初值 y0、衰减率 k、终止时间 end_time、步数 steps",
+              "预先给定终点绝对误差容限",
+              "协议来源文件"
+            ],
+            "input_schema": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "method",
+                "y0",
+                "k",
+                "end_time",
+                "steps"
+              ],
+              "properties": {
+                "method": {
+                  "const": "forward_euler"
+                },
+                "y0": {
+                  "type": "number"
+                },
+                "k": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "end_time": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "steps": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 20000
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "metric",
+                "absolute_tolerance"
+              ],
+              "properties": {
+                "metric": {
+                  "const": "endpoint_absolute_error"
+                },
+                "absolute_tolerance": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            },
+            "limitations": "只核验指定线性初值问题及步数，不能推出任意微分方程的精度。",
+            "next_experiment": "保持初值、衰减率和终止时间不变，将步数加倍（仍不超过 20000），比较独立核验的终点误差，以区分离散误差与递推实现错误。"
+          },
+          {
+            "name": "table_summary",
+            "mode": "execute",
+            "description": "执行 CSV 的 count/mean/min/max；验证端以 Decimal 从冻结 CSV 重新计算。",
+            "required_evidence": [
+              "含目标数值列的 UTF-8 CSV",
+              "统计操作、等值筛选规则",
+              "预先给定目标值及绝对容差",
+              "协议来源文件"
+            ],
+            "input_schema": {
+              "type": "object",
+              "required": [
+                "table"
+              ],
+              "properties": {
+                "table": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "operation",
+                "column"
+              ],
+              "properties": {
+                "operation": {
+                  "enum": [
+                    "count",
+                    "mean",
+                    "min",
+                    "max"
+                  ]
+                },
+                "column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "where": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "expected",
+                "absolute_tolerance"
+              ],
+              "properties": {
+                "expected": {
+                  "type": "number"
+                },
+                "absolute_tolerance": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            },
+            "limitations": "只证明指定行、列和筛选规则的算术一致性；单位、独立样品、校准和因果解释需另外取证。",
+            "next_experiment": "取得带独立样品编号、单位及采集条件的新批次原始记录；冻结同一列与筛选规则后再计算，并比较批次差异与批次内重复测量差异。"
+          },
+          {
+            "name": "paired_comparison",
+            "mode": "execute",
+            "description": "按相同实例/轨迹配对，比较候选平均值与各基线重复的均值、最好值，独立核算两种口径下的胜平负。",
+            "required_evidence": [
+              "长表 CSV，一行一个单位、方法、重复编号、有限指标值",
+              "目标方法、基线、指标方向、缺失策略、胜率阈值"
+            ],
+            "input_schema": {
+              "type": "object",
+              "required": [
+                "table"
+              ],
+              "properties": {
+                "table": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "unit_column",
+                "method_column",
+                "repeat_column",
+                "value_column",
+                "candidate",
+                "baselines",
+                "direction",
+                "missing",
+                "candidate_repeats"
+              ],
+              "properties": {
+                "unit_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "method_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "repeat_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "value_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "candidate": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "baselines": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 32,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "direction": {
+                  "enum": [
+                    "lower",
+                    "higher"
+                  ]
+                },
+                "missing": {
+                  "enum": [
+                    "reject",
+                    "complete"
+                  ]
+                },
+                "candidate_repeats": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100000
+                },
+                "baseline_repeats": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100000
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "rule",
+                "min_win_rate"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "rule": {
+                  "enum": [
+                    "mean",
+                    "best"
+                  ]
+                },
+                "min_win_rate": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                }
+              }
+            },
+            "limitations": "描述冻结输入中完整配对的胜率；未观测单位、其他预算与显著性需要额外论证。",
+            "next_experiment": "在新实例或独立噪声轨迹上固定口径、重复次数和评价指标，检查相同结论是否保持。"
+          },
+          {
+            "name": "jssp_schedule",
+            "mode": "audit",
+            "description": "核验已有标准不可抢占排程的工序、先后顺序、机器互斥与工期；不运行求解器。",
+            "required_evidence": [
+              "原始 jobs 实例",
+              "逐工序完整排程与存档工期",
+              "预先给定目标工期",
+              "协议来源文件"
+            ],
+            "input_schema": {
+              "type": "object",
+              "required": [
+                "instance",
+                "schedule"
+              ],
+              "properties": {
+                "instance": {
+                  "type": "string"
+                },
+                "schedule": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "semantics"
+              ],
+              "properties": {
+                "semantics": {
+                  "const": "standard_nonpreemptive_jssp"
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "metric",
+                "expected"
+              ],
+              "properties": {
+                "metric": {
+                  "const": "feasible_makespan"
+                },
+                "expected": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            },
+            "limitations": "只审计已有排程的可行性及目标工期，不证明求解器已重跑或全局最优性。",
+            "next_experiment": "保持原始实例不变，提供第二份独立生成的逐工序排程；在比较工期前逐项复核机器互斥和工序先后，以区分标量工期吻合与真实可行性。"
+          }
+        ],
+        "seen_lines": [
+          1
+        ],
+        "candidate_cases": [
+          "C1"
+        ],
+        "inspected": {
+          "C1": {
+            "adapter": "table_summary",
+            "mode": "execute",
+            "title": "传感器校准 A 组 score 均值核算",
+            "ready": false,
+            "gaps": [
+              "缺少可用证据 table (data.csv)：FileNotFoundError: [Errno 2] No such file or directory: '/workspace/scratch/86edff3401d1/checks/finalbench/transfer-22b209e00c044ae09aed9f41ec142981/inputs/case-03/data.csv'"
+            ],
+            "protocol": {
+              "id": "trial",
+              "title": "传感器校准 A 组 score 均值核算",
+              "mode": "execute",
+              "adapter": "table_summary",
+              "source": "note.md",
+              "inputs": {
+                "table": "data.csv"
+              },
+              "parameters": {
+                "column": "score",
+                "operation": "mean",
+                "where": {
+                  "batch": "A"
+                }
+              },
+              "claim": {
+                "expected": 22,
+                "absolute_tolerance": 0
+              }
+            },
+            "capability": {
+              "name": "table_summary",
+              "mode": "execute",
+              "description": "执行 CSV 的 count/mean/min/max；验证端以 Decimal 从冻结 CSV 重新计算。",
+              "required_evidence": [
+                "含目标数值列的 UTF-8 CSV",
+                "统计操作、等值筛选规则",
+                "预先给定目标值及绝对容差",
+                "协议来源文件"
+              ],
+              "input_schema": {
+                "type": "object",
+                "required": [
+                  "table"
+                ],
+                "properties": {
+                  "table": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "parameters_schema": {
+                "type": "object",
+                "required": [
+                  "operation",
+                  "column"
+                ],
+                "properties": {
+                  "operation": {
+                    "enum": [
+                      "count",
+                      "mean",
+                      "min",
+                      "max"
+                    ]
+                  },
+                  "column": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "where": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "additionalProperties": false
+              },
+              "claim_schema": {
+                "type": "object",
+                "required": [
+                  "expected",
+                  "absolute_tolerance"
+                ],
+                "properties": {
+                  "expected": {
+                    "type": "number"
+                  },
+                  "absolute_tolerance": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                },
+                "additionalProperties": false
+              },
+              "limitations": "只证明指定行、列和筛选规则的算术一致性；单位、独立样品、校准和因果解释需另外取证。",
+              "next_experiment": "取得带独立样品编号、单位及采集条件的新批次原始记录；冻结同一列与筛选规则后再计算，并比较批次差异与批次内重复测量差异。"
+            }
+          }
+        },
+        "hypotheses": [
+          {
+            "statement": "待检验：问题中的目标差异可能来自所比较因素，也可能来自测量条件或方法假设。研究问题：请核算传感器校准 A 组 score 列的均值是否等于 22，绝对容差 0。",
+            "prediction": "在预先固定测量条件、样本划分和评价指标后，目标效应应在独立重复中保持方向；阈值待预注册。",
+            "falsification": "匹配条件后差异消失或反向，或对照解释同样符合观测，则不能支持原假设。",
+            "next_experiment": "比较目标因素组与匹配对照组，保留逐次原始记录；分别改变一项可疑条件以区分替代解释。先补齐原文方法、指标、独立样本/轨迹及容差。",
+            "citations": [],
+            "status": "untested",
+            "unknown_conditions": null
+          }
+        ],
+        "designs": {},
+        "executed": [],
+        "verified": {},
+        "actions_remaining": 12,
+        "experiments_remaining": 1,
+        "discovery_allowed": false
+      },
+      "result": {
+        "case_id": "C1",
+        "method": "比较目标因素组与匹配对照组，保留逐次原始记录；分别改变一项可疑条件以区分替代解释。先补齐原文方法、指标、独立样本/轨迹及容差。",
+        "controls": "保持协议指定参数与输入快照；原文未提供的条件为 null，不能推断总体因果关系。",
+        "missing_evidence": "缺少可用证据 table (data.csv)：FileNotFoundError: [Errno 2] No such file or directory: '/workspace/scratch/86edff3401d1/checks/finalbench/transfer-22b209e00c044ae09aed9f41ec142981/inputs/case-03/data.csv'",
+        "status": "planned",
+        "unreported_conditions": null
+      },
+      "state_after": {
+        "question": "请核算传感器校准 A 组 score 列的均值是否等于 22，绝对容差 0。",
+        "source_lines": 1,
+        "capabilities": [
+          {
+            "name": "ode_decay",
+            "mode": "execute",
+            "description": "执行线性衰减初值问题的前向欧拉积分，以离散闭式递推与连续解析解独立核验。",
+            "required_evidence": [
+              "初值 y0、衰减率 k、终止时间 end_time、步数 steps",
+              "预先给定终点绝对误差容限",
+              "协议来源文件"
+            ],
+            "input_schema": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "method",
+                "y0",
+                "k",
+                "end_time",
+                "steps"
+              ],
+              "properties": {
+                "method": {
+                  "const": "forward_euler"
+                },
+                "y0": {
+                  "type": "number"
+                },
+                "k": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "end_time": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "steps": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 20000
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "metric",
+                "absolute_tolerance"
+              ],
+              "properties": {
+                "metric": {
+                  "const": "endpoint_absolute_error"
+                },
+                "absolute_tolerance": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            },
+            "limitations": "只核验指定线性初值问题及步数，不能推出任意微分方程的精度。",
+            "next_experiment": "保持初值、衰减率和终止时间不变，将步数加倍（仍不超过 20000），比较独立核验的终点误差，以区分离散误差与递推实现错误。"
+          },
+          {
+            "name": "table_summary",
+            "mode": "execute",
+            "description": "执行 CSV 的 count/mean/min/max；验证端以 Decimal 从冻结 CSV 重新计算。",
+            "required_evidence": [
+              "含目标数值列的 UTF-8 CSV",
+              "统计操作、等值筛选规则",
+              "预先给定目标值及绝对容差",
+              "协议来源文件"
+            ],
+            "input_schema": {
+              "type": "object",
+              "required": [
+                "table"
+              ],
+              "properties": {
+                "table": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "operation",
+                "column"
+              ],
+              "properties": {
+                "operation": {
+                  "enum": [
+                    "count",
+                    "mean",
+                    "min",
+                    "max"
+                  ]
+                },
+                "column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "where": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "expected",
+                "absolute_tolerance"
+              ],
+              "properties": {
+                "expected": {
+                  "type": "number"
+                },
+                "absolute_tolerance": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            },
+            "limitations": "只证明指定行、列和筛选规则的算术一致性；单位、独立样品、校准和因果解释需另外取证。",
+            "next_experiment": "取得带独立样品编号、单位及采集条件的新批次原始记录；冻结同一列与筛选规则后再计算，并比较批次差异与批次内重复测量差异。"
+          },
+          {
+            "name": "paired_comparison",
+            "mode": "execute",
+            "description": "按相同实例/轨迹配对，比较候选平均值与各基线重复的均值、最好值，独立核算两种口径下的胜平负。",
+            "required_evidence": [
+              "长表 CSV，一行一个单位、方法、重复编号、有限指标值",
+              "目标方法、基线、指标方向、缺失策略、胜率阈值"
+            ],
+            "input_schema": {
+              "type": "object",
+              "required": [
+                "table"
+              ],
+              "properties": {
+                "table": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "unit_column",
+                "method_column",
+                "repeat_column",
+                "value_column",
+                "candidate",
+                "baselines",
+                "direction",
+                "missing",
+                "candidate_repeats"
+              ],
+              "properties": {
+                "unit_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "method_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "repeat_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "value_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "candidate": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "baselines": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 32,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "direction": {
+                  "enum": [
+                    "lower",
+                    "higher"
+                  ]
+                },
+                "missing": {
+                  "enum": [
+                    "reject",
+                    "complete"
+                  ]
+                },
+                "candidate_repeats": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100000
+                },
+                "baseline_repeats": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100000
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "rule",
+                "min_win_rate"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "rule": {
+                  "enum": [
+                    "mean",
+                    "best"
+                  ]
+                },
+                "min_win_rate": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                }
+              }
+            },
+            "limitations": "描述冻结输入中完整配对的胜率；未观测单位、其他预算与显著性需要额外论证。",
+            "next_experiment": "在新实例或独立噪声轨迹上固定口径、重复次数和评价指标，检查相同结论是否保持。"
+          },
+          {
+            "name": "jssp_schedule",
+            "mode": "audit",
+            "description": "核验已有标准不可抢占排程的工序、先后顺序、机器互斥与工期；不运行求解器。",
+            "required_evidence": [
+              "原始 jobs 实例",
+              "逐工序完整排程与存档工期",
+              "预先给定目标工期",
+              "协议来源文件"
+            ],
+            "input_schema": {
+              "type": "object",
+              "required": [
+                "instance",
+                "schedule"
+              ],
+              "properties": {
+                "instance": {
+                  "type": "string"
+                },
+                "schedule": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "semantics"
+              ],
+              "properties": {
+                "semantics": {
+                  "const": "standard_nonpreemptive_jssp"
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "metric",
+                "expected"
+              ],
+              "properties": {
+                "metric": {
+                  "const": "feasible_makespan"
+                },
+                "expected": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            },
+            "limitations": "只审计已有排程的可行性及目标工期，不证明求解器已重跑或全局最优性。",
+            "next_experiment": "保持原始实例不变，提供第二份独立生成的逐工序排程；在比较工期前逐项复核机器互斥和工序先后，以区分标量工期吻合与真实可行性。"
+          }
+        ],
+        "seen_lines": [
+          1
+        ],
+        "candidate_cases": [
+          "C1"
+        ],
+        "inspected": {
+          "C1": {
+            "adapter": "table_summary",
+            "mode": "execute",
+            "title": "传感器校准 A 组 score 均值核算",
+            "ready": false,
+            "gaps": [
+              "缺少可用证据 table (data.csv)：FileNotFoundError: [Errno 2] No such file or directory: '/workspace/scratch/86edff3401d1/checks/finalbench/transfer-22b209e00c044ae09aed9f41ec142981/inputs/case-03/data.csv'"
+            ],
+            "protocol": {
+              "id": "trial",
+              "title": "传感器校准 A 组 score 均值核算",
+              "mode": "execute",
+              "adapter": "table_summary",
+              "source": "note.md",
+              "inputs": {
+                "table": "data.csv"
+              },
+              "parameters": {
+                "column": "score",
+                "operation": "mean",
+                "where": {
+                  "batch": "A"
+                }
+              },
+              "claim": {
+                "expected": 22,
+                "absolute_tolerance": 0
+              }
+            },
+            "capability": {
+              "name": "table_summary",
+              "mode": "execute",
+              "description": "执行 CSV 的 count/mean/min/max；验证端以 Decimal 从冻结 CSV 重新计算。",
+              "required_evidence": [
+                "含目标数值列的 UTF-8 CSV",
+                "统计操作、等值筛选规则",
+                "预先给定目标值及绝对容差",
+                "协议来源文件"
+              ],
+              "input_schema": {
+                "type": "object",
+                "required": [
+                  "table"
+                ],
+                "properties": {
+                  "table": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "parameters_schema": {
+                "type": "object",
+                "required": [
+                  "operation",
+                  "column"
+                ],
+                "properties": {
+                  "operation": {
+                    "enum": [
+                      "count",
+                      "mean",
+                      "min",
+                      "max"
+                    ]
+                  },
+                  "column": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "where": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "additionalProperties": false
+              },
+              "claim_schema": {
+                "type": "object",
+                "required": [
+                  "expected",
+                  "absolute_tolerance"
+                ],
+                "properties": {
+                  "expected": {
+                    "type": "number"
+                  },
+                  "absolute_tolerance": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                },
+                "additionalProperties": false
+              },
+              "limitations": "只证明指定行、列和筛选规则的算术一致性；单位、独立样品、校准和因果解释需另外取证。",
+              "next_experiment": "取得带独立样品编号、单位及采集条件的新批次原始记录；冻结同一列与筛选规则后再计算，并比较批次差异与批次内重复测量差异。"
+            }
+          }
+        },
+        "hypotheses": [
+          {
+            "statement": "待检验：问题中的目标差异可能来自所比较因素，也可能来自测量条件或方法假设。研究问题：请核算传感器校准 A 组 score 列的均值是否等于 22，绝对容差 0。",
+            "prediction": "在预先固定测量条件、样本划分和评价指标后，目标效应应在独立重复中保持方向；阈值待预注册。",
+            "falsification": "匹配条件后差异消失或反向，或对照解释同样符合观测，则不能支持原假设。",
+            "next_experiment": "比较目标因素组与匹配对照组，保留逐次原始记录；分别改变一项可疑条件以区分替代解释。先补齐原文方法、指标、独立样本/轨迹及容差。",
+            "citations": [],
+            "status": "untested",
+            "unknown_conditions": null
+          }
+        ],
+        "designs": {
+          "C1": {
+            "case_id": "C1",
+            "method": "比较目标因素组与匹配对照组，保留逐次原始记录；分别改变一项可疑条件以区分替代解释。先补齐原文方法、指标、独立样本/轨迹及容差。",
+            "controls": "保持协议指定参数与输入快照；原文未提供的条件为 null，不能推断总体因果关系。",
+            "missing_evidence": "缺少可用证据 table (data.csv)：FileNotFoundError: [Errno 2] No such file or directory: '/workspace/scratch/86edff3401d1/checks/finalbench/transfer-22b209e00c044ae09aed9f41ec142981/inputs/case-03/data.csv'",
+            "status": "planned",
+            "unreported_conditions": null
+          }
+        },
+        "executed": [],
+        "verified": {},
+        "actions_remaining": 11,
+        "experiments_remaining": 1,
+        "discovery_allowed": false
+      },
+      "elapsed_seconds": 0.0002588799998193281
+    },
+    {
+      "step": 6,
+      "action": "report",
+      "arguments": {
+        "reason": "候选协议存在缺口：缺少可用证据 table (data.csv)：FileNotFoundError: [Errno 2] No such file or directory: '/workspace/scratch/86edff3401d1/checks/finalbench/transfer-22b209e00c044ae09aed9f41ec142981/inputs/case-03/data.csv'"
+      },
+      "state_before": {
+        "question": "请核算传感器校准 A 组 score 列的均值是否等于 22，绝对容差 0。",
+        "source_lines": 1,
+        "capabilities": [
+          {
+            "name": "ode_decay",
+            "mode": "execute",
+            "description": "执行线性衰减初值问题的前向欧拉积分，以离散闭式递推与连续解析解独立核验。",
+            "required_evidence": [
+              "初值 y0、衰减率 k、终止时间 end_time、步数 steps",
+              "预先给定终点绝对误差容限",
+              "协议来源文件"
+            ],
+            "input_schema": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "method",
+                "y0",
+                "k",
+                "end_time",
+                "steps"
+              ],
+              "properties": {
+                "method": {
+                  "const": "forward_euler"
+                },
+                "y0": {
+                  "type": "number"
+                },
+                "k": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "end_time": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "steps": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 20000
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "metric",
+                "absolute_tolerance"
+              ],
+              "properties": {
+                "metric": {
+                  "const": "endpoint_absolute_error"
+                },
+                "absolute_tolerance": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            },
+            "limitations": "只核验指定线性初值问题及步数，不能推出任意微分方程的精度。",
+            "next_experiment": "保持初值、衰减率和终止时间不变，将步数加倍（仍不超过 20000），比较独立核验的终点误差，以区分离散误差与递推实现错误。"
+          },
+          {
+            "name": "table_summary",
+            "mode": "execute",
+            "description": "执行 CSV 的 count/mean/min/max；验证端以 Decimal 从冻结 CSV 重新计算。",
+            "required_evidence": [
+              "含目标数值列的 UTF-8 CSV",
+              "统计操作、等值筛选规则",
+              "预先给定目标值及绝对容差",
+              "协议来源文件"
+            ],
+            "input_schema": {
+              "type": "object",
+              "required": [
+                "table"
+              ],
+              "properties": {
+                "table": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "operation",
+                "column"
+              ],
+              "properties": {
+                "operation": {
+                  "enum": [
+                    "count",
+                    "mean",
+                    "min",
+                    "max"
+                  ]
+                },
+                "column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "where": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "expected",
+                "absolute_tolerance"
+              ],
+              "properties": {
+                "expected": {
+                  "type": "number"
+                },
+                "absolute_tolerance": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            },
+            "limitations": "只证明指定行、列和筛选规则的算术一致性；单位、独立样品、校准和因果解释需另外取证。",
+            "next_experiment": "取得带独立样品编号、单位及采集条件的新批次原始记录；冻结同一列与筛选规则后再计算，并比较批次差异与批次内重复测量差异。"
+          },
+          {
+            "name": "paired_comparison",
+            "mode": "execute",
+            "description": "按相同实例/轨迹配对，比较候选平均值与各基线重复的均值、最好值，独立核算两种口径下的胜平负。",
+            "required_evidence": [
+              "长表 CSV，一行一个单位、方法、重复编号、有限指标值",
+              "目标方法、基线、指标方向、缺失策略、胜率阈值"
+            ],
+            "input_schema": {
+              "type": "object",
+              "required": [
+                "table"
+              ],
+              "properties": {
+                "table": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "unit_column",
+                "method_column",
+                "repeat_column",
+                "value_column",
+                "candidate",
+                "baselines",
+                "direction",
+                "missing",
+                "candidate_repeats"
+              ],
+              "properties": {
+                "unit_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "method_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "repeat_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "value_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "candidate": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "baselines": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 32,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "direction": {
+                  "enum": [
+                    "lower",
+                    "higher"
+                  ]
+                },
+                "missing": {
+                  "enum": [
+                    "reject",
+                    "complete"
+                  ]
+                },
+                "candidate_repeats": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100000
+                },
+                "baseline_repeats": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100000
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "rule",
+                "min_win_rate"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "rule": {
+                  "enum": [
+                    "mean",
+                    "best"
+                  ]
+                },
+                "min_win_rate": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                }
+              }
+            },
+            "limitations": "描述冻结输入中完整配对的胜率；未观测单位、其他预算与显著性需要额外论证。",
+            "next_experiment": "在新实例或独立噪声轨迹上固定口径、重复次数和评价指标，检查相同结论是否保持。"
+          },
+          {
+            "name": "jssp_schedule",
+            "mode": "audit",
+            "description": "核验已有标准不可抢占排程的工序、先后顺序、机器互斥与工期；不运行求解器。",
+            "required_evidence": [
+              "原始 jobs 实例",
+              "逐工序完整排程与存档工期",
+              "预先给定目标工期",
+              "协议来源文件"
+            ],
+            "input_schema": {
+              "type": "object",
+              "required": [
+                "instance",
+                "schedule"
+              ],
+              "properties": {
+                "instance": {
+                  "type": "string"
+                },
+                "schedule": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "semantics"
+              ],
+              "properties": {
+                "semantics": {
+                  "const": "standard_nonpreemptive_jssp"
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "metric",
+                "expected"
+              ],
+              "properties": {
+                "metric": {
+                  "const": "feasible_makespan"
+                },
+                "expected": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            },
+            "limitations": "只审计已有排程的可行性及目标工期，不证明求解器已重跑或全局最优性。",
+            "next_experiment": "保持原始实例不变，提供第二份独立生成的逐工序排程；在比较工期前逐项复核机器互斥和工序先后，以区分标量工期吻合与真实可行性。"
+          }
+        ],
+        "seen_lines": [
+          1
+        ],
+        "candidate_cases": [
+          "C1"
+        ],
+        "inspected": {
+          "C1": {
+            "adapter": "table_summary",
+            "mode": "execute",
+            "title": "传感器校准 A 组 score 均值核算",
+            "ready": false,
+            "gaps": [
+              "缺少可用证据 table (data.csv)：FileNotFoundError: [Errno 2] No such file or directory: '/workspace/scratch/86edff3401d1/checks/finalbench/transfer-22b209e00c044ae09aed9f41ec142981/inputs/case-03/data.csv'"
+            ],
+            "protocol": {
+              "id": "trial",
+              "title": "传感器校准 A 组 score 均值核算",
+              "mode": "execute",
+              "adapter": "table_summary",
+              "source": "note.md",
+              "inputs": {
+                "table": "data.csv"
+              },
+              "parameters": {
+                "column": "score",
+                "operation": "mean",
+                "where": {
+                  "batch": "A"
+                }
+              },
+              "claim": {
+                "expected": 22,
+                "absolute_tolerance": 0
+              }
+            },
+            "capability": {
+              "name": "table_summary",
+              "mode": "execute",
+              "description": "执行 CSV 的 count/mean/min/max；验证端以 Decimal 从冻结 CSV 重新计算。",
+              "required_evidence": [
+                "含目标数值列的 UTF-8 CSV",
+                "统计操作、等值筛选规则",
+                "预先给定目标值及绝对容差",
+                "协议来源文件"
+              ],
+              "input_schema": {
+                "type": "object",
+                "required": [
+                  "table"
+                ],
+                "properties": {
+                  "table": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "parameters_schema": {
+                "type": "object",
+                "required": [
+                  "operation",
+                  "column"
+                ],
+                "properties": {
+                  "operation": {
+                    "enum": [
+                      "count",
+                      "mean",
+                      "min",
+                      "max"
+                    ]
+                  },
+                  "column": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "where": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "additionalProperties": false
+              },
+              "claim_schema": {
+                "type": "object",
+                "required": [
+                  "expected",
+                  "absolute_tolerance"
+                ],
+                "properties": {
+                  "expected": {
+                    "type": "number"
+                  },
+                  "absolute_tolerance": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                },
+                "additionalProperties": false
+              },
+              "limitations": "只证明指定行、列和筛选规则的算术一致性；单位、独立样品、校准和因果解释需另外取证。",
+              "next_experiment": "取得带独立样品编号、单位及采集条件的新批次原始记录；冻结同一列与筛选规则后再计算，并比较批次差异与批次内重复测量差异。"
+            }
+          }
+        },
+        "hypotheses": [
+          {
+            "statement": "待检验：问题中的目标差异可能来自所比较因素，也可能来自测量条件或方法假设。研究问题：请核算传感器校准 A 组 score 列的均值是否等于 22，绝对容差 0。",
+            "prediction": "在预先固定测量条件、样本划分和评价指标后，目标效应应在独立重复中保持方向；阈值待预注册。",
+            "falsification": "匹配条件后差异消失或反向，或对照解释同样符合观测，则不能支持原假设。",
+            "next_experiment": "比较目标因素组与匹配对照组，保留逐次原始记录；分别改变一项可疑条件以区分替代解释。先补齐原文方法、指标、独立样本/轨迹及容差。",
+            "citations": [],
+            "status": "untested",
+            "unknown_conditions": null
+          }
+        ],
+        "designs": {
+          "C1": {
+            "case_id": "C1",
+            "method": "比较目标因素组与匹配对照组，保留逐次原始记录；分别改变一项可疑条件以区分替代解释。先补齐原文方法、指标、独立样本/轨迹及容差。",
+            "controls": "保持协议指定参数与输入快照；原文未提供的条件为 null，不能推断总体因果关系。",
+            "missing_evidence": "缺少可用证据 table (data.csv)：FileNotFoundError: [Errno 2] No such file or directory: '/workspace/scratch/86edff3401d1/checks/finalbench/transfer-22b209e00c044ae09aed9f41ec142981/inputs/case-03/data.csv'",
+            "status": "planned",
+            "unreported_conditions": null
+          }
+        },
+        "executed": [],
+        "verified": {},
+        "actions_remaining": 11,
+        "experiments_remaining": 1,
+        "discovery_allowed": false
+      },
+      "result": {
+        "report": "research.md",
+        "scientific_status": "pending_verification"
+      },
+      "state_after": {
+        "question": "请核算传感器校准 A 组 score 列的均值是否等于 22，绝对容差 0。",
+        "source_lines": 1,
+        "capabilities": [
+          {
+            "name": "ode_decay",
+            "mode": "execute",
+            "description": "执行线性衰减初值问题的前向欧拉积分，以离散闭式递推与连续解析解独立核验。",
+            "required_evidence": [
+              "初值 y0、衰减率 k、终止时间 end_time、步数 steps",
+              "预先给定终点绝对误差容限",
+              "协议来源文件"
+            ],
+            "input_schema": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "method",
+                "y0",
+                "k",
+                "end_time",
+                "steps"
+              ],
+              "properties": {
+                "method": {
+                  "const": "forward_euler"
+                },
+                "y0": {
+                  "type": "number"
+                },
+                "k": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "end_time": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "steps": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 20000
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "metric",
+                "absolute_tolerance"
+              ],
+              "properties": {
+                "metric": {
+                  "const": "endpoint_absolute_error"
+                },
+                "absolute_tolerance": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            },
+            "limitations": "只核验指定线性初值问题及步数，不能推出任意微分方程的精度。",
+            "next_experiment": "保持初值、衰减率和终止时间不变，将步数加倍（仍不超过 20000），比较独立核验的终点误差，以区分离散误差与递推实现错误。"
+          },
+          {
+            "name": "table_summary",
+            "mode": "execute",
+            "description": "执行 CSV 的 count/mean/min/max；验证端以 Decimal 从冻结 CSV 重新计算。",
+            "required_evidence": [
+              "含目标数值列的 UTF-8 CSV",
+              "统计操作、等值筛选规则",
+              "预先给定目标值及绝对容差",
+              "协议来源文件"
+            ],
+            "input_schema": {
+              "type": "object",
+              "required": [
+                "table"
+              ],
+              "properties": {
+                "table": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "operation",
+                "column"
+              ],
+              "properties": {
+                "operation": {
+                  "enum": [
+                    "count",
+                    "mean",
+                    "min",
+                    "max"
+                  ]
+                },
+                "column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "where": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "expected",
+                "absolute_tolerance"
+              ],
+              "properties": {
+                "expected": {
+                  "type": "number"
+                },
+                "absolute_tolerance": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            },
+            "limitations": "只证明指定行、列和筛选规则的算术一致性；单位、独立样品、校准和因果解释需另外取证。",
+            "next_experiment": "取得带独立样品编号、单位及采集条件的新批次原始记录；冻结同一列与筛选规则后再计算，并比较批次差异与批次内重复测量差异。"
+          },
+          {
+            "name": "paired_comparison",
+            "mode": "execute",
+            "description": "按相同实例/轨迹配对，比较候选平均值与各基线重复的均值、最好值，独立核算两种口径下的胜平负。",
+            "required_evidence": [
+              "长表 CSV，一行一个单位、方法、重复编号、有限指标值",
+              "目标方法、基线、指标方向、缺失策略、胜率阈值"
+            ],
+            "input_schema": {
+              "type": "object",
+              "required": [
+                "table"
+              ],
+              "properties": {
+                "table": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "unit_column",
+                "method_column",
+                "repeat_column",
+                "value_column",
+                "candidate",
+                "baselines",
+                "direction",
+                "missing",
+                "candidate_repeats"
+              ],
+              "properties": {
+                "unit_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "method_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "repeat_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "value_column": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "candidate": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "baselines": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 32,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "direction": {
+                  "enum": [
+                    "lower",
+                    "higher"
+                  ]
+                },
+                "missing": {
+                  "enum": [
+                    "reject",
+                    "complete"
+                  ]
+                },
+                "candidate_repeats": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100000
+                },
+                "baseline_repeats": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100000
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "rule",
+                "min_win_rate"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "rule": {
+                  "enum": [
+                    "mean",
+                    "best"
+                  ]
+                },
+                "min_win_rate": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                }
+              }
+            },
+            "limitations": "描述冻结输入中完整配对的胜率；未观测单位、其他预算与显著性需要额外论证。",
+            "next_experiment": "在新实例或独立噪声轨迹上固定口径、重复次数和评价指标，检查相同结论是否保持。"
+          },
+          {
+            "name": "jssp_schedule",
+            "mode": "audit",
+            "description": "核验已有标准不可抢占排程的工序、先后顺序、机器互斥与工期；不运行求解器。",
+            "required_evidence": [
+              "原始 jobs 实例",
+              "逐工序完整排程与存档工期",
+              "预先给定目标工期",
+              "协议来源文件"
+            ],
+            "input_schema": {
+              "type": "object",
+              "required": [
+                "instance",
+                "schedule"
+              ],
+              "properties": {
+                "instance": {
+                  "type": "string"
+                },
+                "schedule": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "parameters_schema": {
+              "type": "object",
+              "required": [
+                "semantics"
+              ],
+              "properties": {
+                "semantics": {
+                  "const": "standard_nonpreemptive_jssp"
+                }
+              },
+              "additionalProperties": false
+            },
+            "claim_schema": {
+              "type": "object",
+              "required": [
+                "metric",
+                "expected"
+              ],
+              "properties": {
+                "metric": {
+                  "const": "feasible_makespan"
+                },
+                "expected": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            },
+            "limitations": "只审计已有排程的可行性及目标工期，不证明求解器已重跑或全局最优性。",
+            "next_experiment": "保持原始实例不变，提供第二份独立生成的逐工序排程；在比较工期前逐项复核机器互斥和工序先后，以区分标量工期吻合与真实可行性。"
+          }
+        ],
+        "seen_lines": [
+          1
+        ],
+        "candidate_cases": [
+          "C1"
+        ],
+        "inspected": {
+          "C1": {
+            "adapter": "table_summary",
+            "mode": "execute",
+            "title": "传感器校准 A 组 score 均值核算",
+            "ready": false,
+            "gaps": [
+              "缺少可用证据 table (data.csv)：FileNotFoundError: [Errno 2] No such file or directory: '/workspace/scratch/86edff3401d1/checks/finalbench/transfer-22b209e00c044ae09aed9f41ec142981/inputs/case-03/data.csv'"
+            ],
+            "protocol": {
+              "id": "trial",
+              "title": "传感器校准 A 组 score 均值核算",
+              "mode": "execute",
+              "adapter": "table_summary",
+              "source": "note.md",
+              "inputs": {
+                "table": "data.csv"
+              },
+              "parameters": {
+                "column": "score",
+                "operation": "mean",
+                "where": {
+                  "batch": "A"
+                }
+              },
+              "claim": {
+                "expected": 22,
+                "absolute_tolerance": 0
+              }
+            },
+            "capability": {
+              "name": "table_summary",
+              "mode": "execute",
+              "description": "执行 CSV 的 count/mean/min/max；验证端以 Decimal 从冻结 CSV 重新计算。",
+              "required_evidence": [
+                "含目标数值列的 UTF-8 CSV",
+                "统计操作、等值筛选规则",
+                "预先给定目标值及绝对容差",
+                "协议来源文件"
+              ],
+              "input_schema": {
+                "type": "object",
+                "required": [
+                  "table"
+                ],
+                "properties": {
+                  "table": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "parameters_schema": {
+                "type": "object",
+                "required": [
+                  "operation",
+                  "column"
+                ],
+                "properties": {
+                  "operation": {
+                    "enum": [
+                      "count",
+                      "mean",
+                      "min",
+                      "max"
+                    ]
+                  },
+                  "column": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "where": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "additionalProperties": false
+              },
+              "claim_schema": {
+                "type": "object",
+                "required": [
+                  "expected",
+                  "absolute_tolerance"
+                ],
+                "properties": {
+                  "expected": {
+                    "type": "number"
+                  },
+                  "absolute_tolerance": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                },
+                "additionalProperties": false
+              },
+              "limitations": "只证明指定行、列和筛选规则的算术一致性；单位、独立样品、校准和因果解释需另外取证。",
+              "next_experiment": "取得带独立样品编号、单位及采集条件的新批次原始记录；冻结同一列与筛选规则后再计算，并比较批次差异与批次内重复测量差异。"
+            }
+          }
+        },
+        "hypotheses": [
+          {
+            "statement": "待检验：问题中的目标差异可能来自所比较因素，也可能来自测量条件或方法假设。研究问题：请核算传感器校准 A 组 score 列的均值是否等于 22，绝对容差 0。",
+            "prediction": "在预先固定测量条件、样本划分和评价指标后，目标效应应在独立重复中保持方向；阈值待预注册。",
+            "falsification": "匹配条件后差异消失或反向，或对照解释同样符合观测，则不能支持原假设。",
+            "next_experiment": "比较目标因素组与匹配对照组，保留逐次原始记录；分别改变一项可疑条件以区分替代解释。先补齐原文方法、指标、独立样本/轨迹及容差。",
+            "citations": [],
+            "status": "untested",
+            "unknown_conditions": null
+          }
+        ],
+        "designs": {
+          "C1": {
+            "case_id": "C1",
+            "method": "比较目标因素组与匹配对照组，保留逐次原始记录；分别改变一项可疑条件以区分替代解释。先补齐原文方法、指标、独立样本/轨迹及容差。",
+            "controls": "保持协议指定参数与输入快照；原文未提供的条件为 null，不能推断总体因果关系。",
+            "missing_evidence": "缺少可用证据 table (data.csv)：FileNotFoundError: [Errno 2] No such file or directory: '/workspace/scratch/86edff3401d1/checks/finalbench/transfer-22b209e00c044ae09aed9f41ec142981/inputs/case-03/data.csv'",
+            "status": "planned",
+            "unreported_conditions": null
+          }
+        },
+        "executed": [],
+        "verified": {},
+        "actions_remaining": 10,
+        "experiments_remaining": 1,
+        "discovery_allowed": false
+      },
+      "elapsed_seconds": 0.0002540330001465918
+    }
+  ],
+  "stop_reason": "候选协议存在缺口：缺少可用证据 table (data.csv)：FileNotFoundError: [Errno 2] No such file or directory: '/workspace/scratch/86edff3401d1/checks/finalbench/transfer-22b209e00c044ae09aed9f41ec142981/inputs/case-03/data.csv'",
+  "tool_count": 6,
+  "elapsed_seconds": 0.004927919999772712,
+  "budget": {
+    "max_actions": 16,
+    "max_experiments": 1
+  },
+  "model_calls": [],
+  "errors": [],
+  "proposed_steps": [
+    "比较目标因素组与匹配对照组，保留逐次原始记录；分别改变一项可疑条件以区分替代解释。先补齐原文方法、指标、独立样本/轨迹及容差。"
+  ],
+  "open_questions": [
+    "缺少可用证据 table (data.csv)：FileNotFoundError: [Errno 2] No such file or directory: '/workspace/scratch/86edff3401d1/checks/finalbench/transfer-22b209e00c044ae09aed9f41ec142981/inputs/case-03/data.csv'"
+  ]
+}

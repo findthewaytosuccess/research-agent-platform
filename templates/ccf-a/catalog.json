@@ -1,0 +1,372 @@
+{
+  "version": 1,
+  "verified_on": "2026-11-13",
+  "sources": [
+    {
+      "id": "neurips-2026",
+      "url": "https://media.neurips.cc/Conferences/NeurIPS2026/Formatting_Instructions_For_NeurIPS_2026.zip",
+      "filename": "Formatting_Instructions_For_NeurIPS_2026.zip",
+      "members": [
+        [
+          "neurips_2026.tex"
+        ],
+        [
+          "neurips_2026.sty"
+        ],
+        [
+          "checklist.tex"
+        ]
+      ],
+      "source_page": "https://neurips.cc/Conferences/2026/CallForPapers",
+      "bundled": true,
+      "sha256": "82473931e3ef710fcd3f4a8cd4119b9de32e56825f90f9e5a6d55f2d01b817d9",
+      "size_bytes": 20259
+    },
+    {
+      "id": "icml-2026",
+      "url": "https://media.icml.cc/Conferences/ICML2026/Styles/icml2026.zip",
+      "filename": "icml2026.zip",
+      "members": [
+        [
+          "example_paper.tex"
+        ],
+        [
+          "icml2026.sty"
+        ],
+        [
+          "icml2026.bst"
+        ]
+      ],
+      "source_page": "https://icml.cc/Conferences/2026/AuthorInstructions",
+      "bundled": true,
+      "sha256": "8b29290f5828e176debb57ea9cc00252502973d55ea561a2f18a7f0a326bfc6c",
+      "size_bytes": 228368
+    },
+    {
+      "id": "acl-2026",
+      "url": "https://github.com/acl-org/acl-style-files/archive/refs/heads/master.zip",
+      "filename": "acl-style-files-master.zip",
+      "members": [
+        [
+          "acl_latex.tex"
+        ],
+        [
+          "acl.sty"
+        ],
+        [
+          "acl_natbib.bst"
+        ]
+      ],
+      "source_page": "https://2026.aclweb.org/calls/main_conference_papers/",
+      "bundled": true,
+      "sha256": "bead1eec1aa2c4de8596ddcdd5ac22917f38b2c8441b853ff13015c0b0b8b92e",
+      "size_bytes": 36949,
+      "downloaded_commit": "d5adc823ff0f80f98c80405ca0ab66c68e684409"
+    },
+    {
+      "id": "cvpr-2026",
+      "url": "https://github.com/cvpr-org/author-kit/archive/12909ae437f6dbc7435069cfdb4ca44c18e6a02f.zip",
+      "filename": "cvpr-author-kit-2026.zip",
+      "members": [
+        [
+          "main.tex"
+        ],
+        [
+          "cvpr.sty"
+        ],
+        [
+          "ieeenat_fullname.bst"
+        ]
+      ],
+      "source_page": "https://cvpr.thecvf.com/Conferences/2026/AuthorGuidelines",
+      "bundled": true,
+      "sha256": "f03514dd813f668e78419f651d9d5a2b227d0425069d17db4767e0006fc19e8a",
+      "size_bytes": 30592
+    },
+    {
+      "id": "kdd-2026",
+      "url": "https://mirror.math.princeton.edu/pub/CTAN/macros/latex/contrib/acmart.zip",
+      "filename": "acmart.zip",
+      "members": [
+        [
+          "acmart.ins"
+        ],
+        [
+          "acmart.dtx"
+        ],
+        [
+          "samples.ins"
+        ],
+        [
+          "samples.dtx"
+        ],
+        [
+          "ACM-Reference-Format.bst"
+        ],
+        [
+          "sigconf.pdf"
+        ]
+      ],
+      "source_page": "https://ctan.org/pkg/acmart",
+      "bundled": true,
+      "sha256": "81977a834f5cfd5302c37181ede34d2663eeea60604d1d89230e3c5e74b9a4bb",
+      "size_bytes": 9899159
+    },
+    {
+      "id": "ieee-transactions",
+      "url": "https://mirror.math.princeton.edu/pub/CTAN/macros/latex/contrib/IEEEtran.zip",
+      "filename": "IEEEtran.zip",
+      "members": [
+        [
+          "bare_jrnl.tex"
+        ],
+        [
+          "IEEEtran.cls"
+        ]
+      ],
+      "source_page": "https://ctan.org/pkg/ieeetran",
+      "bundled": true,
+      "sha256": "e0cd4f5afbd42c8076092280e72b3e0a5111efe501d35de9f715cfb8da313cb4",
+      "size_bytes": 1727001
+    },
+    {
+      "id": "elsevier-elsarticle",
+      "url": "https://assets.ctfassets.net/o78em1y1w4i4/4MpsJHO0MOJ2xZuwGTAbOZ/7bc64af36477c5d6cfce335a1f872363/elsarticle.zip",
+      "filename": "elsarticle.zip",
+      "members": [
+        [
+          "elsarticle-template-num.tex"
+        ],
+        [
+          "elsarticle.cls",
+          "elsarticle.ins"
+        ],
+        [
+          "elsarticle.cls",
+          "elsarticle.dtx"
+        ]
+      ],
+      "source_page": "https://www.elsevier.com/researcher/author/policies-and-guidelines/latex-instructions",
+      "bundled": true,
+      "sha256": "0b093093e84db49f99bcc9a7c3f69ed1fb61b0147c6d296427aff7963e7f50f6",
+      "size_bytes": 1430199
+    },
+    {
+      "id": "elsevier-cas",
+      "url": "https://assets.ctfassets.net/o78em1y1w4i4/5uFmLZJTPDMAUjFnHRpjj8/6f19a979146eb93263763d87a894ab0d/els-cas-templates.zip",
+      "filename": "els-cas-templates.zip",
+      "members": [
+        [
+          "cas-dc.cls"
+        ],
+        [
+          "cas-sc.cls"
+        ],
+        [
+          "cas-sc-template.tex"
+        ],
+        [
+          "cas-dc-template.tex"
+        ]
+      ],
+      "source_page": "https://www.elsevier.com/researcher/author/policies-and-guidelines/latex-instructions",
+      "bundled": true,
+      "sha256": "36d97da01c6bbd134f315bff6c3de553735e2550444a6ddd4f869ddc67a20757",
+      "size_bytes": 3305507
+    },
+    {
+      "id": "ieee-pes-word",
+      "url": "https://ieee-pes.org/wp-content/uploads/2023/01/pg4-sample-word-template-2.docx",
+      "filename": "pg4-sample-word-template-2.docx",
+      "members": [],
+      "source_page": "https://ieee-pes.org/publications/authors-kit/templates-and-sample-of-pes-technical-papers/",
+      "bundled": true,
+      "sha256": "e8fffe32a9700bceaf13d6e361b2901ee5e7e0dccd9acb0b959de76ffea51551",
+      "size_bytes": 185958
+    }
+  ],
+  "profiles": [
+    {
+      "id": "neurips-2026",
+      "kind": "conference",
+      "venue": "NeurIPS",
+      "year": 2026,
+      "track": "main",
+      "stage": "anonymous review",
+      "format": "LaTeX",
+      "source_id": "neurips-2026",
+      "official_entry": "neurips_2026.tex",
+      "local_entry": "conferences/neurips-2026/main.tex",
+      "guidelines": "https://neurips.cc/Conferences/2026/MainTrackHandbook",
+      "ccf": "A",
+      "ccf_source": "https://www.ccf.org.cn/Academic_Evaluation/AI/",
+      "metadata": "conferences/neurips-2026/source.json",
+      "official_bundled": true,
+      "official_asset": "originals/Formatting_Instructions_For_NeurIPS_2026.zip"
+    },
+    {
+      "id": "icml-2026",
+      "kind": "conference",
+      "venue": "ICML",
+      "year": 2026,
+      "track": "main",
+      "stage": "anonymous review",
+      "format": "LaTeX",
+      "source_id": "icml-2026",
+      "official_entry": "example_paper.tex",
+      "local_entry": "conferences/icml-2026/main.tex",
+      "guidelines": "https://icml.cc/Conferences/2026/AuthorInstructions",
+      "ccf": "A",
+      "ccf_source": "https://www.ccf.org.cn/Academic_Evaluation/AI/",
+      "metadata": "conferences/icml-2026/source.json",
+      "official_bundled": true,
+      "official_asset": "originals/icml2026.zip"
+    },
+    {
+      "id": "acl-2026",
+      "kind": "conference",
+      "venue": "ACL",
+      "year": 2026,
+      "track": "main conference",
+      "stage": "anonymous review",
+      "format": "LaTeX",
+      "source_id": "acl-2026",
+      "official_entry": "acl_latex.tex",
+      "local_entry": "conferences/acl-2026/starter.tex",
+      "guidelines": "https://2026.aclweb.org/calls/main_conference_papers/",
+      "ccf": "A",
+      "ccf_source": "https://www.ccf.org.cn/Academic_Evaluation/AI/",
+      "metadata": "conferences/acl-2026/source.json",
+      "official_bundled": true,
+      "official_asset": "originals/acl-style-files-master.zip"
+    },
+    {
+      "id": "cvpr-2026",
+      "kind": "conference",
+      "venue": "CVPR",
+      "year": 2026,
+      "track": "main conference",
+      "stage": "anonymous review",
+      "format": "LaTeX",
+      "source_id": "cvpr-2026",
+      "official_entry": "main.tex",
+      "local_entry": "conferences/cvpr-2026/starter.tex",
+      "guidelines": "https://cvpr.thecvf.com/Conferences/2026/AuthorGuidelines",
+      "ccf": "A",
+      "ccf_source": "https://www.ccf.org.cn/Academic_Evaluation/AI/",
+      "metadata": "conferences/cvpr-2026/source.json",
+      "official_bundled": true,
+      "official_asset": "originals/cvpr-author-kit-2026.zip"
+    },
+    {
+      "id": "kdd-2026",
+      "kind": "conference",
+      "venue": "SIGKDD",
+      "year": 2026,
+      "track": "research",
+      "stage": "anonymous review",
+      "format": "LaTeX",
+      "source_id": "kdd-2026",
+      "official_entry": "acmart.ins",
+      "local_entry": "conferences/kdd-2026/main.tex",
+      "guidelines": "https://kdd2026.kdd.org/research-track-call-for-papers/",
+      "ccf": "A",
+      "ccf_source": "https://www.ccf.org.cn/Academic_Evaluation/DM_CS/",
+      "metadata": "conferences/kdd-2026/source.json",
+      "official_bundled": true,
+      "official_asset": "originals/acmart.zip",
+      "local_origin": "authored_anonymous_review_entry",
+      "official_example_generator": "samples/samples.ins",
+      "official_generated_entry": "sigconf.tex",
+      "word_option": {
+        "source_page": "https://kdd2026.kdd.org/research-track-call-for-papers/",
+        "url": "https://www.acm.org/binaries/content/assets/publications/word_style/interim-template-style/interim-layout.docx"
+      }
+    },
+    {
+      "id": "ieee-transactions",
+      "kind": "journal",
+      "venue": "IEEE Transactions",
+      "year": null,
+      "track": null,
+      "stage": "journal article; standard Transactions branch",
+      "format": "LaTeX",
+      "source_id": "ieee-transactions",
+      "official_entry": "bare_jrnl.tex",
+      "local_entry": "journals/ieee-transactions/main.tex",
+      "local_origin": "kit_authored_for_publisher_class",
+      "guidelines": "https://ctan.org/pkg/ieeetran",
+      "metadata": "journals/catalog.json",
+      "official_bundled": true,
+      "official_asset": "originals/IEEEtran.zip"
+    },
+    {
+      "id": "elsevier-elsarticle",
+      "kind": "journal",
+      "venue": "Elsevier",
+      "year": null,
+      "track": null,
+      "stage": "preprint; numerical references",
+      "format": "LaTeX",
+      "source_id": "elsevier-elsarticle",
+      "official_entry": "elsarticle-template-num.tex",
+      "local_entry": "journals/elsevier-elsarticle/main.tex",
+      "local_origin": "kit_authored_for_publisher_class",
+      "guidelines": "https://www.elsevier.com/researcher/author/policies-and-guidelines/latex-instructions",
+      "metadata": "journals/catalog.json",
+      "official_bundled": true,
+      "official_asset": "originals/elsarticle.zip"
+    },
+    {
+      "id": "elsevier-cas-sc",
+      "kind": "journal",
+      "venue": "Elsevier",
+      "year": null,
+      "track": null,
+      "stage": "single-column CAS; numerical references",
+      "format": "LaTeX",
+      "source_id": "elsevier-cas",
+      "official_entry": "cas-sc-template.tex",
+      "local_entry": "journals/elsevier-cas-sc/main.tex",
+      "local_origin": "kit_authored_for_publisher_class",
+      "guidelines": "https://www.elsevier.com/researcher/author/policies-and-guidelines/latex-instructions",
+      "metadata": "journals/catalog.json",
+      "official_bundled": true,
+      "official_asset": "originals/els-cas-templates.zip"
+    },
+    {
+      "id": "elsevier-cas-dc",
+      "kind": "journal",
+      "venue": "Elsevier",
+      "year": null,
+      "track": null,
+      "stage": "double-column CAS; numerical references",
+      "format": "LaTeX",
+      "source_id": "elsevier-cas",
+      "official_entry": "cas-dc-template.tex",
+      "local_entry": "journals/elsevier-cas-dc/main.tex",
+      "local_origin": "kit_authored_for_publisher_class",
+      "guidelines": "https://www.elsevier.com/researcher/author/policies-and-guidelines/latex-instructions",
+      "metadata": "journals/catalog.json",
+      "official_bundled": true,
+      "official_asset": "originals/els-cas-templates.zip"
+    },
+    {
+      "id": "ieee-pes-word",
+      "kind": "journal",
+      "venue": "IEEE PES Transactions / OAJPE",
+      "year": null,
+      "track": null,
+      "stage": "IEEE PES Transactions / OAJPE; Word 2016 version 2",
+      "format": "Word",
+      "source_id": "ieee-pes-word",
+      "official_entry": "pg4-sample-word-template-2.docx",
+      "local_entry": "journals/ieee-pes-word/word-integration-demo.docx",
+      "local_origin": "generic_synthetic_word_anchors_not_an_ieee_template",
+      "guidelines": "https://ieee-pes.org/publications/authors-kit/templates-and-sample-of-pes-technical-papers/",
+      "metadata": "journals/catalog.json",
+      "official_bundled": true,
+      "official_asset": "originals/pg4-sample-word-template-2.docx"
+    }
+  ]
+}

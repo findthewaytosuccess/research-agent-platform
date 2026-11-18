@@ -1,0 +1,1 @@
+{"adapter":"jssp_schedule","claim":{"expected":55,"metric":"feasible_makespan"},"id":"jssp-overlap","inputs":{"instance":"data/instance.json","schedule":"data/overlap.json"},"mode":"audit","parameters":{"semantics":"standard_nonpreemptive_jssp"},"source":"source.md","title":"FT06 留档排程是否可行且工期等于 55"}

@@ -1,0 +1,15 @@
+{
+  "intent": "literature_review",
+  "query": "我补了 CSV，请继续上轮配对比较，列出两种口径并写入报告。",
+  "reason": "离线规则识别到证据比较、假设或方案设计请求。",
+  "confidence": 0.7,
+  "model": null,
+  "model_calls": [],
+  "provider": "offline",
+  "classification_mode": "offline_rules",
+  "query_translation_required": true,
+  "intent_provider_requested": "model",
+  "classifier_provider": "offline",
+  "route_seconds": 5.4922999879636336e-05,
+  "selection_reason": "使用显式选择或已配置的分类器。"
+}

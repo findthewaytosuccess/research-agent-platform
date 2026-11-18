@@ -1,0 +1,66 @@
+{
+  "offline_demo_ok": true,
+  "research": {
+    "study_dir": "study-56dcc5c094054536bd4c3578beabd23a",
+    "provider": "offline",
+    "status": "pending_verification",
+    "report": "study-56dcc5c094054536bd4c3578beabd23a/research.md",
+    "source_count": 2,
+    "subclaims": [
+      {
+        "case_file": "mean.json",
+        "run_id": "41acddd47cfb4fe1840cb8a1ee34f6ed",
+        "bundle": "checks/41acddd47cfb4fe1840cb8a1ee34f6ed",
+        "status": "supported",
+        "verification_recomputed": true
+      }
+    ]
+  },
+  "checks": [
+    {
+      "case": "ode/pass.json",
+      "expected": "supported",
+      "status": "supported",
+      "replay": "supported",
+      "recomputed": true,
+      "run_id": "3bd0a750a0f64ce389aee46b755164b3",
+      "run_dir": "3bd0a750a0f64ce389aee46b755164b3"
+    },
+    {
+      "case": "ode/coarse.json",
+      "expected": "mismatch",
+      "status": "mismatch",
+      "replay": "mismatch",
+      "recomputed": true,
+      "run_id": "c7d7b5e9c8b3450e8822de2dd0c4c963",
+      "run_dir": "c7d7b5e9c8b3450e8822de2dd0c4c963"
+    },
+    {
+      "case": "table/mean.json",
+      "expected": "supported",
+      "status": "supported",
+      "replay": "supported",
+      "recomputed": true,
+      "run_id": "1c2f48703ce64c429a7e71f5c05a4b43",
+      "run_dir": "1c2f48703ce64c429a7e71f5c05a4b43"
+    },
+    {
+      "case": "jssp/pass.json",
+      "expected": "supported",
+      "status": "supported",
+      "replay": "supported",
+      "recomputed": true,
+      "run_id": "a16890f7e01c48e68127f359479d6bde",
+      "run_dir": "a16890f7e01c48e68127f359479d6bde"
+    },
+    {
+      "case": "jssp/overlap.json",
+      "expected": "mismatch",
+      "status": "mismatch",
+      "replay": "mismatch",
+      "recomputed": true,
+      "run_id": "4c9ffbc997f6413ab30bbcc1b5408b0f",
+      "run_dir": "4c9ffbc997f6413ab30bbcc1b5408b0f"
+    }
+  ]
+}

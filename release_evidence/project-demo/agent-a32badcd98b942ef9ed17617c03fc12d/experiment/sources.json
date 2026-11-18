@@ -1,0 +1,82 @@
+{
+  "sources": [
+    {
+      "id": "S1",
+      "name": "scheduling.csv",
+      "sha256": "7fa0a0c9a8982ac66b23a032449b1a674583455a379107ce872e8bb8818e9cbe",
+      "empty_pages": []
+    }
+  ],
+  "line_map": [
+    {
+      "corpus_line": 1,
+      "source_id": "S1",
+      "page": null,
+      "line": 1,
+      "label": "S1:L1"
+    },
+    {
+      "corpus_line": 2,
+      "source_id": "S1",
+      "page": null,
+      "line": 2,
+      "label": "S1:L2"
+    },
+    {
+      "corpus_line": 3,
+      "source_id": "S1",
+      "page": null,
+      "line": 3,
+      "label": "S1:L3"
+    },
+    {
+      "corpus_line": 4,
+      "source_id": "S1",
+      "page": null,
+      "line": 4,
+      "label": "S1:L4"
+    },
+    {
+      "corpus_line": 5,
+      "source_id": "S1",
+      "page": null,
+      "line": 5,
+      "label": "S1:L5"
+    },
+    {
+      "corpus_line": 6,
+      "source_id": "S1",
+      "page": null,
+      "line": 6,
+      "label": "S1:L6"
+    },
+    {
+      "corpus_line": 7,
+      "source_id": "S1",
+      "page": null,
+      "line": 7,
+      "label": "S1:L7"
+    },
+    {
+      "corpus_line": 8,
+      "source_id": "S1",
+      "page": null,
+      "line": 8,
+      "label": "S1:L8"
+    },
+    {
+      "corpus_line": 9,
+      "source_id": "S1",
+      "page": null,
+      "line": 9,
+      "label": "S1:L9"
+    },
+    {
+      "corpus_line": 10,
+      "source_id": "S1",
+      "page": null,
+      "line": 10,
+      "label": "S1:L10"
+    }
+  ]
+}

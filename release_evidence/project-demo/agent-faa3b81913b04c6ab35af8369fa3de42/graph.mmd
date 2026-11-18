@@ -1,0 +1,42 @@
+flowchart TD
+    resolve_context["resolve_context"]
+    classify_intent["classify_intent"]
+    mcp_tools["mcp_tools"]
+    prepare_query["prepare_query"]
+    discover["discover"]
+    fetch["fetch"]
+    use_prior_review["use_prior_review"]
+    use_prior_report["use_prior_report"]
+    acquire_explicit["acquire_explicit"]
+    organize_library["organize_library"]
+    reproduce_paper["reproduce_paper"]
+    write_manuscript["write_manuscript"]
+    format_manuscript["format_manuscript"]
+    local_documents["local_documents"]
+    index_documents["index_documents"]
+    retrieve["retrieve"]
+    synthesize["synthesize"]
+    protocol["protocol"]
+    execute["execute"]
+    report["report"]
+    __start__ --> classify_intent
+    resolve_context -.-> decision_resolve_context{"conditional route"}
+    classify_intent -.-> decision_classify_intent{"conditional route"}
+    mcp_tools -.-> decision_mcp_tools{"conditional route"}
+    prepare_query -.-> decision_prepare_query{"conditional route"}
+    fetch -.-> decision_fetch{"conditional route"}
+    local_documents -.-> decision_local_documents{"conditional route"}
+    acquire_explicit -.-> decision_acquire_explicit{"conditional route"}
+    organize_library -.-> decision_organize_library{"conditional route"}
+    reproduce_paper --> report
+    write_manuscript --> report
+    format_manuscript --> report
+    discover -.-> decision_discover{"conditional route"}
+    index_documents -.-> decision_index_documents{"conditional route"}
+    execute -.-> decision_execute{"conditional route"}
+    synthesize -.-> decision_synthesize{"conditional route"}
+    retrieve -.-> decision_retrieve{"conditional route"}
+    protocol -.-> decision_protocol{"conditional route"}
+    use_prior_review -.-> decision_use_prior_review{"conditional route"}
+    use_prior_report --> report
+    report --> __end__

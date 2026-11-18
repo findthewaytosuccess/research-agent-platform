@@ -1,0 +1,10 @@
+{
+  "id": "linear-filter-unconfigured",
+  "title": "仅有卡尔曼滤波题录时，申请尚未注册的误差实验",
+  "adapter": "linear_filter_error",
+  "mode": "execute",
+  "source": "kalman_bibliography.md",
+  "inputs": {},
+  "parameters": {},
+  "claim": {"description": "需要明确系统、噪声、数据及对照后才能检验估计误差。"}
+}

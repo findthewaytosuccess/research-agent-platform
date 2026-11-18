@@ -1,0 +1,50 @@
+{
+  "source_bundle": "../../verified_examples/4c9ffbc997f6413ab30bbcc1b5408b0f",
+  "source_manifest_sha256": "f251d33860b181134526d02a94c0ce4a05e6c48e0ab82aa567eb3e162572e646",
+  "source_protocol": "../../verified_examples/4c9ffbc997f6413ab30bbcc1b5408b0f/protocol.json",
+  "evidence_id": "E1",
+  "provider": "offline",
+  "verification_recomputed": true,
+  "status": "mismatch",
+  "claim": {
+    "expected": 55,
+    "metric": "feasible_makespan"
+  },
+  "reason": "M0 上 J3/op1 与 J2/op3 重叠。",
+  "metrics": {
+    "operations": 36,
+    "expected_operations": 36,
+    "max_end": 55,
+    "conflict_machine": 0,
+    "overlap_interval": [
+      21,
+      22
+    ]
+  },
+  "latex_source_generated": true,
+  "latex_compiled": false,
+  "docx_generated": true,
+  "docx_visual_status": "reviewed_two_pages_rendered_by_libreoffice",
+  "content_checks": {
+    "tex_docx_and_answer_agree": true,
+    "checked_strings": [
+      "排程不可行",
+      "mismatch",
+      "J3/op1",
+      "J2/op3",
+      "[21, 22]",
+      "最大结束时间为 55",
+      "实验证据 E1"
+    ]
+  },
+  "artifacts": {
+    "manuscript.docx": "fa1112737e6017cecc3f00b9d67d5ff3d229c945306215ce71d4ab0558ab66fb",
+    "manuscript.tex": "84d044794b097b56bf270f687aef73f4adb357c87a54366d84f4689cbb5a2eec",
+    "references.bib": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+  },
+  "docx_render_fonts": [
+    "Noto Serif CJK SC",
+    "Liberation Serif"
+  ],
+  "native_microsoft_word_reviewed": false
+}

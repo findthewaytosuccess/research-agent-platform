@@ -1,0 +1,24 @@
+{
+  "passed": true,
+  "checks": {
+    "both_turns_include_a_sourced_comparison": true,
+    "literature_comparison_finished": true,
+    "reviewed_two_distinct_notes": true,
+    "first_turn_waited_for_csv": true,
+    "continued_using_both_notes": true,
+    "independent_replay": true,
+    "both_win_rates": true,
+    "visible_in_final_report": true,
+    "project_finished": true
+  },
+  "provider": "offline",
+  "graph": "SQLite-sequential",
+  "first_status": "needs_evidence",
+  "second_status": "completed",
+  "mean_rule_win_rate": "2/3",
+  "best_rule_win_rate": "1/3",
+  "first_report": "agent-faa3b81913b04c6ab35af8369fa3de42/research.md",
+  "second_report": "agent-a32badcd98b942ef9ed17617c03fc12d/research.md",
+  "verified_run": "c2287729f113439da27c2601d0813345",
+  "project": "paired-review"
+}

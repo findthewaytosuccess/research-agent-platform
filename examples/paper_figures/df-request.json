@@ -1,0 +1,50 @@
+{
+  "kind": "statistical",
+  "data_path": "df-test-fixture.csv",
+  "data_kind": "test_fixture",
+  "units": {
+    "makespan": "time units"
+  },
+  "statistics": {
+    "mode": "df_former",
+    "number_type": "integer",
+    "planned_instances": [
+      {
+        "instance_id": "I1",
+        "assembly_regime": "Light",
+        "size_group": "Small"
+      },
+      {
+        "instance_id": "I2",
+        "assembly_regime": "Light",
+        "size_group": "Small"
+      },
+      {
+        "instance_id": "I3",
+        "assembly_regime": "Light",
+        "size_group": "Small"
+      },
+      {
+        "instance_id": "I4",
+        "assembly_regime": "Heavy",
+        "size_group": "Large"
+      },
+      {
+        "instance_id": "I5",
+        "assembly_regime": "Heavy",
+        "size_group": "Large"
+      },
+      {
+        "instance_id": "I6",
+        "assembly_regime": "Heavy",
+        "size_group": "Large"
+      }
+    ]
+  },
+  "df_rule": "mean",
+  "style": {
+    "font_family": "Times New Roman",
+    "height_inches": 3.6,
+    "legend": "outside"
+  }
+}

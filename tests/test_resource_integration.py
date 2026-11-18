@@ -134,6 +134,23 @@ class ResourceIntegrationTests(unittest.TestCase):
             self.assertEqual(restored["access_level"], "fulltext")
             self.assertEqual(restored["acquisition"]["status"], "fulltext_acquired")
 
+    def test_new_body_replaces_or_clears_previous_acquisition_and_version(self):
+        for incoming_version in (None, "submittedVersion"):
+            with self.subTest(version=incoming_version), TemporaryDirectory() as tmp:
+                library = LiteratureLibrary(Path(tmp) / "library.sqlite")
+                first = {**synthetic_paper(), "version": "publishedVersion",
+                         "acquisition": {"status": "abstract_only", "attempts": []}}
+                pid = library.ingest([first])["paper_ids"][0]
+                full = {**synthetic_paper(), "text": "Newly supplied synthetic full body.",
+                        "access_level": "fulltext"}
+                if incoming_version:
+                    full["version"] = incoming_version
+                library.ingest([full])
+                record = library.get(pid)
+                self.assertEqual(record["access_level"], "fulltext")
+                self.assertIsNone(record.get("acquisition"))
+                self.assertEqual(record.get("version"), incoming_version)
+
     def test_library_rejects_credential_links_and_false_acquisition_claim(self):
         with TemporaryDirectory() as tmp:
             library = LiteratureLibrary(Path(tmp) / "library.sqlite")

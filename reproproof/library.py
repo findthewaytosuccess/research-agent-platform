@@ -279,6 +279,13 @@ def _merge(previous, incoming):
                 merged[field] = incoming[field]
                 continue
             merged[field] = incoming[field] or merged.get(field)
+        # Acquisition and version describe the selected text, not a previous
+        # manifestation with the same publication identifier.
+        for field in ("acquisition", "version"):
+            if incoming.get(field):
+                merged[field] = incoming[field]
+            else:
+                merged.pop(field, None)
     if previous["metadata_origin"] == "local_document" and incoming["metadata_origin"] == "publication_metadata":
         merged["metadata_origin"] = "publication_metadata"
         merged["title"] = incoming["title"]

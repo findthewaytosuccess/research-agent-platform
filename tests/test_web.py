@@ -69,7 +69,9 @@ class WebTests(unittest.TestCase):
         node = shutil.which("node")
         if node is None:
             self.skipTest("Node is optional; newline regression was checked, JS syntax check requires Node")
-        checked = subprocess.run([node, "--check"], input=script, encoding="utf-8",
+        served_script = self.out / "served-app.js"
+        served_script.write_text(script, encoding="utf-8")
+        checked = subprocess.run([node, "--check", str(served_script)], encoding="utf-8",
                                  capture_output=True, timeout=10, check=False)
         self.assertEqual(checked.returncode, 0, checked.stderr)
 

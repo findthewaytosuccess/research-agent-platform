@@ -53,7 +53,9 @@ class RealWebIntegrationTests(unittest.TestCase):
                     return job, report
 
                 try:
-                    self.assertIn("今天想研究什么", get("/"))
+                    homepage = get("/")
+                    self.assertIn('<textarea id="question"', homepage)
+                    self.assertIn('href="/deep-research"', homepage)
                     catalog = json.loads(get("/api/catalog"))
                     self.assertIn({"path": "open_question/kalman_design.md"}, catalog["sources"])
 

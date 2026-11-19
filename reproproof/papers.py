@@ -190,6 +190,7 @@ def parse_arxiv(raw):
 
 
 def parse_crossref(data):
+    from .paper_access import _repository_location
     items = data.get("message", {}).get("items") if isinstance(data, dict) else None
     if not isinstance(items, list):
         raise PaperError("Crossref response lacks message.items")
@@ -203,9 +204,25 @@ def parse_crossref(data):
         dates = (item.get("published") or {}).get("date-parts") or [[]]
         authors = [" ".join(str(a.get(k, "")) for k in ("given", "family")) for a in item.get("author", []) if isinstance(a, dict)]
         licenses = item.get("license") or []
-        results.append(_paper("crossref", item["title"][0], authors,
+        paper = _paper("crossref", item["title"][0], authors,
             dates[0][0] if dates[0] else None, doi, "https://doi.org/" + parse.quote(doi, safe="/"),
-            item.get("abstract", ""), license=licenses[0].get("URL") if licenses else None))
+            item.get("abstract", ""), license=licenses[0].get("URL") if licenses else None)
+        # A Crossref link may also describe a subscription or a text-mining
+        # licence. Only carry recognized public-repository copies into retrieval.
+        resource = item.get("resource") or {}
+        primary = resource.get("primary") if isinstance(resource, dict) else None
+        links = item.get("link")
+        candidates = [primary.get("URL")] if isinstance(primary, dict) else []
+        if isinstance(links, list):
+            candidates.extend(link.get("URL") for link in links[:20] if isinstance(link, dict))
+        locations = []
+        for url in candidates:
+            repository = _repository_location(url)
+            if repository and repository[0] in {"acl", "pmlr", "zenodo"} and repository[1] not in locations:
+                locations.append(repository[1])
+        if locations:
+            paper["oa_locations"] = [{"url": url, "provider": "crossref", "format": "pdf"} for url in locations]
+        results.append(paper)
     return results
 
 

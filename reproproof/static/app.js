@@ -147,14 +147,22 @@ function renderUploads() {
     label.append(input,el('span','',file.name)); box.append(label);
   }
 }
+async function encodedAttachment(file) {
+  if (!file.size || file.size > 12 * 1024 * 1024) throw new Error('每份附件限 12 MiB，且不能为空。');
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('读取附件失败。'));
+    reader.onload = () => resolve(String(reader.result).split(',')[1]);
+    reader.readAsDataURL(file);
+  });
+}
 async function uploadFiles() {
   const input=$('file-upload'), files=Array.from(input.files||[]); input.value='';
   if(!files.length)return;
   if(!state.chatId){let chat=await api('/api/chats',{title:'新研究'});state.chatId=chat.id;try{localStorage.setItem('reproproof-current-chat',chat.id);}catch(_){}await loadHistory();}
   const chatId=state.chatId;
   for(const file of files){
-    if(file.size>12*1024*1024)throw new Error('每份附件限 12 MiB。');
-    const encoded=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onerror=()=>reject(new Error('读取附件失败。'));reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.readAsDataURL(file);});
+    const encoded=await encodedAttachment(file);
     const record=await api('/api/uploads',{chat_id:chatId,name:file.name,content:encoded});
     if(state.chatId===chatId){state.uploads.push(record);state.selectedUploads.add(record.id);renderUploads();updateSelections();}
   }
@@ -275,6 +283,9 @@ async function pollJob(id, message, article, token) {
         if (article?.isConnected) { const updated = renderMessage(message); if (job.status !== 'completed') updated.classList.add('error'); article.replaceWith(updated); }
         state.evidence = message; state.busy = false; resizeComposer(); renderEvidence(); scrollToBottom();
         $('composer-state').textContent = job.status === 'completed' ? '研究记录已保存。你可以继续提出问题。' : '研究未完成，已保留当前记录。';
+        if (message.artifacts.some(item => item.name === 'library-result.json')) {
+          loadLibrary().catch(error => toast(error.message, true));
+        }
         loadHistory().catch(error => toast('研究已保存，但历史列表暂未刷新：' + error.message, true)); return;
       }
       showProgress(article, job); scrollToBottom();
@@ -400,6 +411,14 @@ function updateModel() { const names = { auto: '自动选择模型', deepseek: '
 function renderEvidence() {
   $('evidence-links').replaceChildren(); $('evidence-summary').replaceChildren();
   const data = state.evidence;
+  const files = (data?.artifacts || []).map(item => item.name);
+  $('save-search').hidden = !(data?.job_id && files.includes('documents.json') &&
+      (files.includes('papers.json') || files.some(name => /^papers\/.+\/metadata\.json$/.test(name))));
+  if ($('save-search').dataset.job !== (data?.job_id || '')) {
+    $('save-search').dataset.job = data?.job_id || '';
+    $('save-search-collection').value = $('collection').value.trim();
+    $('save-search-status').textContent = '';
+  }
   if (!data) { $('evidence-description').textContent = '研究完成后，报告、来源片段和实验回执会显示在这里。'; return; }
   const result = data.result || {};
   $('evidence-description').textContent = result.stop_reason || '原文、研究动作与实验结果分别保存，便于继续核查。';
@@ -409,6 +428,21 @@ function renderEvidence() {
   for (const item of artifacts) { const href = safeLink(item.url); if (!href) continue; const basename = item.name.split('/').pop(); const anchor = el('a', 'evidence-link'); anchor.href = href; anchor.target = '_blank'; anchor.rel = 'noopener'; const text = el('span', '', fileLabels[basename] || basename); text.append(el('small', '', item.name)); anchor.append(icon(basename.includes('receipt') ? 'check' : 'book'), text, icon('external')); $('evidence-links').append(anchor); }
   if (!artifacts.length) $('evidence-links').append(el('div', 'empty-panel', '当前没有可查看的证据文件。'));
 }
+
+$('save-search').onsubmit = async event => {
+  event.preventDefault();
+  const form = event.currentTarget, button = form.querySelector('button');
+  const job = form.dataset.job;
+  button.disabled = true;
+  try {
+    const result = await api('/api/library/save-research', {chat_id: state.chatId, job_id: job,
+      collection: $('save-search-collection').value.trim() || '默认文库'});
+    if (form.dataset.job === job) $('save-search-status').textContent =
+      result.collection + ' · 新增 ' + result.added + '，更新 ' + result.updated + '，已收录 ' + result.unchanged + '。';
+    await loadLibrary();
+  } catch (error) { if (form.dataset.job === job) $('save-search-status').textContent = error.message; }
+  finally { button.disabled = false; }
+};
 
 const evidenceLevels = { fulltext: '全文', abstract: '摘要', metadata: '题录' };
 const readingLevels = { unread: '未读', reading: '阅读中', reviewed: '已读' };
@@ -430,7 +464,6 @@ async function loadLibrary() {
     collections.forEach(name => { const option = el('option', '', name); option.value = name; select.append(option); });
     select.value = selected;
     $('library-count').textContent = selected || $('library-query').value.trim() ? '·' : String(state.libraryPapers.length);
-    $('library-status').textContent = '当前显示 ' + state.libraryPapers.length + ' 条文献' + (selected ? ' · ' + selected : '');
     renderLibrary();
   } catch (error) {
     if (sequence !== state.librarySeq) return;
@@ -445,11 +478,16 @@ function libraryField(labelText, control) {
 }
 function renderLibrary() {
   const container = $('library-papers'); container.replaceChildren();
-  if (!state.libraryPapers.length) {
+  const missing = state.libraryPapers.filter(paper => paper.access_level !== 'fulltext').length;
+  const filter = $('library-access').value;
+  const papers = state.libraryPapers.filter(paper => filter === 'all' ||
+      (filter === 'fulltext' ? paper.access_level === 'fulltext' : paper.access_level !== 'fulltext'));
+  $('library-status').textContent = '共 ' + state.libraryPapers.length + ' 篇，待补全文 ' + missing + ' 篇，当前显示 ' + papers.length + ' 篇。';
+  if (!papers.length) {
     container.append(el('div', 'empty-panel', '这里还没有匹配的文献。可以先发起文献调研，或在“资料”中提供论文标识并要求整理。'));
     return;
   }
-  for (const paper of state.libraryPapers) {
+  for (const paper of papers) {
     const card = el('article', 'library-card');
     const title = el('h4', '', paper.title || '未提供题名'); card.append(title);
     const meta = el('div', 'library-meta');
@@ -473,6 +511,12 @@ function renderLibrary() {
       toast('论文已加入本轮资料。请确认问题和执行选项后发送。');
     };
     actions.append(reproduce);
+    if (paper.access_level === 'fulltext' && paper.local_text_path) {
+      const pdf = /\.pdf$/i.test(paper.raw_path || '') && !!paper.raw_sha256;
+      const download = el('a', '', pdf ? '下载 PDF 原文' : '下载全文文本');
+      download.href = '/api/library/fulltext/' + encodeURIComponent(paper.id);
+      download.download = ''; actions.append(download);
+    }
     const href = safeLink(paper.url);
     if (href) { const source = el('a', '', '原始来源'); source.href = href; source.target = '_blank'; source.rel = 'noopener noreferrer'; source.append(icon('external')); actions.append(source); }
     if (paper.acquisition) {
@@ -487,8 +531,22 @@ function renderLibrary() {
       link.append(icon('external')); actions.append(link);
     }
     card.append(actions);
-    if (paper.access_level !== 'fulltext' && (paper.access_options || []).some(option => option.requires_auth)) {
-      card.append(el('p', 'field-help', '学校入口需在浏览器确认登录与订阅权限；取得论文后可通过附件导入，并使用本地或离线模型阅读。'));
+    if (paper.access_level !== 'fulltext' && paper.metadata_origin === 'publication_metadata') {
+      const picker = el('input'); picker.type = 'file'; picker.accept = 'application/pdf,.pdf'; picker.hidden = true;
+      const attach = el('button', 'secondary-button', '补入已取得的 PDF'); attach.type = 'button';
+      const feedback = el('p', 'field-help', '从学校或开放仓库取得 PDF 后，在此补入。全文保存在本机。');
+      feedback.setAttribute('role', 'status');
+      attach.onclick = () => picker.click();
+      picker.onchange = async () => {
+        const file = picker.files[0]; picker.value = ''; if (!file) return;
+        attach.disabled = true; feedback.textContent = '正在核对 PDF 和题录…';
+        try {
+          await api('/api/library/attach-pdf', {paper_id: paper.id, content: await encodedAttachment(file)});
+          await loadLibrary(); toast('全文已归入原文献，标签和笔记已保留。');
+        } catch (error) { feedback.textContent = error.message; }
+        finally { attach.disabled = false; }
+      };
+      card.append(attach, picker, feedback);
     }
     const details = el('details', 'library-edit'); details.append(el('summary', '', '阅读标记与研究笔记'));
     const tags = el('input'); tags.type = 'text'; tags.maxLength = 2400; tags.value = (paper.tags || []).join(', '); tags.placeholder = '用逗号分隔，例如：待复现, 对照组';
@@ -760,8 +818,26 @@ $('provider').onchange = updateModel;
 $('paper-refs').addEventListener('input', updateSelections);
 $('plan-only').addEventListener('change', updateSelections);
 $('library-search-form').addEventListener('submit', event => { event.preventDefault(); loadLibrary().catch(error => toast(error.message, true)); });
+$('library-discover').onsubmit = async event => {
+  event.preventDefault();
+  if (state.busy) { toast('请等当前研究结束后再开始检索。'); return; }
+  const topic = $('library-topic').value.trim();
+  if (!topic) return;
+  const collection = $('library-destination').value.trim() || $('library-collection').value || '默认文库';
+  const button = event.currentTarget.querySelector('button');
+  button.disabled = true;
+  try {
+    const job = await api('/api/jobs', {question: '整理文献：' + topic, mode: 'agent', provider: 'offline',
+      intent_provider: 'offline', network: true, embedding: 'lexical', source_scope: 'expand',
+      sources: [], cases: [], max_actions: 1, max_experiments: 0, paper_limit: 3,
+      collection});
+    closeDrawer(); await loadChat(job.chat_id); await loadHistory();
+  } catch (error) { toast(error.message, true); }
+  finally { button.disabled = false; }
+};
 $('library-query').addEventListener('input', () => { clearTimeout(loadLibrary.timer); loadLibrary.timer = setTimeout(() => loadLibrary().catch(error => toast(error.message, true)), 350); });
 $('library-collection').onchange = () => loadLibrary().catch(error => toast(error.message, true));
+$('library-access').onchange = renderLibrary;
 $('library-refresh').onclick = () => loadLibrary().catch(error => toast(error.message, true));
 $('library-export').onclick = exportLibrary;
 $('ideas-search-form').addEventListener('submit', event => { event.preventDefault(); loadIdeas().catch(error => toast(error.message, true)); });

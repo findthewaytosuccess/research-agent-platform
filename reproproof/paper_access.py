@@ -1,7 +1,7 @@
 """Bounded public full-text acquisition and manual institutional handoff.
 
-An OA location is only a candidate. Automatic retrieval remains restricted to
-reviewed arXiv and Europe PMC endpoints. Browser sessions, library login state
+An OA location is only a candidate. Automatic retrieval uses registered public
+repository endpoints. Browser sessions, library login state
 and publisher subscriptions are not represented by this API.
 """
 from datetime import datetime, timezone
@@ -104,15 +104,31 @@ def _failure(provider, exc):
 
 def _repository_location(value):
     """Extract identifiers, then rebuild canonical endpoints; never fetch this URL."""
-    if not isinstance(value, str) or len(value) > 4096:
+    if (not isinstance(value, str) or len(value) > 4096 or "\\" in value
+            or any(ord(char) < 32 for char in value)):
         return None
     try:
         url = parse.urlsplit(value)
-        if (url.scheme not in {"http", "https"} or url.username or url.password
-                or url.port not in {None, 80, 443} or url.query or url.fragment):
+        if (url.scheme not in {"http", "https"} or url.username is not None or url.password is not None
+                or url.port not in {None, 80, 443} or url.fragment):
             return None
     except ValueError:
         return None
+    if url.scheme == "https" and url.port in {None, 443} and url.hostname == "zenodo.org" and url.query in {"", "download=1"}:
+        match = re.fullmatch(r"/records?/([1-9]\d{0,11})/files/([a-z0-9](?:[a-z0-9._()-]|%20){0,180}\.pdf)", url.path, re.I)
+        if match:
+            return "zenodo", "https://zenodo.org/records/" + match[1] + "/files/" + match[2]
+    if url.query:
+        return None
+    if url.scheme == "https" and url.port in {None, 443}:
+        if url.hostname == "proceedings.mlr.press":
+            match = re.fullmatch(r"/(v[1-9]\d{0,4})/([a-z0-9][a-z0-9-]{0,75})(?:\.html|/?|/\2\.pdf)", url.path)
+            if match:
+                return "pmlr", f"https://proceedings.mlr.press/{match[1]}/{match[2]}/{match[2]}.pdf"
+        if url.hostname == "aclanthology.org":
+            match = re.fullmatch(r"/([A-Za-z]\d{2}-\d{4}|\d{4}\.[a-z0-9][a-z0-9-]{0,68}\.\d{1,5})(?:/|\.pdf)?", url.path)
+            if match:
+                return "acl", "https://aclanthology.org/" + match[1] + ".pdf"
     if url.hostname in {"arxiv.org", "www.arxiv.org", "export.arxiv.org"}:
         match = re.fullmatch(r"/(?:abs|html|pdf)/(" + _ARXIV + r")(?:\.pdf)?/?", url.path)
         if match:
@@ -375,7 +391,8 @@ def _check_pdf_content(paper, text, pages, mapping):
                     {"doi": doi.group(1).rstrip(".,;")} if doi else None)
         if observed:
             check_primary_identifier(observed, positive=True)
-        elif not re.fullmatch(r"(?:preprint|author manuscript|accepted manuscript|submitted manuscript)", line, re.I):
+        elif not re.fullmatch(r"preprint|author manuscript|accepted manuscript|submitted manuscript|"
+                              r"published as a conference paper at ICLR (?:19|20)\d{2}\.?", line, re.I):
             title_lines.append(line)
     # The arXiv page-margin stamp may be extracted after the main body. Only
     # its strict standalone ID/category shape can add a conflict check there;
@@ -387,6 +404,16 @@ def _check_pdf_content(paper, text, pages, mapping):
                              r"(?:\s+\d{1,2}\s+[a-z]{3,9}\s+\d{4})?\s*", line, re.I)
         if stamp:
             check_primary_identifier({"arxiv_id": stamp.group(1)}, positive=False)
+    # Some proceedings put the volume citation, copyright and printed page
+    # number ahead of the article title in PDF text order.
+    if len(title_lines) >= 2:
+        citation = re.fullmatch(r"Proceedings of [^\n]{1,220}, pages (\d+)[–—-]\d+\.?", title_lines[0], re.I)
+        copyright_line = re.fullmatch(r"[^:\n]{0,150}(?:©|c\u20dd)\s*(?:19|20)\d{2}\s+Association for Computational Linguistics\.?",
+                                      title_lines[1], re.I)
+        if citation and copyright_line:
+            title_lines = title_lines[2:]
+            if title_lines and title_lines[0] == citation[1]:
+                title_lines = title_lines[1:]
     title, prefix, title_match = _words(paper.get("title")), [], False
     for line in title_lines[:6]:
         prefix.extend(_words(line))
@@ -409,7 +436,12 @@ def _pdf_result(paper, folder):
         raise PaperError("A validated arXiv identifier is required for PDF retrieval")
     url = "https://arxiv.org/pdf/" + identifier
     raw = paper_input._pdf(url)
-    text, pages, mapping = paper_input.pdf_text(raw)
+    return _store_checked_pdf(paper, folder, url, raw)
+
+
+def _store_checked_pdf(paper, folder, url, raw):
+    from .paper_input import pdf_text
+    text, pages, mapping = pdf_text(raw)
     _check_pdf_content(paper, text, pages, mapping)
     raw_path = folder / "paper.pdf"
     raw_path.write_bytes(raw)
@@ -472,7 +504,7 @@ def _prepared_locations(items):
             continue
         url = _safe_link(item.get("url"))
         repository = _repository_location(item.get("url"))
-        if not url and repository:
+        if not url and repository and repository[0] in {"arxiv", "europepmc"}:
             # Legacy metadata sometimes uses HTTP for a known repository. Only
             # its validated identifier is used to rebuild a canonical HTTPS URL.
             source, identifier = repository
@@ -625,6 +657,11 @@ def acquire_paper(paper, dest, *, legacy_fetch):
                     requests_used += 1
                     acquired = _pmc_result(paper, identifier, folder)
                     fmt = "xml"
+                elif source in {"pmlr", "acl", "zenodo"}:
+                    from .paper_input import _read_pdf_bytes
+                    requests_used += 1
+                    acquired = _store_checked_pdf(paper, folder, identifier, _read_pdf_bytes(identifier))
+                    fmt = "pdf"
                 else:
                     requests_used += 1
                     candidate = _arxiv_metadata(identifier)
@@ -688,7 +725,16 @@ def acquire_paper(paper, dest, *, legacy_fetch):
         failed = any(a["status"] in {"rate_limited", "auth_required", "access_denied", "connection_error",
                                      "invalid_response", "identity_mismatch"} for a in attempts)
         status = "abstract_only" if result["access_level"] == "abstract" else ("access_failed" if failed else "metadata_only")
-        reason = "尚未取得可核验全文。可人工打开学术搜索、出版商或学校入口；学校登录与订阅权限尚未检查。取得文件后请通过私有上传入口导入。"
+        statuses = {attempt["status"] for attempt in attempts}
+        if "unsupported_host" in statuses:
+            reason = "已找到开放版本候选，可打开候选链接核对并取得原文。"
+        elif "identity_mismatch" in statuses:
+            reason = "候选全文与所选题录的身份核验未通过，请核对题名或 DOI。"
+        elif statuses & {"rate_limited", "connection_error"}:
+            reason = "部分来源本次限流或连接失败，开放全文情况仍待确认。"
+        else:
+            reason = "本轮检索未取得可核验的开放全文。"
+        reason += " 学校订阅权限尚未检查。可凭 DOI 或题名到西安交通大学图书馆核对馆藏，取得 PDF 后在对应文库条目中补入。"
         errors.append("Full text was not acquired; evidence is limited to " + result["access_level"] + ".")
     result["acquisition"] = {"status": status, "route": route, "attempts": attempts,
                              "verified_format": verified_format, "reason": reason}

@@ -128,8 +128,12 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
             intent_provider='offline'
             network=False
             mcp_servers=()
-    from .paper_input import extract_references
+    from .intent import library_topic
+    from .paper_input import ARXIV_ID, extract_references
     refs_from_question = extract_references(question)
+    topic = library_topic(question)
+    if topic and re.fullmatch(ARXIV_ID, topic, re.I):
+        refs_from_question = ["arxiv:" + topic]
     plot_inputs=[plot_request[k] for k in ('data_path','method_path','reference_image') if isinstance(plot_request,dict) and plot_request.get(k)]
     private_files = any(not Path(p).resolve().is_relative_to(ROOT / "examples") for p in [*sources,*cases,*plot_inputs])
     private_refs = []
@@ -244,7 +248,7 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
 
     def classify(state):
         from .intent import route_intent
-        paper_drawing=bool(re.search(r'(?:统计图|实验数据.*(?:绘图|画图)|方法章节.*(?:架构图|方法图)|(?:plot|chart).*(?:csv|experiment)|method section.*diagram)',question,re.I))
+        paper_drawing=not topic and bool(re.search(r'(?:统计图|实验数据.*(?:绘图|画图)|方法章节.*(?:架构图|方法图)|(?:plot|chart).*(?:csv|experiment)|method section.*diagram)',question,re.I))
         intent = {'intent':'figure_design','query':question,'reason':'Paper-figure request','confidence':1.0} if plot_request is not None or paper_drawing else route_intent(task_question(state), provider, intent_provider)
         # Only explicit user requests can authorize a second (computational) task.
         current_compute=project_tasks.requests_compute(question)
@@ -364,6 +368,7 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
         from .paper_input import resolve_reference, extract_references
         refs = list(dict.fromkeys([*paper_refs,*refs_from_question]))
         documents = project_tasks.read_prior_documents(data_out,prior,question)
+        failures = []
         for i,ref in enumerate(refs):
             if ref.startswith("library:"):
                 record=LiteratureLibrary(data_out/"library.sqlite").get(ref[8:])
@@ -374,7 +379,13 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
                     raise ValueError("文库正文快照已改变。")
                 documents.append({**record,"text":text})
             else:
-                documents.append(resolve_reference(ref, dest/"papers"/str(i+1),network))
+                if state["intent"]["intent"] == "literature_organize":
+                    try:
+                        documents.append(resolve_reference(ref, dest/"papers"/str(i+1),network, for_library=True))
+                    except (ValueError, OSError) as exc:
+                        failures.append({"node": "acquire_explicit", "error": f"{ref}: {exc}"})
+                else:
+                    documents.append(resolve_reference(ref, dest/"papers"/str(i+1),network))
         if provider == "deepseek" and any(not p.get("public", False) for p in documents):
             raise ValueError("本地私人论文请使用local/offline；远程只处理明确公开来源。")
         if sources:
@@ -382,7 +393,12 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
             documents.extend(documents_from_paths([p for p in sources if not (p.suffix.lower()==".csv" and "experiment" in state.get("tasks",[]))]))
         documents=list({d["id"]:d for d in documents}.values())
         save(dest / "documents.json", documents)
-        return {"downloaded": documents,"pinned_ids":[d["id"] for d in documents]}
+        if failures:
+            save(dest / "acquisition-errors.json", failures)
+            if not documents:
+                raise ValueError("未取得指定论文的题录。" + failures[0]["error"])
+        return {"downloaded": documents,"pinned_ids":[d["id"] for d in documents],
+                "errors": state.get("errors", []) + failures}
 
     def organize(state):
         from .library import organize_documents

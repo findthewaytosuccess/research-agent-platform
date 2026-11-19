@@ -63,5 +63,5 @@ def paper_access_lines(paper):
     if links:
         lines.append("  - 访问入口：" + " · ".join(links))
     if paper.get("access_level") != "fulltext" and any(option.get("requires_auth") for option in options):
-        lines.append("  - 学校访问：请在已登录的浏览器中确认订阅权限，取得论文后通过附件导入并使用本地或离线模型阅读。入口链接本身不表示已获得权限或全文。")
+        lines.append("  - 学校访问入口不表示已获得权限或全文。请在浏览器核对订阅，取得 PDF 后在对应文库条目点击「补入已取得的 PDF」。")
     return lines

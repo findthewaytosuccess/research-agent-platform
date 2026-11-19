@@ -52,6 +52,12 @@ def _validate(value):
     return result
 
 
+def library_topic(question):
+    """An explicit collection command keeps the supplied search terms intact."""
+    match = re.fullmatch(r"(?:请)?整理文献\s*[：:]\s*(.+)", question.strip(), re.S)
+    return match[1].strip() if match else None
+
+
 def _offline(question):
     text = question.casefold()
     # Only task verbs/categories are used; there is no discipline/tool routing.
@@ -65,7 +71,10 @@ def _offline(question):
     writing = bool(re.search(r"(?:撰写|写作|写一篇|写论文|生成|导出).{0,20}(?:论文|文稿|latex|word)|(?:write|draft).*(?:paper|manuscript|research proposal)",text))
     formatting=bool(re.search(r'模板|切换.{0,16}(?:acl|ieee|cvpr|icml|kdd|neurips)|排版|三线表|字体|表格.{0,8}(?:居中|白底)|标题.{0,8}(?:黑色|宋体)|format.*(?:paper|manuscript)|typography',text))
     drawing=bool(re.search(r'(?:画|绘制|生成|draw|create|design).*(?:架构图|结构图|示意图|场景图|神经网络|卫星|diagram|architecture|schematic)|(?:绘图模板|drawing template)',text))
-    if drawing and not writing:
+    topic = library_topic(question)
+    if topic:
+        intent, reason, confidence = "literature_organize", "按指定检索词查找论文并归入专题文库。", 1.0
+    elif drawing and not writing:
         intent,reason,confidence='figure_design','请求科研结构或场景图，通过登记绘图工具生成可编辑示意图。',0.95
     elif formatting and not bool(re.search(r'根据.{0,20}idea.{0,20}(?:撰写|写论文|生成)|从.{0,8}(?:想法|idea).{0,10}(?:撰写|写论文)',text)):
         intent,reason,confidence='paper_formatting','请求检查或调整文稿版式，需选择已有文稿。',0.9
@@ -86,6 +95,8 @@ def _offline(question):
     # Retain Chinese instead of fabricating an English translation without a model.
     query = re.sub(r"^(?:请|麻烦)?(?:帮我|为我)?(?:调研|检索|查找|搜索|综述)\s*", "", question).strip()
     query = re.sub(r"(?:的)?(?:相关)?(?:文献|论文)[。？！!?]*$", "", query).strip()
+    if topic:
+        query = topic
     if intent == "literature_review" and (not query or query in {"一下", "相关"}):
         intent, reason, confidence = "clarify", "缺少要调研的具体主题。", 0.3
     return {"intent": intent, "query": query[:600], "reason": reason, "confidence": confidence,

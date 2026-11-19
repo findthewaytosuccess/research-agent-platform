@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import copy
 import asyncio
+import base64
 import html
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -130,7 +131,18 @@ def chat_answer(result, study, report_text):
         return "\n".join(lines)
     if result.get("organized"):
         org=result["organized"]; counts=org.get("ingest",{})
-        return f"已整理文献到 **{org.get('collection','文库')}**，完成去重与来源级别记录。\n\n- 新增：{counts.get('added',0)}\n- 更新：{counts.get('updated',0)}\n- 本文库导出条目：{org.get('exports',{}).get('count',0)}\n\nBibTeX、证据矩阵和CSV已生成，可在证据面板下载。文献库中可以继续管理标签、阅读状态和笔记。"
+        records = counts.get("records", [])
+        if not records:
+            return result.get("stop_reason") or "本轮未取得可入库的文献，请查看检索来源记录。"
+        full = sum(p.get("access_level") == "fulltext" for p in records)
+        lines = [f"已整理文献到 **{org.get('collection','文库')}**。本轮归档 {len(records)} 篇，已有全文 {full} 篇，待补全文 {len(records) - full} 篇。", ""]
+        levels = {"fulltext": "全文", "abstract": "摘要", "metadata": "题录"}
+        lines.extend(f"- {p['title']} · {levels.get(p.get('access_level'), '待核对')}" for p in records[:12])
+        lines.extend(["", f"新增 {counts.get('added',0)} 篇，更新 {counts.get('updated',0)} 篇。在文献库中可下载原文、补入 PDF 或导出引用。"])
+        skipped = sum(isinstance(e, dict) and e.get("node") == "acquire_explicit" for e in result.get("errors", []))
+        if skipped:
+            lines.append(f"另有 {skipped} 个指定标识未取得题录，详情见检索记录。")
+        return "\n".join(lines)
     claims = result.get("subclaims", [])
     if claims:
         lines = [("已完成本轮研究中的实验核验。" if result.get("status")!="partial" else "部分实验已核验。"+result.get("stop_reason","")), ""]
@@ -414,7 +426,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_args):
         pass
 
-    def send_content(self, code, content, content_type="application/json; charset=utf-8"):
+    def send_content(self, code, content, content_type="application/json; charset=utf-8", *, attachment=None):
         if isinstance(content, (dict, list)):
             content = json.dumps(content, ensure_ascii=False)
         body = content if isinstance(content,bytes) else content.encode("utf-8")
@@ -424,6 +436,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Cache-Control", "no-store")
+        if attachment:
+            self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + quote(attachment, safe=""))
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         policy="sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'self'" if self.path.startswith("/artifacts/") else "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; frame-ancestors 'self'; connect-src 'self'"
         self.send_header("Content-Security-Policy", policy)
         self.end_headers()
@@ -499,10 +514,22 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 query=parse_qs(urlsplit(self.path).query)
                 papers=self.server.library.list(collection=query.get("collection",[None])[0] or None,query=query.get("q",[""])[0])
+                from .paper_access import build_access_options
+                for paper in papers:
+                    if not paper.get("access_options") and paper.get("metadata_origin") == "publication_metadata":
+                        paper["access_options"] = build_access_options(paper, paper.get("oa_locations", []))
                 collections=sorted({c for p in self.server.library.list() for c in p.get("collections",[])})
                 return self.send_content(200,{"papers":papers,"collections":collections})
             except ValueError as exc:
                 return self.send_content(400,{"error":str(exc)})
+        if route.startswith("/api/library/fulltext/"):
+            try:
+                title, suffix, data = self.server.library.download_fulltext(route.rsplit("/", 1)[-1])
+                name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", title)[:120].strip(" .") or "paper"
+                return self.send_content(200, data, "application/pdf" if suffix == "pdf" else "text/plain; charset=utf-8",
+                                         attachment=name + "." + suffix)
+            except (ValueError, OSError) as exc:
+                return self.send_content(404, {"error": str(exc)})
         if route.startswith("/api/chats/"):
             try:
                 chat = self.server.chat_store.get(route.removeprefix("/api/chats/"))
@@ -635,6 +662,37 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError('网页绘图只读取当前工作区已保存的CSV。')
             result=create_plot(value['spec'],self.server.out/'figures') if route.endswith('/plot') else create_diagram(value['spec'],self.server.out/'figures',value.get('engine','svg'))
             return self.send_content(200,result)
+        if route == "/api/library/attach-pdf":
+            if set(value) != {"paper_id", "content"} or not isinstance(value["content"], str):
+                raise ValueError("请选择一条文献和一个 PDF。")
+            try:
+                raw = base64.b64decode(value["content"], validate=True)
+            except ValueError as exc:
+                raise ValueError("PDF 上传内容无效。") from exc
+            record = self.server.library.attach_pdf(value["paper_id"], raw)
+            return self.send_content(200, {"paper_id": record["id"], "access_level": record["access_level"]})
+        if route == "/api/library/save-research":
+            if set(value) != {"chat_id", "job_id", "collection"} or not isinstance(value["job_id"], str) or not value["job_id"]:
+                raise ValueError("请选择已完成的文献检索。")
+            chat = self.server.chat_store.get(value["chat_id"])
+            message = next((m for m in (chat or {}).get("messages", [])
+                            if m.get("job_id") == value["job_id"] and m["role"] == "assistant"
+                            and m.get("status") == "completed"), {})
+            link = next((a["url"] for a in message.get("artifacts", [])
+                         if a["name"] == "documents.json" and a["url"].startswith("/artifacts/")), None)
+            if not link:
+                raise ValueError("本轮没有可归档的文献检索结果。")
+            from .library import MAX_BATCH_BYTES
+            source = artifact_path(self.server.out, unquote(link.removeprefix("/artifacts/")))
+            if source.name != "documents.json" or source.stat().st_size > MAX_BATCH_BYTES:
+                raise ValueError("文献记录超出单次归档上限。")
+            documents = json.loads(source.read_text(encoding="utf-8"))
+            from .papers import PROVIDERS
+            papers = [p for p in documents if p.get("provider") in PROVIDERS]
+            if not papers:
+                raise ValueError("本轮只有本地资料，没有在线检索的论文。")
+            result = self.server.library.ingest(papers, value["collection"])
+            return self.send_content(200, {key: result[key] for key in ("added", "updated", "unchanged", "collection")})
         if route=="/api/library/update":
             if "paper_id" not in value or set(value)-{"paper_id","tags","reading_status","notes","collection"}:
                 raise ValueError("文献更新字段无效。")
@@ -704,7 +762,7 @@ class Handler(BaseHTTPRequestHandler):
         # connection before the caller receives the intended 403/415 response.
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            upload=(urlsplit(self.path).path=="/api/uploads")
+            upload=urlsplit(self.path).path in {"/api/uploads", "/api/library/attach-pdf"}
             if upload and (not self.valid_host() or self.headers.get("Origin")!="http://"+self.headers.get("Host","")):
                 return self.send_content(403,{"error":"拒绝跨来源上传。"})
             if not 0 < length <= (16*1024*1024+8192 if upload else 131072):
@@ -718,7 +776,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("Content-Type", "").split(";", 1)[0].strip() != "application/json":
             return self.send_content(415, {"error": "仅接受 JSON 请求。"})
         route = urlsplit(self.path).path
-        supported = {"/api/uploads","/api/jobs", "/api/chats", "/api/mcp/config", "/api/mcp/demo", "/api/mcp/inspect", "/api/mcp/call", "/api/mcp/resource", "/api/mcp/prompt", "/api/library/update", "/api/library/export", "/api/reproduction/continue",
+        supported = {"/api/uploads","/api/jobs", "/api/chats", "/api/mcp/config", "/api/mcp/demo", "/api/mcp/inspect", "/api/mcp/call", "/api/mcp/resource", "/api/mcp/prompt", "/api/library/update", "/api/library/export", "/api/library/attach-pdf", "/api/library/save-research", "/api/reproduction/continue",
                      '/api/ideas/create','/api/ideas/update','/api/writing/jobs','/api/formatting/jobs','/api/figures/plot','/api/figures/diagram','/api/figures/jobs','/api/figures/cancel'}
         if route not in supported:
             return self.send_content(404, {"error": "页面不存在。"})
@@ -849,7 +907,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_content(202, {"id": job_id, "status": "queued", "chat_id": chat_id})
         except (ValueError, TypeError, UnicodeError) as exc:
             # MCP client errors omit credentials/remote bodies; other validators use bounded messages.
-            explicit_error=route.startswith(('/api/mcp/','/api/formatting/','/api/uploads')) or '附件' in str(exc) or '文稿' in str(exc)
+            explicit_error=route.startswith(('/api/mcp/','/api/formatting/','/api/uploads','/api/library/')) or '附件' in str(exc) or '文稿' in str(exc)
             self.send_content(400, {"error": str(exc) if explicit_error else "请求参数无效；请检查问题、资料、候选协议和预算。"})
 
 

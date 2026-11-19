@@ -40,7 +40,9 @@ SQLite 数据库在第一次运行时自动创建，无需数据库密码或额�
 
 日常调研使用 `start.py ask` 或 `reproproof.agent.run_agent`：默认从 Europe PMC、arXiv、Crossref 和 OpenAlex 四个学术来源检索。配置 `BRAVE_SEARCH_API_KEY` 后，同一调研还会取得独立的网页线索；未配置时明确记录网页搜索未执行，学术 API 检索继续。网页摘要不进入论文正文 RAG，也不计入论文数。
 
-全文先尝试已审核的 PMC XML、arXiv HTML，并可回退到官方 arXiv PDF。OpenAlex 与可选 Unpaywall 提供 OA 候选；目前只自动处理能识别为 arXiv/PMC 的已审入口。其他候选、Google Scholar、出版社和西交 WebVPN/图书馆入口在报告与文库中供人工查看。学校登录、Cookie 转移和任意出版商全文抓取尚未实现。已合法取得的订阅 PDF 可通过现有私有附件流程交给 local/offline 处理。
+在网页的「文献库」输入关键词、DOI 或 arXiv 编号，点击「联网检索并入库」。工作台按专题保存题录，并尝试取得开放全文。一般调研的检索结果也可从「证据」加入文库。支持 PMC XML、arXiv HTML/PDF、ACL Anthology 和 PMLR 正式论文 PDF，以及候选位置中可识别的 Zenodo 公开 PDF 文件。下载后的原文须通过身份和内容检查。
+
+文库可筛选「待补全文」。使用条目中的开放版本、出版社或西安交大图书馆入口核对访问条件。取得 PDF 后，在原条目点「补入已取得的 PDF」，系统核对身份、保留笔记和专题归属，将全文存为本机私有资料。「下载 PDF 原文」返回保存的 PDF，其他可读格式提供全文文本。
 
 配置、常规命令、获取状态、测试与官方依据见 [资源检索使用说明](docs/RESOURCE_SEARCH.md)；论文来源与证据字段见 [文献来源](docs/LITERATURE_SOURCES.md)。
 

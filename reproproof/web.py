@@ -413,6 +413,11 @@ class WorkbenchServer(ThreadingHTTPServer):
             job["elapsed_seconds"] = (job.get("finished") or time.monotonic()) - job["started"]
             job.pop("started", None)
             job.pop("finished", None)
+        else:
+            with self.conversation.mem.db() as db:r=db.execute("SELECT id,chat,sid,status,progress FROM cm_task WHERE id=?",(job_id,)).fetchone()
+            if r:
+                status={"paused":"running","pause_requested":"running","cancel_requested":"running","partial":"completed","interrupted":"failed","cancelled":"failed"}.get(r["status"],r["status"])
+                return dict(id=r["id"],chat_id=r["chat"],session_id=r["sid"],status=status,task_status=r["status"],message=r["progress"])
         return job
 
 
@@ -834,7 +839,7 @@ class Handler(BaseHTTPRequestHandler):
                 if any(n not in known for n in mcp_servers):
                     raise ValueError("请选择已配置且启用的MCP服务器。")
             chat_id = value.get("chat_id")
-            if chat_id and not self.server.chat_store.get(chat_id):
+            if chat_id and not self.server.chat_store.exists(chat_id):
                 raise ValueError("会话不存在。")
             uploads=self.server.uploads.resolve(chat_id,value.get("upload_ids",[]))
             if len(value["sources"])+len(uploads)>12:raise ValueError("每轮最多选择 12 份材料。")

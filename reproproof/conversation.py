@@ -279,7 +279,7 @@ class Conversation:
                 action="research",
                 operation="continue" if opts.get("target") else "start",
                 target=opts.get("target"),
-                changes=[],
+                changes=opts.get("_study_changes",[]),
             )
         elif opts.get("edit"):
             decision = dict(
@@ -290,7 +290,7 @@ class Conversation:
         elif profile == "offline":
             decision = offline(q, tasks, before)
         else:
-            with self.meter(chat, rid, profile, "turn", 7, 22000) as m:
+            with self.meter(chat, rid, profile, "turn", 7, min(self.limit_tokens,self.window*2)) as m:
                 pack = self.mem.context(
                     chat, t["user_id"], q, m, self.summary_threshold, self.window - 3500
                 )

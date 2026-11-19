@@ -90,11 +90,17 @@ def submit(c, body):
     service._sources(req, c.server.out)
     if req["model_profile"] == "local":
         c.server.mark_private_chat(chat)
+    question=req["question"];changes=[]
+    if not sid:
+        if len(question)<=2000:changes.append(dict(op="add",kind="goal",quote=question))
+        for value in req["constraints"].values():
+            if isinstance(value,str) and value.strip() and len(value)<=2000:
+                question+="\n"+value;changes.append(dict(op="add",kind="constraint",quote=value))
     result = c.turn(
         dict(
             chat_id=chat,
             request_id=body["request_id"],
-            question=req["question"],
+            question=question,_study_changes=changes,
             provider=req["model_profile"],
             paper_refs=req["materials"],
             dataset=req.get("harness", {}).get("dataset"),

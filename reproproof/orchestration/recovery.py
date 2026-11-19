@@ -39,6 +39,7 @@ def resume(root, sid, revision, step, meter_factory=Meter):
             "Original package or dataset unavailable; create a new version"
         )
     meter = meter_factory(c["profile"], c["limits"])
+    meter.conversation_state=c.get("research_state",{})
     meter.limit.update({k:min(v,meter.limit[k]) for k,v in c["limits"].items()})
     snap = c["budget_at_start"]
     for p in sorted(

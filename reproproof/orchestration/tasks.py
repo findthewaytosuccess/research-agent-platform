@@ -322,6 +322,8 @@ def _execute(
             review,
         ]
     )
+    snapshot=getattr(meter,"conversation_state",{})
+    if snapshot:key=digest([key,snapshot])
     if cache.is_file():
         record = json.loads(cache.read_bytes())
         if record["input_sha256"] != key:
@@ -341,6 +343,7 @@ def _execute(
                 session=sid,
                 capability_version=cap["version"],
                 task_name=task["name"],
+                research_state=snapshot,
                 arguments=args,
                 goal=goal,
                 meta_sha256=meta["sha256"],
@@ -671,6 +674,7 @@ def _execute(
         task_id=task_id,
         input_sha256=key,
         method_ref=mref,
+        research_state_version=snapshot.get("state_version"),source_message=snapshot.get("source_message"),
         artifacts=artifacts,
         metrics=metrics,
         completion=dict(

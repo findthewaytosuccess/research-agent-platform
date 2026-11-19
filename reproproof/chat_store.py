@@ -194,6 +194,10 @@ class ChatStore:
             """).fetchall()
         return [dict(row) for row in rows]
 
+    def exists(self,chat_id):
+        chat_id=_identifier(chat_id,"chat_id")
+        with closing(self._connect()) as db:return db.execute("SELECT 1 FROM chats WHERE id=?",(chat_id,)).fetchone() is not None
+
     def get(self, chat_id):
         chat_id = _identifier(chat_id, "chat_id")
         with closing(self._connect()) as connection:

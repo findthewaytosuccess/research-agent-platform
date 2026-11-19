@@ -226,8 +226,8 @@ async function loadChat(id) {
   state.selectedManuscript = null; renderManuscriptSelector(); updateSelections();
   $('chat-title').textContent = chat.title || '研究记录'; closeSidebar(); renderMessages(); renderHistory(); restoreDraft(); $('composer-state').textContent = '根据证据回答，重要结论请核验。';
   try { localStorage.setItem('reproproof-current-chat', state.chatId); } catch (_) {}
-  const pending = [...state.messages].reverse().find(m => m.role === 'assistant' && m.job_id && !m.result && (!m.content || ['pending', 'running', 'queued'].includes(m.status)));
-  if(pending)watchTurn(id,pending.job_id);
+  const pending = [...state.messages].reverse().filter(m => m.role === 'assistant' && m.job_id && !m.result && (!m.content || ['pending', 'running', 'queued'].includes(m.status)));
+  for(const task of pending)watchTurn(id,task.job_id);
   showConversationState().catch(()=>{});
   scrollToBottom(true);
 }

@@ -94,6 +94,11 @@ def get(handler, route):
         if artifact:
             sid,step,name=artifact.groups()
             state=service.get_research(s.out,sid)
+            from urllib.parse import parse_qs,urlsplit
+            rev=parse_qs(urlsplit(handler.path).query).get('revision',[None])[0]
+            if rev:
+                if not re.fullmatch('rev-[a-f0-9]{12}',rev):raise ValueError('Invalid revision')
+                state=service.load(service._root(s.out,sid)/rev/'research_summary.json')
             if not any(a.get("folder")==step and a.get("status")=="observed" for a in state.get("harness",{}).get("actions",[])):
                 raise ValueError("Unknown experiment step")
             base=Path(state["report"]).parent/"experiment"/step

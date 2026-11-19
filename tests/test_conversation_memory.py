@@ -348,7 +348,9 @@ class TurnTests(unittest.TestCase):
                     job_id = job["job_id"]
                     c.mem.event(chat, job_id, "research.action", {"tool": "table.inspect", "artifact_ref": "rows@1"})
                     c.mem.event(chat, job_id, "research.action", {"tool": "table.inspect", "artifact_ref": "rows@1"})
+                    c.mem.event(chat, job_id, "research.inputs_opened", {"materials": ["library:example"]})
                     status = turn("当前研究进度？", command="status", target=job_id)
+                    self.assertIn("已打开 1 份", status["reply"])
                     self.assertEqual(status["observation_count"], 1)
                     self.assertIn("rows@1", status["reply"])
                     self.assertIn(req["question"], status["reply"])

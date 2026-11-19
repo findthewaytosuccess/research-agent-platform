@@ -716,11 +716,17 @@ class Conversation:
                 reply += f"可查阅已保存的版本 {snapshot['revision']}。"
             receipt["control_applied"] = False
         elif op == "status":
-            reply = msg.get(status, status) + "。" + snapshot["progress"]
+            progress = snapshot["progress"]
+            if snapshot["opened_materials"] and progress == "正在准备选定资料":
+                progress = "已返回选定资料的原文摘录，正在等待后台研究提交第一条工具观察"
+            reply = msg.get(status, status) + "。" + progress
             if status in {"running", "queued", "paused", "pause_requested", "cancel_requested"}:
-                reply += f"。本次目标：{snapshot['goal']}。使用条件 v{snapshot['state_version']}"
+                goal = snapshot["goal"].rstrip("。.!！？? ")
+                reply += f"。本次目标：{goal}。使用条件 v{snapshot['state_version']}"
                 if snapshot["material_count"]:
                     reply += f"，已选 {snapshot['material_count']} 份资料"
+                if snapshot["opened_materials"]:
+                    reply += f"，其中已打开 {len(snapshot['opened_materials'])} 份并返回原文摘录"
                 reply += f"。已登记 {snapshot['observation_count']} 条工具观察。"
                 if snapshot["latest"]:
                     latest = snapshot["latest"]
@@ -835,6 +841,7 @@ class Conversation:
             from .analyst.materials import resolve
             from .harness.reading import passages
             opened=[]
+            opened_refs = []
             for ref in cfg["materials"][:3]:
                 if not ref.startswith("library:"):continue
                 paper=resolve(ref,self.server.out,profile)
@@ -842,7 +849,10 @@ class Conversation:
                 if parts:
                     pos,body=parts[0]
                     opened.append(f'{paper["title"]}（{ref}，字符 {pos} 起）：“{body[:300]}”')
-            if opened:acknowledgement+="已打开以下资料，后续研究会登记对应证据。\n"+"\n".join(opened)
+                    opened_refs.append(ref)
+            if opened:
+                self.mem.event(chat, jid, "research.inputs_opened", {"materials": opened_refs})
+                acknowledgement += "已打开以下资料，后续研究会登记对应证据。\n" + "\n".join(opened)
         res = self.finish(
             t,
             "research",

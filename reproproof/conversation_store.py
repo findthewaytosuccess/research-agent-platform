@@ -236,9 +236,14 @@ class Memory:
                 (chat, job),
             ).fetchone()
             latest = db.execute("SELECT payload FROM cm_event WHERE seq=?", (evidence[1],)).fetchone()
+            opened = db.execute(
+                "SELECT payload FROM cm_event WHERE chat=? AND owner=? AND kind='research.inputs_opened' ORDER BY seq DESC LIMIT 1",
+                (chat, job),
+            ).fetchone()
         return dict(status=row["status"], revision=row["revision"], state_version=row["state_version"],
                     progress=row["progress"], goal=config.get("question", "")[:180],
                     material_count=len(config.get("materials") or []),
+                    opened_materials=json.loads(opened[0])["materials"] if opened else [],
                     observation_count=evidence[0], latest=json.loads(latest[0]) if latest else None)
 
     def tasks(self, chat):

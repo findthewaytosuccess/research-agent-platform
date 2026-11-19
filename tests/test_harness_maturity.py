@@ -187,6 +187,23 @@ class MaturityTests(unittest.TestCase):
             self.assertEqual(len(result["harness"]["actions"]), 1)
             self.assertEqual(result["status"], "partial")
 
+    def test_table_revision_compares_duplicate_row_values_and_pins_both_versions(self):
+        from reproproof.analyst.service import continue_research
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            data = root / "values.csv"
+            data.write_text("value\n1\n1\n2\n1\n", encoding="utf8")
+            dataset = Catalog(root).dataset(data)
+            first = start_research(dict(question="读取最初三行", mode="harness",
+                model_profile="local", corpus_mode="provided", harness={"dataset": dataset}),
+                root, meter=Meter("local", {}))
+            second = continue_research(root, first["session_id"], "读取最后两行，再与上一版对照",
+                                       meter=Meter("local", {}))
+            answer = second["findings"]["answer"]
+            self.assertIn("旧版选取 3 行，本版选取 2 行，其中 2 行取值相同", answer)
+            self.assertIn(first["harness"]["actions"][0]["ref"], answer)
+            self.assertIn(second["harness"]["actions"][0]["ref"], answer)
+
     def test_window_and_cumulative_budget_are_independent(self):
         # A larger cumulative allowance does not admit a single oversized envelope.
         m = Meter("local", {"total_tokens": 256000})

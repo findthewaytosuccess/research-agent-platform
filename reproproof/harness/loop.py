@@ -1,9 +1,11 @@
 """Observation-driven coordination over a workspace catalog and the existing research registry."""
 
 import asyncio
+from collections import Counter
 import hashlib
 import http.client
 import json
+import re
 import shutil
 import subprocess
 import time
@@ -102,6 +104,28 @@ def previous_evidence(reg,records,query):
             snippet,start=excerpt(json.dumps(value,ensure_ascii=False),query,850)
             hits.append(dict(step=r.get("step"),ref=r["ref"],snippet=snippet,offset=start))
     return hits
+
+def compare_saved_slice(previous, dataset, columns, current, registry):
+    version = previous["revision"]
+    prefix = f" 与上一版 {version} 对照："
+    if previous["request"].get("harness", {}).get("dataset") != dataset:
+        return prefix + "两版所用数据不同，无法直接比较行值。"
+    for earlier in reversed(previous.get("harness", {}).get("actions", [])):
+        if earlier.get("tool") != "table.inspect" or earlier.get("status") != "observed" or not earlier.get("ref"):
+            continue
+        if earlier.get("arguments", {}).get("columns") != columns:
+            continue
+        with registry.db() as db:
+            old = json.loads(registry.read(db, earlier["ref"]))
+        if not isinstance(old.get("selected"), list):
+            continue
+        # Compare whole row values including duplicate multiplicities, independent of ordering.
+        def frequencies(rows):
+            return Counter(json.dumps(row, sort_keys=True, ensure_ascii=False) for row in rows)
+        shared = sum((frequencies(current["selected"]) & frequencies(old["selected"])).values())
+        return prefix + f"旧版选取 {old['n']} 行，本版选取 {current['n']} 行，其中 {shared} 行取值相同。旧版来源 {earlier['ref']}。"
+    return prefix + "上一版未登记同一组列的行读取结果，当前版本提供首次可逐行核对的数据。"
+
 
 def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpoint=None):
     cat = Catalog(root)
@@ -257,6 +281,9 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                     index = [f"第{r['step']}步 {r['arguments']['count']}行 {r['ref']}" for r in records]
                     conclusion += "逐步记录：" + "；".join(index) + "。"
                 conclusion += f"最后一次选取 {observed['n']} 行：" + json.dumps(observed["selected"], ensure_ascii=False) + "。来源 " + records[-1]["ref"]
+                if previous and re.search(r"比较|对照|对比|compare", instruction or goal, re.I):
+                    conclusion += compare_saved_slice(previous, cfg.get("dataset"),
+                                                      records[-1]["arguments"]["columns"], observed, reg)
                 done=True
                 break
             else:

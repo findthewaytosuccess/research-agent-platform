@@ -8,6 +8,27 @@ from reproproof.research_runtime.store import Registry
 
 
 class ScientificProjectTests(unittest.TestCase):
+    def test_workbench_submit_controls_exist(self):
+        from html.parser import HTMLParser
+        import re
+
+        class Controls(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.ids = set()
+
+            def handle_starttag(self, tag, attrs):
+                ident = dict(attrs).get("id")
+                if ident:
+                    self.ids.add(ident)
+
+        page = (
+            Path(__file__).resolve().parents[1] / "reproproof/static/deep.html"
+        ).read_text(encoding="utf8")
+        controls = Controls()
+        controls.feed(page)
+        self.assertFalse(set(re.findall(r"\$\('([\w-]+)'\)", page)) - controls.ids)
+
     def test_rpc_completion_is_correlated_and_waits_for_settlement(self):
         from reproproof.orchestration.rpc_state import Lifecycle
 

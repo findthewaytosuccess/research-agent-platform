@@ -42,6 +42,12 @@ def validate_result(reg, db, r, t, refs, work, proposal):
     p = r["bindings"][tid]["parameters"]
     for reference in refs.values():
         reg.read(db, reference)
+    if h == "retrieval_ablation.v1":
+        from ..analyst.retrieval import evaluate_frozen
+        fields(proposal,"metrics",BAD)
+        expected=evaluate_frozen(*(parse(reg.read(db,refs[k])) for k in ("rankings","labels","protocol","corpus","queries")))
+        require(canonical(proposal["metrics"])==canonical(expected),BAD)
+        return {"metrics":expected,"status":"computed"}
     if h == "text_excerpt.v1":
         fields(proposal, "values", BAD)
         raw = reg.read(db, refs["text"])
@@ -187,7 +193,9 @@ def accept(reg, db, r, t, attempt, refs, ready):
     def emit(slot, name, obj, extra=()):
         outputs[slot] = put(slot, name, obj if isinstance(obj, bytes) else canonical(obj), extra)
 
-    if h == "text_excerpt.v1":
+    if h == "retrieval_ablation.v1":
+        emit("metrics","metrics.json",ready["metrics"])
+    elif h == "text_excerpt.v1":
         items = [
             evidence.register(reg, db, refs["text"], dict(type="text_span", **s))["evidence"]
             for s in p["spans"]

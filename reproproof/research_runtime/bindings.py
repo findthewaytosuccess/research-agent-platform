@@ -8,13 +8,14 @@ import platform
 from importlib import metadata
 import subprocess
 
-from .contracts import Fault, MIB, POLICY, canonical, fields, integer, require, sha
+from .contracts import Fault, MIB, POLICY, canonical, fields, integer, parse, require, sha
 from .evidence import locate
 from .store import validate_plan
 
 ROOT = Path(__file__).resolve().parents[2]
 # Input values name an external file (None) or a strictly typed upstream port.
 HANDLERS = {
+    "retrieval_ablation.v1": ("experiment_execution", {"rankings": None, "labels": None, "protocol": None, "corpus": None, "queries": None}, "", ("metrics",)),
     "text_excerpt.v1": ("evidence_review", {"text": None}, "spans", ("excerpts",)),
     "table_mean.v1": (
         "experiment_execution",
@@ -199,7 +200,10 @@ def validate(reg, db, b):
                     require(isinstance(p[k], str) and p[k].strip() and len(p[k]) <= n, code)
             if "data_kind" in p:
                 require(p["data_kind"] in ("test_fixture", "user_provided"), code)
-            if h == "text_excerpt.v1":
+            if h == "retrieval_ablation.v1":
+                from ..analyst.retrieval import evaluate_frozen
+                evaluate_frozen(*(parse(files[k]) for k in ("rankings","labels","protocol","corpus","queries")))
+            elif h == "text_excerpt.v1":
                 require(type(p["spans"]) is list and 1 <= len(p["spans"]) <= 8, code)
                 for span in p["spans"]:
                     fields(span, "char_start char_end", code)

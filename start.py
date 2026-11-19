@@ -36,6 +36,8 @@ def demo(output):
 def arguments():
     parser = argparse.ArgumentParser(description="ReproProof 通用计算科研工作台")
     cmds = parser.add_subparsers(dest="command", required=True)
+    from reproproof.analyst.entry import arguments as analyst_arguments
+    analyst_arguments(cmds)
     from reproproof.research_runtime.cli import add_commands
     add_commands(cmds)
     plan = cmds.add_parser("plan-task", help="生成待审核的研究任务依赖图",
@@ -193,7 +195,10 @@ def main():
     args = arguments()
     try:
         from reproproof.research_runtime.cli import OPTIONS, execute as workflow_command
-        if args.command in OPTIONS:
+        if args.command in ("research-deep","research-followup","research-result"):
+            from reproproof.analyst.entry import command
+            result,rc=command(args)
+        elif args.command in OPTIONS:
             result, rc = workflow_command(args)
         elif args.command == "plan-task":
             from reproproof.task_plan import plan_task

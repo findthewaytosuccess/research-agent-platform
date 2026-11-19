@@ -221,7 +221,7 @@ def local_chat_url(base):
     return parse.urlunsplit((parsed.scheme, parsed.netloc, "/v1/chat/completions", "", ""))
 
 
-def live_client(provider, *, max_tokens=1200, thinking=None, timeout_seconds=35, audit_path=None):
+def live_client(provider, *, max_tokens=1200, thinking=None, timeout_seconds=35, audit_path=None, temperature=None):
     if type(timeout_seconds) not in (int,float) or not 1<=timeout_seconds<=240:
         raise PlanError('model timeout must be in [1, 240] seconds')
     if type(max_tokens) is not int or not 128 <= max_tokens <= 8192:
@@ -257,6 +257,8 @@ def live_client(provider, *, max_tokens=1200, thinking=None, timeout_seconds=35,
         if not any(re.search(r'json',str(m.get('content','')),re.I) for m in messages):
             messages=[{'role':'system','content':'Return a valid JSON object.'},*messages]
         body={"model":model,"messages":messages,"response_format":{"type":"json_object"},"max_tokens":max_tokens}
+        if temperature is not None:
+            body["temperature"]=temperature
         if provider=='deepseek' and thinking is not None:body['thinking']={'type':'enabled' if thinking else 'disabled'}
         encoded=json.dumps(body,ensure_ascii=False).encode('utf-8')
         with lock:

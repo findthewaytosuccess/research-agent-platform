@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from reproproof.task_dag import finalize
 from reproproof.research_runtime.bindings import HANDLERS
+DEMO_HANDLERS = ("text_excerpt.v1","table_mean.v1","replay_table.v1","plot_table.v1","render_report.v1")
 from reproproof.research_runtime.contracts import unprotected
 
 FIXTURE_TEXT = "TEST FIXTURE — three synthetic measurements."
@@ -18,7 +19,8 @@ FIXTURE_TEXT = "TEST FIXTURE — three synthetic measurements."
 def fixture_plan():
     dependencies = [[], [], ["T2"], ["T3"], ["T1", "T2", "T3", "T4"]]
     tasks = []
-    for i, (name, (kind, _, __, slots)) in enumerate(HANDLERS.items(), 1):
+    for i, name in enumerate(DEMO_HANDLERS, 1):
+        kind, _, __, slots = HANDLERS[name]
         tasks.append(
             dict(
                 id=f"T{i}",
@@ -84,7 +86,7 @@ def fixture_binding(project, plan, text, csv, expected=4):
         limits=dict(max_concurrency=2, timeout_seconds=120, max_attempts=2),
         bindings=[
             dict(task_id=f"T{i+1}", handler=h, inputs=ins[i], parameters=params[i])
-            for i, h in enumerate(HANDLERS)
+            for i, h in enumerate(DEMO_HANDLERS)
         ],
     )
 

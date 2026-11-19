@@ -91,6 +91,9 @@ def execute(work, request):
     h = request["handler"]
     p = request["parameters"]
     refs = request["refs"]
+    if h == "retrieval_ablation.v1":
+        from ..analyst.retrieval import evaluate_frozen
+        return {"metrics":evaluate_frozen(*(parse((work/(k+".json")).read_bytes()) for k in ("rankings","labels","protocol","corpus","queries")))}
     if h == "text_excerpt.v1":
         raw = (work / "text.txt").read_bytes()
         return {"values": [locate(raw, dict(type="text_span", **s))[0] for s in p["spans"]]}

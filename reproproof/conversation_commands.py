@@ -49,6 +49,51 @@ def observation_query(text):
     )
 
 
+def recorded_answer(c, turn, question):
+    """When synthesis has no quota, deliver recorded findings for a read-only recap."""
+    if not re.search(r"总结|汇总|回顾|解释.{0,8}(?:当前|本次|这个)(?:研究|方法)|(?:当前|本次)方法.{0,6}解释|recap|summari[sz]e", question, re.I):
+        return None
+    if re.search(r"运行|执行|暂停|取消|恢复|启动|改为|换成|删除|生成|检索|上传|比较一下|再.{0,5}(?:计算|预测)|\b(?:run|rerun|re-run|cancel|pause|resume|start|change|update)\b", question, re.I):
+        return None
+    chat = turn["chat"]
+    deliveries = c.mem.recent_deliveries(chat)
+    if not deliveries:
+        return None
+    active = c.mem.state(chat)
+    paragraphs = []
+    gaps = [x["body"] for x in active["items"] if x["kind"] in ("open_item", "hypothesis")]
+    sources = []
+    for item in deliveries:
+        with c.mem.db() as db:
+            task = db.execute("SELECT sid,config FROM cm_task WHERE chat=? AND id=?", (chat, item["run"])).fetchone()
+            obs = db.execute("SELECT ref FROM cm_observation WHERE chat=? AND task=? ORDER BY step DESC LIMIT 1",
+                             (chat, item["run"])).fetchone()
+        revision = item["revision"]
+        if not task:
+            continue
+        label = revision or item["run"]
+        ref = obs[0] if obs else item["message"]
+        sources.append(ref)
+        goal = str(json.loads(task["config"]).get("question", ""))[:140]
+        paragraphs.append(f"研究目标：{goal}\n已交付（条件 v{item['state_version']}，版本 {label}）："
+                          f"{item['answer']}\n来源：{ref}")
+        if revision and re.fullmatch(r"rev-[a-f0-9]{12}", revision) and re.fullmatch(r"[a-f0-9]{32}", task["sid"]):
+            path = c.server.out / "deep-research" / task["sid"] / revision / "findings.json"
+            try:
+                finding = json.loads(path.read_bytes())
+            except (OSError, ValueError):
+                continue
+            if isinstance(finding, dict):
+                gaps.extend(row["text"] for row in finding.get("gaps") or []
+                            if isinstance(row, dict) and isinstance(row.get("text"), str))
+    if not paragraphs:
+        return None
+    unresolved = "；".join(dict.fromkeys(gaps))[:1000] if gaps else "当前记录未列出待解决事项。"
+    text = f"本轮模型额度不足，以下摘自本会话已交付的研究记录。待核对：{unresolved}\n\n" + "\n\n".join(paragraphs)
+    return c.finish(turn, "respond", text, dict(response_source="stored_research", sources=sources,
+                                                state_version=active["version"]))
+
+
 def exact_reply(c, t, q, before, tasks):
     if re.search(r"进展到哪|当前.{0,5}进度|目前.{0,5}进度", q) and not re.search(
         r"如何设计|功能|能否显示", q

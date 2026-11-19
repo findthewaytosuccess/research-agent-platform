@@ -385,6 +385,14 @@ class TurnTests(unittest.TestCase):
                     self.assertIn(stopped["revision"], stopped["reply"])
                     self.assertEqual(c.mem.recent_deliveries(chat)[0]["revision"], stopped["revision"])
                     other = srv.chat_store.create()["id"]
+                    with patch.object(c, "limit_tokens", 0):
+                        summary = c.turn(dict(chat_id=chat, request_id=uid(), provider="local",
+                                              question="总结已实际得到的结果和待核对事项"))
+                        self.assertEqual(summary["response_source"], "stored_research")
+                        self.assertIn(stopped["revision"], summary["reply"])
+                        mixed = c.turn(dict(chat_id=chat, request_id=uid(), provider="local",
+                                            question="总结后请取消当前实验"))
+                        self.assertNotIn("response_source", mixed)
                     self.assertEqual(c.mem.recent_deliveries(other), [])
                     self.assertIsNone(c.mem.run_progress(other, job_id))
                     self.assertEqual(c.mem.tasks(chat)[0]["state_version"], 1)

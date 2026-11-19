@@ -168,6 +168,11 @@ class Conversation:
                 try:
                     return self.decide(t, q, profile, opts)
                 except Exception as exc:
+                    if isinstance(exc, BudgetError) and not any(opts.get(k) for k in ("command", "edit", "_explicit_study")):
+                        from .conversation_commands import recorded_answer
+                        answer = recorded_answer(self, t, q)
+                        if answer is not None:
+                            return answer
                     note = "本轮未能完成。" + (
                         str(exc)[:240]
                         if isinstance(exc, (ValueError, KeyError))

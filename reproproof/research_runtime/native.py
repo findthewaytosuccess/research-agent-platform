@@ -91,6 +91,9 @@ def execute(work, request):
     h = request["handler"]
     p = request["parameters"]
     refs = request["refs"]
+    if h == "forecast_score.v1":
+        from ..harness.runtime import replay
+        return {"metrics":replay((work/"table.csv").read_bytes(),parse((work/"protocol.json").read_bytes()),parse((work/"forecasts.json").read_bytes()))}
     if h == "retrieval_ablation.v1":
         from ..analyst.retrieval import evaluate_frozen
         return {"metrics":evaluate_frozen(*(parse((work/(k+".json")).read_bytes()) for k in ("rankings","labels","protocol","corpus","queries")))}

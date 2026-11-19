@@ -47,6 +47,9 @@ def configured(value, root):
             private = private or any(
                 not v.get("public") for v in lib.list(collection=value["corpus_ref"].partition(":")[2])
             )
+    if isinstance(value.get("harness"),dict) and value["harness"].get("dataset"):
+        from ..harness.catalog import Catalog
+        private = private or not Catalog(root).datasets().get(value["harness"]["dataset"],{}).get("public")
     public_service = bool(os.getenv("DEEPSEEK_API_KEY") or os.getenv("DEEPSEEK_APIKEY"))
     return {**value, "model_profile": "deepseek" if public_service and not private else "local"}
 
@@ -64,6 +67,7 @@ def request(value):
         "corpus_mode",
         "budget",
         "pilot_dataset",
+        "harness",
     }
     if not isinstance(value, dict) or set(value) - keys:
         raise ValueError("Unknown ResearchRequest fields")
@@ -87,7 +91,7 @@ def request(value):
     ):
         raise ValueError("Invalid research question")
     if (
-        req["mode"] not in ("research", "research_and_pilot")
+        req["mode"] not in ("research", "research_and_pilot", "harness")
         or req["corpus_mode"] not in ("provided", "online", "hybrid")
         or req["model_profile"] not in ("local", "deepseek")
     ):
@@ -98,7 +102,15 @@ def request(value):
         or not all(isinstance(x, str) and 0 < len(x) < 1000 for x in req["materials"])
     ):
         raise ValueError("Invalid materials")
-    if req["corpus_mode"] == "provided" and not (req["materials"] or req.get("corpus_ref")):
+    cfg = req.get("harness", {})
+    if not isinstance(cfg, dict) or set(cfg)-{"tools","skills","servers","dataset","adaptive_rerank"}:
+        raise ValueError("Invalid research capabilities configuration")
+    for key in ("tools","skills","servers"):
+        if not isinstance(cfg.get(key,[]),list) or len(cfg.get(key,[]))>20 or any(not isinstance(v,str) for v in cfg.get(key,[])):
+            raise ValueError("Invalid capability selection")
+    if type(cfg.get("adaptive_rerank",False)) is not bool:
+        raise ValueError("Invalid adaptive rerank selection")
+    if req["corpus_mode"] == "provided" and req["mode"] != "harness" and not (req["materials"] or req.get("corpus_ref")):
         raise ValueError("Select materials or a library collection")
     if (
         not isinstance(req["constraints"], dict)
@@ -266,6 +278,11 @@ def _render(state):
         if result.get("figure"):
             lines += ["", "![检索策略对照](pilot/retrieval.png)"]
         lines += ["", "### 试验前的文献判断", state["findings"].get("literature_only_answer", "")]
+    if state.get("harness"):
+        lines.extend(["", "## 研究工具与实际观察", ""])
+        for r in state["harness"]["actions"]:
+            lines.append("- " + r["tool"] + " · " + r["status"] + " · " + str(r.get("summary") or r.get("reason","")))
+        lines.extend(["","[逐步实验记录](experiment/trace.json)"])
     lines += ["", "## 材料", ""]
     for c in state["papers"].values():
         lines.append("- " + c["title"] + " · " + c["access_level"] + " " + (c.get("url") or "本地资料"))
@@ -340,6 +357,14 @@ def _execute(req, root, sid, previous=None, instruction="", selected=None, progr
     if previous:
         for v in load(folder / old["revision"] / "corpus.json"):
             add_docs(pool, [v])
+
+    if req["mode"] == "harness":
+        from ..harness.loop import execute
+        execute(req,root,s,dest,reg,pool,meter,action,previous)
+        s["report"]=str(dest/"research_report.md")
+        project(s)
+        save(dest/"progress.json", s["actions"])
+        return _publish(s,folder,dest,reg,pool)
 
     def read_one(paper, focus, extend=False):
         oldcard = s["papers"].get(paper["id"]) if extend else old.get("papers", {}).get(paper["id"])
@@ -610,7 +635,7 @@ def _execute(req, root, sid, previous=None, instruction="", selected=None, progr
             )
             if ready == "ready" and req["mode"] == "research_and_pilot":
                 s["pilot"] = pilot.run(
-                    req["pilot_dataset"], dest / "pilot", reg, meter, req["budget"]["pilot_queries"]
+                    req["pilot_dataset"], dest / "pilot", reg, meter, req["budget"]["pilot_queries"], **({"adaptive": True} if req.get("harness",{}).get("adaptive_rerank") else {})
                 )
                 chosen["pilot_update"] = s["pilot"]["update"]
                 if chosen["pilot_update"]["priority"] == "lower":
@@ -740,6 +765,8 @@ def _publish(s, folder, dest, reg, pool):
         ),
     ):
         deps = [artifacts.get(k, k) for k in upstream]
+        if file == "research_report.md" and s.get("harness"):
+            deps.extend(r["ref"] for r in s["harness"]["actions"] if r.get("ref"))
         if file == "research_report.md" and s.get("pilot"):
             deps.extend(s["pilot"][k] for k in ("metrics_ref", "figure_ref") if s["pilot"].get(k))
         artifacts[file] = reg.register(dest / file, "analyst-" + file.replace(".", "-"), deps=deps)["record"][
@@ -796,6 +823,7 @@ def continue_research(
     with closing(sqlite3.connect(folder / "revision-lock.sqlite", timeout=0.2)) as db:
         db.execute("BEGIN IMMEDIATE")
         old = get_research(root, sid)
+        (folder/"pause.request").unlink(missing_ok=True)
         req = copy.deepcopy(old["request"])
         req["materials"] = list(dict.fromkeys([*req["materials"], *new_materials]))
         if selected and selected not in {h["id"] for h in old["hypotheses"].get("retained", [])}:
@@ -804,7 +832,7 @@ def continue_research(
             req["budget"] = {**req["budget"], **budget}
         if scope:
             req["scope"] = {**req["scope"], **scope}
-        req["mode"] = mode or "research"
+        req["mode"] = mode or ("harness" if req["mode"] == "harness" else "research")
         if instruction:
             req["constraints"]["followup"] = instruction[:1600]
         return _execute(request(req), root, sid, old, instruction, selected, progress, meter)
@@ -835,6 +863,10 @@ def export_research(root, sid):
             archive.write(folder / "session.json", "session.json")
         if (folder / "relations.csv").exists():
             archive.write(folder / "relations.csv", "relations.csv")
+        if state.get("harness"):
+            for path in sorted((folder/"experiment").rglob("*")):
+                if path.is_file() and path.resolve().is_relative_to(folder):
+                    archive.write(path,path.relative_to(folder).as_posix())
         if state["pilot"]:
             for name in ("protocol.json", "paired.csv", "metrics.json", "receipt.json", "rankings.json"):
                 archive.write(folder / "pilot" / name, "pilot/" + name)

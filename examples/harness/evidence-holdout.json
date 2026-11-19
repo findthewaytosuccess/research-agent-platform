@@ -1,0 +1,9 @@
+{
+  "budget":{"model_calls":30,"total_tokens":180000,"wall_time_seconds":360,"papers_to_read":10,"search_requests":6},
+  "sources":[
+    {"arxiv":"1412.6980","name":"the Adam optimization paper","facts":[["default stepsize alpha for the tested machine learning problems",0.001,"P2:L4"],["default exponential decay beta2",0.999,"P2:L5"],["the logistic-regression MNIST minibatch size",128,"P5:L46"]]},
+    {"arxiv":"1704.04861","name":"the original MobileNets paper","facts":[["network depth counting depthwise and pointwise convolutions separately",28,"P3:L117"],["percentage of computation time spent in 1x1 convolutions according to the authors",95,"P4:L25"],["millions of multiply-adds for the 1.0 MobileNet-224 variant",569,"P5:L62"]]},
+    {"arxiv":"2111.06377","name":"Masked Autoencoders Are Scalable Vision Learners (MAE)","facts":[["default decoder width in the Table 1 ablation",512,"P5:L44"],["default pretraining epochs in the Table 1 ablation",800,"P5:L45"],["default decoder depth in blocks in the Table 1 ablation",8,"P5:L44"]]},
+    {"arxiv":"1907.11692","name":"the RoBERTa paper","facts":[["the Adam beta2 chosen for stability with large batch sizes",0.98,"P3:L8"],["number of V100 GPUs used to train for approximately one day",1024,"P7:L18"],["gigabytes of memory per V100 in their training infrastructure",32,"P3:L17"]]}
+  ]
+}

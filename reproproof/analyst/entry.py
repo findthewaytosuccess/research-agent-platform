@@ -14,7 +14,8 @@ def arguments(commands):
     start.add_argument("--material", action="append", default=[])
     start.add_argument("--corpus")
     start.add_argument("--dataset")
-    start.add_argument("--mode", choices=("research", "research_and_pilot"), default="research")
+    start.add_argument("--mode", choices=("research", "research_and_pilot","harness"), default="research")
+    start.add_argument("--input-table", help="Registered CSV ID")
     start.add_argument("--corpus-mode", choices=("provided", "online", "hybrid"))
     follow = commands.add_parser("research-followup")
     follow.add_argument("--session", required=True)
@@ -22,7 +23,7 @@ def arguments(commands):
     follow.add_argument("--material", action="append", default=[])
     follow.add_argument("--select")
     follow.add_argument("--budget", type=json.loads)
-    follow.add_argument("--mode", choices=("research", "research_and_pilot"), default="research")
+    follow.add_argument("--mode", choices=("research", "research_and_pilot","harness"))
     follow.add_argument("--scope", type=json.loads)
     result = commands.add_parser("research-result")
     result.add_argument("--session", required=True)
@@ -46,6 +47,7 @@ def command(a):
                 corpus_mode=a.corpus_mode or ("provided" if a.material or a.corpus else "online"),
                 mode=a.mode,
                 pilot_dataset=a.dataset,
+                harness={"dataset":a.input_table} if a.input_table else {},
             )
         )
         r = service.start_research(req, a.out)
@@ -88,6 +90,17 @@ def get(handler, route):
             ]
             dataset = s.out / "benchmarks/scifact"
             return handler.send_content(200, dict(papers=refs, has_pilot=(dataset / "qrels.json").is_file()))
+        artifact = re.fullmatch(r"/api/deep/([a-f0-9]{32})/experiment/(step-\d{2,3})/(comparison\.pdf|comparison\.png|comparison\.svg|predictions\.csv|observations\.csv|metrics\.csv|predict\.py|observation\.json|protocol\.json|verification\.json)",route)
+        if artifact:
+            sid,step,name=artifact.groups()
+            state=service.get_research(s.out,sid)
+            if not any(a.get("folder")==step and a.get("status")=="observed" for a in state.get("harness",{}).get("actions",[])):
+                raise ValueError("Unknown experiment step")
+            base=Path(state["report"]).parent/"experiment"/step
+            path=(base/"runtime"/name if name=="verification.json" else base/name).resolve(strict=True)
+            if not path.is_relative_to(base.resolve()):raise ValueError("Invalid experiment artifact")
+            kinds={".pdf":"application/pdf",".png":"image/png",".svg":"image/svg+xml",".csv":"text/csv; charset=utf-8",".py":"text/plain; charset=utf-8",".json":"application/json; charset=utf-8"}
+            return handler.send_content(200,path.read_bytes(),kinds[path.suffix])
         match = re.fullmatch(r"/api/deep/([a-f0-9]{32})/(state|export|figure)", route)
         if not match:
             raise ValueError("Unknown session URL")
@@ -129,7 +142,7 @@ def post(handler, value):
         req = dict(value["request"])
         if "pilot_dataset" in req:
             raise ValueError("界面只使用已登记实验数据")
-        if req.get("mode") == "research_and_pilot" and (s.out / "benchmarks/scifact/qrels.json").exists():
+        if req.get("mode") in {"research_and_pilot","harness"} and (s.out / "benchmarks/scifact/qrels.json").exists():
             req["pilot_dataset"] = str(s.out / "benchmarks/scifact")
         req = service.request(service.configured(req, s.out))
         refs = req["materials"]

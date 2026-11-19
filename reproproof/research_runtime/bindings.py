@@ -15,6 +15,7 @@ from .store import validate_plan
 ROOT = Path(__file__).resolve().parents[2]
 # Input values name an external file (None) or a strictly typed upstream port.
 HANDLERS = {
+    "forecast_score.v1": ("experiment_execution", {"table": None, "protocol": None, "forecasts": None}, "", ("metrics",)),
     "retrieval_ablation.v1": ("experiment_execution", {"rankings": None, "labels": None, "protocol": None, "corpus": None, "queries": None}, "", ("metrics",)),
     "text_excerpt.v1": ("evidence_review", {"text": None}, "spans", ("excerpts",)),
     "table_mean.v1": (
@@ -200,6 +201,9 @@ def validate(reg, db, b):
                     require(isinstance(p[k], str) and p[k].strip() and len(p[k]) <= n, code)
             if "data_kind" in p:
                 require(p["data_kind"] in ("test_fixture", "user_provided"), code)
+            if h == "forecast_score.v1":
+                from ..harness.runtime import replay
+                replay(files["table"],parse(files["protocol"]),parse(files["forecasts"]))
             if h == "retrieval_ablation.v1":
                 from ..analyst.retrieval import evaluate_frozen
                 evaluate_frozen(*(parse(files[k]) for k in ("rankings","labels","protocol","corpus","queries")))

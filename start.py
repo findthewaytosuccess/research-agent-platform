@@ -38,6 +38,9 @@ def arguments():
     cmds = parser.add_subparsers(dest="command", required=True)
     from reproproof.analyst.entry import arguments as analyst_arguments
     analyst_arguments(cmds)
+    capabilities = cmds.add_parser("research-capabilities", help="管理研究技能、数据和实验插件")
+    capabilities.add_argument("--out", type=Path, default=Path("runs"))
+    capabilities.add_argument("--request", type=Path, help="JSON management request; omit to list")
     from reproproof.research_runtime.cli import add_commands
     add_commands(cmds)
     plan = cmds.add_parser("plan-task", help="生成待审核的研究任务依赖图",
@@ -195,6 +198,10 @@ def main():
     args = arguments()
     try:
         from reproproof.research_runtime.cli import OPTIONS, execute as workflow_command
+        if args.command == "research-capabilities":
+            from reproproof.harness.manage import manage
+            print(json.dumps(manage(args.out,json.loads(args.request.read_bytes()) if args.request else {}),ensure_ascii=False,indent=2))
+            return 0
         if args.command in ("research-deep","research-followup","research-result"):
             from reproproof.analyst.entry import command
             result,rc=command(args)

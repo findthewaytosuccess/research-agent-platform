@@ -66,7 +66,22 @@ def metrics(ranking, positive):
     return dict(recall10=len(hits) / len(positive), mrr10=1 / hits[0] if hits else 0.0, ndcg10=dcg / ideal)
 
 
-def rank_queries(corpus, queries, meter, checkpoint=None):
+def rerank(candidates, docs, snips, query, first, meter, adaptive=False):
+    agreement = len(set(first[:10]) & set(candidates[:10]))
+    count, chars = (50, 260) if not adaptive else ((16, 160) if agreement >= 7 else (28, 210))
+    visible = candidates[:count]
+    pool = [{"id": d, "title": docs[d]["title"][:140], "snippet": snips[d][:chars]} for d in visible]
+    order = meter.call(
+        "rerank", 'Select and order the most relevant up to 10 unique IDs from these candidates for this query. Return {"promote":[string IDs]}. Remaining candidates keep RRF order. Do not answer the scientific question.',
+        {"query": query, "candidates": pool}, 450
+    )["promote"]
+    if (not isinstance(order, list) or not 1 <= len(order) <= min(10, len(visible))
+            or any(type(k) is not str or k not in visible for k in order) or len(set(order)) != len(order)):
+        raise ValueError("invalid_ranking")
+    return order + [d for d in candidates if d not in order], [len(p["snippet"]) for p in pool]
+
+
+def rank_queries(corpus, queries, meter, checkpoint=None, *, adaptive=False):
     index = BM25(corpus)
     rows = []
     for q in queries:
@@ -96,25 +111,9 @@ def rank_queries(corpus, queries, meter, checkpoint=None):
                 snips.update(extra)
             candidates = fuse(ranks)
             row.update(V1=candidates, retrievals=len(ranks))
-            pool = [
-                {"id": d, "title": index.docs[d]["title"][:140], "snippet": snips[d][:260]}
-                for d in candidates
-            ]
-            row["snippet_chars"] = [len(v["snippet"]) for v in pool]
-            order = meter.call(
-                "rerank",
-                'Select and order the most relevant up to 10 unique IDs from these candidates for this query. Return {"promote":[string IDs]}. Remaining candidates keep RRF order. Do not answer the scientific question.',
-                {"query": q["question"], "candidates": pool},
-                450,
-            )["promote"]
-            if (
-                not isinstance(order, list)
-                or not 1 <= len(order) <= min(10, len(candidates))
-                or any(type(x) is not str or x not in candidates for x in order)
-                or len(order) != len(set(order))
-            ):
-                raise ValueError("invalid_ranking")
-            row["V2"] = order + [d for d in candidates if d not in order]
+            row["V2"], row["snippet_chars"] = rerank(
+                candidates, index.docs, snips, q["question"], first, meter, adaptive
+            )
         except (ValueError, KeyError, TypeError, OSError) as e:
             row["error"] = type(e).__name__
         row.update(

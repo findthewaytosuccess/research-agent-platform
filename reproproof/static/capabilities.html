@@ -1,0 +1,20 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>研究能力 · ReproProof</title><style>
+*{box-sizing:border-box}body{font:16px/1.55 "Segoe UI","Microsoft YaHei",sans-serif;color:#182b23;background:#f5f7f5;margin:0}main{max-width:960px;margin:auto;padding:32px 20px}a{color:#165541}header{display:flex;align-items:center;justify-content:space-between}h1{font-size:28px}h2{font-size:19px}section,details{background:white;padding:18px 22px;border:1px solid #d5dfd8;border-radius:10px;margin:14px 0}button{background:#155840;color:white;border:none;border-radius:7px;padding:9px 14px;cursor:pointer}input,textarea,select{font:inherit;padding:7px;max-width:100%;border:1px solid #acbeb3;border-radius:5px}input[type=text],textarea,select{width:100%;margin:4px 0 9px}label{display:block}pre{white-space:pre-wrap;overflow-wrap:anywhere}summary{cursor:pointer}#status{color:#684a1d}</style>
+<main><header><h1>研究能力</h1><a href="/deep-research">进入深度研究 →</a></header><p id="status" role="status"></p>
+<section><h2>已安装的能力包</h2><div id="packages"></div><label>可信本地插件目录或 SKILL.md 的完整路径<input id="path" type="text"></label><button id="install">导入并启用</button></section>
+<section><h2>实验数据</h2><div id="datasets"></div><label>本机 CSV 路径<input id="csv" type="text"></label><label><input type="checkbox" id="public"> 该表可供远程模型研究使用</label><button id="addData">登记数据</button></section>
+<section><h2>工具与技能</h2><label>查看接口<select id="tool"></select></label><button id="describe">查看用途与输入</button><pre id="schema"></pre></section>
+<details><summary>MCP 连接</summary><p>使用工作台现有配置。参与研究的工具须已允许自动调用。</p><label>工作区 MCP 配置 JSON<textarea id="mcp" rows="7"></textarea></label><button id="readMcp">读取配置</button> <button id="saveMcp">保存配置</button> <button id="demoMcp">登记本机示例服务</button></details>
+<details><summary>封装已有分析脚本</summary><p>脚本需提供 analyze(arguments, rows) 函数。封装后先用所填样例运行，运行成功才启用。</p><label>Python 文件路径<input id="script" type="text"></label><label>包 ID<input id="pkg" type="text"></label><label>用途<input id="desc" type="text"></label><label>输入、输出 schema 与样例<textarea id="spec" rows="7">{"input_schema":{"type":"object","properties":{}},"output_schema":{"type":"object"},"sample":{"arguments":{},"rows":[]}}</textarea></label><button id="wrap">运行样例并封装</button></details></main>
+<script>
+const by=id=>document.getElementById(id),status=by('status');
+async function api(url,body){const r=await fetch(url,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});const v=await r.json();if(!r.ok)throw Error(v.error||r.status);return v}
+const manage=body=>api('/api/research-capabilities',body);
+const act=(id,fn)=>by(id).onclick=async()=>{try{const v=await fn();status.textContent=v?'已完成 · '+(v.id||v.status||'配置已更新'):'';await load()}catch(e){status.textContent=e.message}};
+async function load(){const v=await manage();by('packages').replaceChildren();for(const p of v.packages){const item=document.createElement('p');item.textContent=p.manifest.name+' · '+p.manifest.version+' ';const b=document.createElement('button');b.textContent=p.enabled?'停用':'启用';b.onclick=async()=>{await manage({op:'enable',id:p.id,enabled:!p.enabled});await load()};item.append(b);by('packages').append(item)}by('datasets').textContent=Object.values(v.datasets).map(d=>d.name+'（'+d.count+' 行）').join('、');by('tool').replaceChildren(...v.entries.map(x=>new Option(x.id+' · '+x.description,x.id)))}
+act('install',()=>manage({op:'install',path:by('path').value}));act('addData',()=>manage({op:'dataset',path:by('csv').value,public:by('public').checked}));
+act('describe',async()=>{by('schema').textContent=JSON.stringify(await manage({op:'describe',id:by('tool').value}),null,2)});
+act('readMcp',async()=>{by('mcp').value=JSON.stringify((await api('/api/mcp')).config,null,2)});
+act('saveMcp',()=>api('/api/mcp/config',{config:JSON.parse(by('mcp').value)}));act('demoMcp',()=>api('/api/mcp/demo',{}));act('wrap',()=>manage({op:'wrap',path:by('script').value,name:by('pkg').value,description:by('desc').value,...JSON.parse(by('spec').value)}));load().catch(e=>status.textContent=e.message)
+</script></html>

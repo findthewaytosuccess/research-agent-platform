@@ -64,7 +64,7 @@ def preflight(dataset, remote):
     inputs(dataset, remote)
 
 
-def run(dataset, folder, reg, meter, pilot_limit):
+def run(dataset, folder, reg, meter, pilot_limit, *, adaptive=False):
     data = _snapshot(dataset, meter.profile == "deepseek")
     corpus, all_queries = _ranking_inputs(data)
     queries = all_queries[:pilot_limit]
@@ -82,11 +82,12 @@ def run(dataset, folder, reg, meter, pilot_limit):
         rrf_k=60,
         candidate_count=50,
         snippet_chars=260,
+        adaptive_rerank=adaptive,
         primary="macro ndcg10 V2 minus V1",
         missing="zero per failed arm/query",
     )
     save(folder / "protocol.json", spec)
-    rankings = rank_queries(corpus, queries, meter, lambda rows: save(folder / "rankings.partial.json", rows))
+    rankings = rank_queries(corpus, queries, meter, lambda rows: save(folder / "rankings.partial.json", rows), adaptive=adaptive)
     from .presentation import cost_rows
     import shutil
 

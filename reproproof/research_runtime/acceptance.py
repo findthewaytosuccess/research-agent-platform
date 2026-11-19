@@ -42,6 +42,12 @@ def validate_result(reg, db, r, t, refs, work, proposal):
     p = r["bindings"][tid]["parameters"]
     for reference in refs.values():
         reg.read(db, reference)
+    if h == "forecast_score.v1":
+        from ..harness.runtime import replay
+        fields(proposal,"metrics",BAD)
+        expected=replay(reg.read(db,refs["table"]),parse(reg.read(db,refs["protocol"])),parse(reg.read(db,refs["forecasts"])))
+        require(canonical(proposal["metrics"])==canonical(expected),BAD)
+        return {"metrics":expected,"status":"computed"}
     if h == "retrieval_ablation.v1":
         from ..analyst.retrieval import evaluate_frozen
         fields(proposal,"metrics",BAD)
@@ -193,7 +199,7 @@ def accept(reg, db, r, t, attempt, refs, ready):
     def emit(slot, name, obj, extra=()):
         outputs[slot] = put(slot, name, obj if isinstance(obj, bytes) else canonical(obj), extra)
 
-    if h == "retrieval_ablation.v1":
+    if h in {"retrieval_ablation.v1","forecast_score.v1"}:
         emit("metrics","metrics.json",ready["metrics"])
     elif h == "text_excerpt.v1":
         items = [

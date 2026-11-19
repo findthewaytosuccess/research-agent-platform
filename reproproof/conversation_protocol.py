@@ -3,6 +3,36 @@
 import re
 
 
+def table_slice(request):
+    """Only bind one explicit, positive first/last row selection in the current turn."""
+    import re
+
+    pattern = r"(最初|开头|最前|前|末尾|最后|末|后)\s*([0-9]{1,2}|[一二两三四五六七八九十]+)\s*行"
+    hits = list(re.finditer(pattern, request))
+    if len(hits) != 1 or re.search(
+        r"不要(?:再|读取|选择|看)*.{0,3}" + pattern, request
+    ):
+        return {}
+    end, raw = hits[0].groups()
+    digit = {v: i for i, v in enumerate("零一二三四五六七八九")}
+    digit["两"] = 2
+    if raw.isdigit():
+        n = int(raw)
+    elif "十" in raw:
+        a, b = raw.split("十", 1)
+        n = digit.get(a, 1) * 10 + digit.get(b, 0)
+    else:
+        n = digit.get(raw, 0)
+    return (
+        {
+            "end": "first" if end in ("最初", "开头", "最前", "前") else "last",
+            "count": n,
+        }
+        if 1 <= n <= 60
+        else {}
+    )
+
+
 def settings(state):
     fractions = set()
     metrics = set()

@@ -201,6 +201,66 @@ class MemoryTests(unittest.TestCase):
         with self.assertRaises(BudgetError):
             research.external(77)
 
+    def test_current_row_selection_is_bound_without_reusing_previous_request(self):
+        from reproproof.conversation_protocol import table_slice
+
+        self.assertEqual(
+            table_slice("继续上一轮研究，这一版实际读取最初三行"),
+            {"end": "first", "count": 3},
+        )
+        self.assertEqual(table_slice("读取末尾十二行"), {"end": "last", "count": 12})
+        self.assertFalse(table_slice("分别比较前三行与最后两行"))
+
+    def test_tool_receives_current_row_range_when_model_repeats_old_arguments(self):
+        from reproproof.analyst.service import start_research
+        from reproproof.analyst.model import Meter
+        from reproproof.harness.catalog import Catalog
+
+        data = self.path / "numbers.csv"
+        data.write_text("year,value\n1,10\n2,15\n3,20\n4,25\n", encoding="utf8")
+        key = Catalog(self.path).dataset(data)
+        m = Meter("local", {})
+        plans = iter(
+            [
+                {"action": "use", "id": "table.inspect"},
+                {"action": "finish", "conclusion": "前两行"},
+            ]
+        )
+
+        def reply(role, *args):
+            if role == "next_action":
+                return next(plans)
+            if role == "bind_arguments":
+                return {
+                    "arguments": {
+                        "end": "last",
+                        "count": 3,
+                        "columns": ["year", "value"],
+                    }
+                }
+            return {"complete": True, "answer": "前两行"}
+
+        m.call = reply
+        r = start_research(
+            dict(
+                question="请实际读取最初两行",
+                mode="harness",
+                corpus_mode="provided",
+                model_profile="local",
+                harness={"dataset": key},
+                conversation_state={
+                    "items": [],
+                    "state_version": 1,
+                    "source_message": uid(),
+                },
+            ),
+            self.path,
+            meter=m,
+        )
+        self.assertEqual(r["status"], "completed")
+        found = read_result(self.path, r["session_id"], r["revision"], 1, "selected")
+        self.assertEqual([v["value"] for v in found["value"]], ["10", "15"])
+
     def test_protocol_state(self):
         with self.assertRaises(ValueError):
             settings(

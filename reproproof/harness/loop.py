@@ -324,6 +324,9 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None):
                 )["arguments"]
             from jsonschema import Draft202012Validator
 
+            if key=="table.inspect" and snapshot:
+                from ..conversation_protocol import table_slice
+                args={**args,**table_slice(instruction or goal)}
             attempt = work / f"step-{step:02d}"
             attempt.mkdir()
             save(

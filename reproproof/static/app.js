@@ -516,6 +516,14 @@ function renderLibrary() {
       const download = el('a', '', pdf ? '下载 PDF 原文' : '下载全文文本');
       download.href = '/api/library/fulltext/' + encodeURIComponent(paper.id);
       download.download = ''; actions.append(download);
+      if (!pdf && paper.public && paper.acquisition?.verified_format === 'html') {
+        const source = /^https:\/\/arxiv\.org\/html\/((?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z]{2})?\/\d{7})(?:v\d+)?)$/i.exec(paper.acquired_url || '');
+        if (source) {
+          const official = el('a', '', '打开 arXiv 官方 PDF');
+          official.href = 'https://arxiv.org/pdf/' + source[1];
+          official.target = '_blank'; official.rel = 'noopener noreferrer'; actions.append(official);
+        }
+      }
     }
     const href = safeLink(paper.url);
     if (href) { const source = el('a', '', '原始来源'); source.href = href; source.target = '_blank'; source.rel = 'noopener noreferrer'; source.append(icon('external')); actions.append(source); }

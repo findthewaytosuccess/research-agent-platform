@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import http.client
 import ipaddress
 import json
 import os
@@ -281,7 +282,8 @@ def _live_client(provider, *, max_tokens=1200, thinking=None, timeout_seconds=35
                         raise ModelCallError("provider context limit reached","context_overflow") from None
                 raise ModelCallError(f'provider returned HTTP {exc.code}; no offline fallback ran',
                     'rate_limit' if exc.code==429 else 'authentication' if exc.code in (401,403) else 'provider_http') from None
-            except (error.URLError,OSError):raise ModelCallError('provider connection failed; no offline fallback ran','transport') from None
+            except (error.URLError, OSError, http.client.IncompleteRead):
+                raise ModelCallError('provider connection failed or returned a partial HTTP body','transport') from None
             if len(payload)>MAX_RESPONSE_BYTES:raise ModelCallError('provider response exceeded the byte limit','response_limit')
             try:
                 decoded=json.loads(payload);choice=decoded['choices'][0];content=choice['message']['content']

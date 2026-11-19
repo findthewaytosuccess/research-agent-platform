@@ -1,6 +1,8 @@
 """Compare the original answer view with a blinded, event-complete review of the same runs."""
 
 import argparse
+import csv
+from contextlib import closing
 from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
@@ -18,6 +20,45 @@ RUBRIC = "Judge whether the responses directly address the user's actual intent 
 
 def read(path):
     return json.loads(path.read_bytes())
+
+
+def previous_row_audit(work, turns):
+    """Independently verify L06's earlier run, frozen row and registered artifact."""
+    from reproproof.conversation_evidence import read_result
+
+    with (work.parent.parent / "nile.csv").open(encoding="utf-8-sig", newline="") as source:
+        expected = list(csv.DictReader(source))[-3]
+    jobs = {}
+    with closing(sqlite3.connect(work / "chat-history.sqlite")) as db:
+        for turn in turns:
+            chat = turn["chat"]
+            if turn["job"]:
+                jobs.setdefault(chat, []).append(turn["job"])
+            evidence = turn["receipt"].get("evidence", {})
+            if evidence.get("field") != "selected" or evidence.get("row") != 1 or evidence.get("step") != 1:
+                continue
+            recent = jobs.get(chat, [])[-2:]
+            if len(recent) != 2:
+                continue
+            previous = db.execute("SELECT sid,revision FROM cm_task WHERE chat=? AND id=?", (chat, recent[0])).fetchone()
+            current = db.execute("SELECT sid,revision FROM cm_task WHERE chat=? AND id=?", (chat, recent[1])).fetchone()
+            if not previous or not current or current[0] != previous[0] or not current[1]:
+                continue
+            sid, revision = previous
+            if (evidence.get("session"), evidence.get("revision")) != previous or revision == current[1]:
+                continue
+            newest = read(work / "deep-research" / sid / current[1] / "research_summary.json")
+            if newest.get("parent") != revision:
+                continue
+            try:
+                stored = read_result(work, sid, revision, 1, "selected", 1)
+            except (ValueError, OSError, KeyError, IndexError):
+                continue
+            return dict(passed=stored["artifact_ref"] == evidence.get("artifact_ref")
+                        and expected == evidence.get("value") == stored["value"],
+                        chat=chat, old_job=recent[0], new_job=recent[1], previous_revision=revision,
+                        current_revision=current[1], evidence=evidence, expected=expected)
+    return dict(passed=False, expected=expected, reason="No matching previous-run row receipt")
 
 
 def evaluate(suite, dest, workers):
@@ -79,7 +120,13 @@ def evaluate(suite, dest, workers):
                 dest / f"blind-{idx + 1}-{label}.json",
                 dict(messages=payload, rubric=prompt, verdict=verdict, human=None),
             )
-        value = dict(id=case["id"], checks=checks, stats=stats, reviews=results)
+        ordered_checks = dict(checks)
+        row_audit = None
+        if "old_row" in checks:
+            row_audit = previous_row_audit(w, turns)
+            ordered_checks["old_row"] = row_audit["passed"]
+        value = dict(id=case["id"], checks=checks, stats=stats, reviews=results,
+                     revision_checks=ordered_checks, previous_row_audit=row_audit)
         save(dest / (case["id"] + ".json"), value)
         return value
 
@@ -95,6 +142,10 @@ def evaluate(suite, dest, workers):
         tokens=sum(v["stats"]["tokens"] for v in rows),
         calls=sum(v["stats"]["calls"] for v in rows),
     )
+    summary["by_registered_revision"] = {
+        label: sum(all(row["revision_checks"].values()) and row["reviews"][label]["semantic"] is True
+                   for row in rows) for label in ("original", "event_complete")
+    }
     save(dest / "summary.json", summary)
     print(summary, flush=True)
 

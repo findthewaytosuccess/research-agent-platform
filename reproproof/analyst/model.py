@@ -73,6 +73,9 @@ class Meter:
         try:
             return self._once(role, task, context, maximum)
         except ModelCallError as exc:
+            if exc.code == "transport":
+                # The tool is dispatched only after a complete model decision is accepted.
+                return self._once(role + "/transport-retry", task, context, maximum)
             if exc.code == "context_overflow":
                 return self._once(role + "/context-retry", task, context, maximum)
             if exc.code not in ("invalid_json", "output_truncated"):

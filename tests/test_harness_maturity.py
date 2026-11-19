@@ -113,6 +113,27 @@ class MaturityTests(unittest.TestCase):
         self.assertEqual(len(m.calls), 2)
         self.assertEqual(m.summary()["provider_tokens"], 84)
 
+    def test_incomplete_provider_body_retries_only_the_model_request(self):
+        import http.client
+        import io
+        import os
+        from unittest.mock import MagicMock, patch
+        from reproproof.planner import ModelCallError
+
+        incomplete = MagicMock()
+        incomplete.__enter__.return_value.read.side_effect = http.client.IncompleteRead(b"partial")
+        success = json.dumps({"choices": [{"message": {"content": '{"ok":true}'}, "finish_reason":"stop"}],
+                              "usage": {"total_tokens": 17}}).encode()
+        with patch.dict(os.environ, {"LOCAL_MODEL_NAME": "local-fixture"}), patch("reproproof.planner.request.build_opener") as build:
+            build.return_value.open.side_effect = [incomplete, io.BytesIO(success), incomplete, incomplete]
+            meter = Meter("local", {})
+            self.assertTrue(meter.call("explain", "Answer in JSON", {})["ok"])
+            self.assertEqual([r["role"] for r in meter.calls], ["explain", "explain/transport-retry"])
+            self.assertEqual(meter.summary()["provider_tokens"], 17)
+            with self.assertRaises(ModelCallError):
+                meter.call("next_action", "Decide", {})
+            self.assertEqual(build.return_value.open.call_count, 4)
+
     def test_repack_under_remaining_quota_preserves_current_request(self):
         from unittest.mock import Mock
 

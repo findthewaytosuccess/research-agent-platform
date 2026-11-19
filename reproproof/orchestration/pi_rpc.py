@@ -276,6 +276,7 @@ def run_pi(work, prompt, meter, session_id, cancel=None):
                         )
                     )
                     meter.tokens += measured or 0
+                    if hasattr(meter,'quota'):meter.quota.external(measured)
                     save(work / "budget-checkpoint.json", meter.summary())
                     if msg.get("stopReason") in ("error", "aborted"):
                         error = str(msg.get("errorMessage", "provider error")).replace(

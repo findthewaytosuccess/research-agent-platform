@@ -100,6 +100,7 @@ def submit(c, body):
             dataset=req.get("harness", {}).get("dataset"),
             target=target,
             _explicit_study=req,
+            selected_hypothesis=body.get("selected"),
         )
     )
     if not result.get("job_id"):

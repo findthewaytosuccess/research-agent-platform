@@ -7,7 +7,7 @@ import re
 from .research_runtime.store import Registry
 
 
-def read_result(root, sid, revision, step, field=None, row=None):
+def read_result(root, sid, revision, step, field=None, row=None, offset=None, limit=60):
     if (
         not re.fullmatch("[0-9a-f]{32}", sid)
         or not re.fullmatch("rev-[0-9a-f]{12}", revision)
@@ -68,6 +68,15 @@ def read_result(root, sid, revision, step, field=None, row=None):
         ):
             raise ValueError("数据行不存在")
         value = value[row - 1]
+    if offset is not None:
+        if (
+            type(offset) != int
+            or offset < 0
+            or not isinstance(value, list)
+            or not 1 <= limit <= 100
+        ):
+            raise ValueError("无效分页")
+        value = value[offset : offset + limit]
     if len(json.dumps(value, ensure_ascii=False)) > 12000:
         raise ValueError("结果较长，请选择字段或行")
     return dict(

@@ -244,14 +244,15 @@ class WorkbenchServer(ThreadingHTTPServer):
         self.mcp_config = self.out / "mcp.servers.json"
         self.jobs, self.lock = {}, threading.Lock()
         self.paper_cancel={}
-        # A restart must not silently repeat a possibly side-effecting tool call.
-        for chat in self.chat_store.list():
-            for message in self.chat_store.get(chat["id"])["messages"]:
-                if message["role"] == "assistant" and message.get("status") in {"pending", "running"}:
-                    self.chat_store.set_message(message["id"], "服务已重启，上次研究未取得最终回复。已保存的证据仍保留，可重新发送请求。", status="failed", chat_id=chat["id"])
         self.closing=threading.Event()
         from .conversation import Conversation
         self.conversation=Conversation(self)
+        with self.conversation.mem.db() as db:
+            pending=list(db.execute("""SELECT m.id,m.chat_id FROM messages m WHERE role='assistant'
+                AND json_extract(metadata_json,'$.status') IN ('pending','running')
+                AND NOT EXISTS(SELECT 1 FROM cm_turn t WHERE t.assistant_id=m.id)"""))
+        for message in pending:
+            self.chat_store.set_message(message["id"],"服务已重启，上次研究未取得最终回复。已保存的证据仍保留，可重新发送请求。",status="failed",chat_id=message["chat_id"])
         self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="research")
         super().__init__(("127.0.0.1", port), Handler)
 
@@ -447,7 +448,7 @@ class Handler(BaseHTTPRequestHandler):
             if len(parts)!=4 or not re.fullmatch("[a-f0-9]{32}",parts[2]) or not self.server.chat_store.get(parts[2]):return self.send_content(404,{"error":"会话不存在"})
             chat=parts[2];query=parse_qs(urlsplit(self.path).query)
             if parts[3]=="state":return self.send_content(200,self.server.conversation.state(chat))
-            if parts[3]=="recall":return self.send_content(200,{"matches":self.server.conversation.mem.recall(chat,query.get("q",[""])[0],mid=query.get("message",[None])[0])})
+            if parts[3]=="recall":return self.send_content(200,{"matches":self.server.conversation.mem.recall(chat,query.get("q",[""])[0],mid=query.get("message",[None])[0],since=query.get("since",[None])[0],until=query.get("until",[None])[0],task=query.get("task",[None])[0])})
             return self.send_content(404,{"error":"未知会话端点"})
         if route == "/research-capabilities":
             return self.send_content(200,(Path(__file__).parent/"static/capabilities.html").read_text(encoding="utf8"),"text/html; charset=utf-8")

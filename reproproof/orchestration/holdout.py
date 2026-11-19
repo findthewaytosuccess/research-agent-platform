@@ -6,7 +6,8 @@ import json
 def split_inputs(rows, args, meta, root, fraction=0.8):
     column = args["y_column"]
     cut = int(fraction * len(rows))
-    if cut<2 or cut>=len(rows):raise ValueError('训练与留出样本不足')
+    if cut < 2 or cut >= len(rows):
+        raise ValueError("训练与留出样本不足")
     if not 8 <= len(rows) <= 5000:
         raise ValueError("Require 8–5000 ordered rows")
     data = {

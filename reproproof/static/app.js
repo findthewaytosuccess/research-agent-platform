@@ -404,10 +404,13 @@ async function sendQuestion(event) {
       localStorage.setItem('reproproof-current-chat',chat.id);
     }
     const signature=JSON.stringify([payload,$('conversation-table').value,$('conversation-review').checked]);
-    if(state.retryTurn?.key!==signature)state.retryTurn={key:signature,id:crypto.randomUUID().replaceAll('-','')};
+    const pendingStorageName='reproproof-pending-turn-'+payload.chat_id;
+    let saved;try{saved=JSON.parse(sessionStorage.getItem(pendingStorageName)||'null')}catch{}
+    state.retryTurn=saved?.key===signature?saved:{key:signature,id:crypto.randomUUID().replaceAll('-','')};
+    sessionStorage.setItem(pendingStorageName,JSON.stringify(state.retryTurn));
     payload.request_id=state.retryTurn.id;payload.dataset=$('conversation-table').value||null;payload.project_review=$('conversation-review').checked;
     $('composer-state').textContent='已提交消息，等待答复…';
-    const r=await api('/api/turns',payload);submitted=true;state.retryTurn=null;
+    const r=await api('/api/turns',payload);submitted=true;state.retryTurn=null;sessionStorage.removeItem(pendingStorageName);
     if(sequence!==state.chatSeq||payload.chat_id!==state.chatId)return;
     if($('question').value.trim()===question)$('question').value='';
     saveDraft();await refreshTurnChat(payload.chat_id);$('composer-state').textContent=r.reply||'消息已登记。';
@@ -432,8 +435,10 @@ async function watchTurn(chat,id){
 async function showConversationState(){
   const chat=state.chatId;const data=chat?await api('/api/conversations/'+chat+'/state'):{version:0,items:[],tasks:[]};if(chat!==state.chatId)return;
   $('memory-state').textContent='条件版本 '+data.version;$('memory-tasks').replaceChildren();
-  for(const v of data.items){const p=el('p','',v.body+' ');const b=el('button','','查看原话');b.type='button';b.onclick=()=>{const n=document.querySelector('[data-message-id="'+CSS.escape(v.source)+'"]');n?.scrollIntoView({block:'center'})};p.append(b);$('memory-tasks').append(p)}
-  for(const t of data.tasks){const p=el('p','',t.status+' · '+t.progress.slice(0,100)+' ');if(t.revision){const a=el('a','','打开研究版本');a.href='/deep-research?session='+t.sid+'&revision='+t.revision+'&chat='+chat;p.append(a)}$('memory-tasks').append(p)}
+  async function update(message,extra){try{await api('/api/turns',{question:message,chat_id:chat,request_id:crypto.randomUUID().replaceAll('-',''),sources:[],cases:[],max_actions:1,max_experiments:0,provider:$('provider').value,mode:'agent',network:false,...extra});await refreshTurnChat(chat)}catch(e){toast(e.message,true)}}
+  function button(label,fn){const b=el('button','',label);b.type='button';b.onclick=fn;return b}
+  for(const v of data.items){const p=el('p','',v.body+' ');p.append(button('查看原话',()=>document.querySelector('[data-message-id="'+CSS.escape(v.source)+'"]')?.scrollIntoView({block:'center'})),button('修正',()=>{const q=prompt('更新这项研究条件',v.body);if(q?.trim())update(q.trim(),{edit:[{op:'replace',kind:v.kind,quote:q.trim(),target:v.id}]})}),button('撤销',()=>{const q='撤销条件：'+v.body;update(q,{edit:[{op:'retract',kind:v.kind,quote:q,target:v.id}]})}));$('memory-tasks').append(p)}
+  for(const t of data.tasks){const p=el('p','',t.status+' · '+t.progress.slice(0,100)+' ');if(['queued','running','paused','pause_requested'].includes(t.status)){const paused=t.status.startsWith('pause');p.append(button(paused?'继续':'暂停',()=>update(paused?'继续研究':'暂停研究',{target:t.id,command:paused?'resume':'pause'})),button('取消',()=>update('取消研究',{target:t.id,command:'cancel'})))}if(t.revision){const a=el('a','','打开研究版本');a.href='/deep-research?session='+t.sid+'&revision='+t.revision+'&chat='+chat;p.append(a)}$('memory-tasks').append(p)}
 }
 document.querySelector('a[href="/deep-research"]')?.addEventListener('click',e=>{if(state.chatId){e.preventDefault();location.href='/deep-research?chat='+state.chatId}});
 $('conversation-memory').ontoggle=async()=>{if(!$('conversation-memory').open)return;try{await showConversationState();const d=await api('/api/research-capabilities');const select=$('conversation-table'),prior=select.value;select.replaceChildren(new Option('无',''),...Object.entries(d.datasets).map(([id,m])=>new Option(m.name,id)));select.value=prior}catch(e){toast(e.message,true)}};
@@ -847,11 +852,17 @@ function prepareTool(server, tool) {
 }
 
 let searchFocus = null;
-function renderSearch() {
+let searchSequence=0;
+async function renderSearch() {
   const query = $('history-query').value.trim().toLocaleLowerCase();
+  const seq=++searchSequence,chat=state.chatId;
   const matches = state.chats.filter(chat => (chat.title || '').toLocaleLowerCase().includes(query));
+  let snippets=[];
+  if(query && chat){try{snippets=(await api('/api/conversations/'+chat+'/recall?q='+encodeURIComponent(query))).matches}catch{}}
+  if(seq!==searchSequence||chat!==state.chatId)return;
   const box = $('search-results'); box.replaceChildren();
-  if (!matches.length) { box.append(el('div','search-empty',query ? '没有找到相关研究，试试其他关键词。' : '还没有研究记录，从一个新问题开始吧。')); return; }
+  for(const m of snippets){const b=el('button','search-result','本会话 · '+m.text.slice(0,100));b.type='button';b.onclick=()=>{$('search-dialog').close();document.querySelector('[data-message-id="'+CSS.escape(m.message_id)+'"]')?.scrollIntoView({block:'center'})};box.append(b)}
+  if (!matches.length&&!snippets.length) { box.append(el('div','search-empty',query ? '没有找到相关研究，试试其他关键词。' : '还没有研究记录，从一个新问题开始吧。')); return; }
   for (const [index,chat] of matches.entries()) {
     const button = el('button','search-result' + (index===0 ? ' selected' : '')); button.type='button';
     button.append(icon('chat'),el('span','',chat.title || '未命名研究')); button.title=chat.title || '未命名研究';

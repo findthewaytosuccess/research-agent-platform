@@ -222,6 +222,10 @@ def local_chat_url(base):
 
 
 def live_client(provider, *, max_tokens=1200, thinking=None, timeout_seconds=35, audit_path=None, temperature=None):
+    from .conversation_meter import client
+    return client(_live_client,provider,dict(max_tokens=max_tokens,thinking=thinking,timeout_seconds=timeout_seconds,audit_path=audit_path,temperature=temperature))
+
+def _live_client(provider, *, max_tokens=1200, thinking=None, timeout_seconds=35, audit_path=None, temperature=None):
     if type(timeout_seconds) not in (int,float) or not 1<=timeout_seconds<=240:
         raise PlanError('model timeout must be in [1, 240] seconds')
     if type(max_tokens) is not int or not 128 <= max_tokens <= 8192:

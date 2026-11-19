@@ -2,12 +2,14 @@
 
 from contextlib import closing, contextmanager
 import hashlib
+import os
 import json
 import re
 import uuid
 from .chat_store import _content, _now, _identifier
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS cm_owner(id TEXT PRIMARY KEY,pid INTEGER);
 CREATE TABLE IF NOT EXISTS cm_head(chat TEXT PRIMARY KEY REFERENCES chats(id),version INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS cm_turn(chat TEXT,request TEXT,body_hash TEXT,user_id TEXT,assistant_id TEXT,status TEXT,receipt TEXT,PRIMARY KEY(chat,request));
 CREATE TABLE IF NOT EXISTS cm_item(id TEXT PRIMARY KEY,chat TEXT,kind TEXT,body TEXT,source TEXT,born INTEGER,ended INTEGER,ending TEXT,replaces TEXT);
@@ -16,6 +18,7 @@ CREATE TABLE IF NOT EXISTS cm_summary(chat TEXT,version INTEGER,cursor INTEGER,s
 CREATE TABLE IF NOT EXISTS cm_task(id TEXT PRIMARY KEY,chat TEXT,sid TEXT,state_version INTEGER,status TEXT,progress TEXT,revision TEXT,request TEXT,assistant_id TEXT,config TEXT,created REAL);
 CREATE INDEX IF NOT EXISTS cm_task_chat ON cm_task(chat);
 CREATE TABLE IF NOT EXISTS cm_usage(chat TEXT,request TEXT,role TEXT,body TEXT);
+CREATE TABLE IF NOT EXISTS cm_charge(chat TEXT,call_id TEXT PRIMARY KEY,owner TEXT,calls INTEGER,tokens INTEGER);
 CREATE TABLE IF NOT EXISTS cm_observation(chat TEXT,task TEXT,sid TEXT,revision TEXT,state_version INTEGER,ref TEXT,step INTEGER,PRIMARY KEY(task,step));
 """
 
@@ -77,6 +80,7 @@ class Memory:
                 raise ValueError("会话不存在")
             now = _now()
             user, assistant = uuid.uuid4().hex, uuid.uuid4().hex
+            db.execute("INSERT INTO cm_owner VALUES(?,?)", (assistant, os.getpid()))
             for mid, role, text, status in (
                 (user, "user", question, "completed"),
                 (assistant, "assistant", "", "pending"),
@@ -186,7 +190,7 @@ class Memory:
                 )
             ]
 
-    def recall(self, chat, query, limit=5, mid=None):
+    def recall(self, chat, query, limit=5, mid=None, since=None, until=None, task=None):
         with self.db() as db:
             rows = db.execute(
                 "SELECT id,sequence,role,content,created_at FROM messages WHERE chat_id=? AND content<>'' "
@@ -194,13 +198,36 @@ class Memory:
                 + " ORDER BY sequence DESC",
                 (chat, mid) if mid else (chat,),
             )
+            if task:
+                bound = db.execute(
+                    "SELECT assistant_id,request FROM cm_task WHERE id=? AND chat=?",
+                    (task, chat),
+                ).fetchone()
+                if not bound:
+                    return []
+                user = db.execute(
+                    "SELECT user_id FROM cm_turn WHERE request=? AND chat=?",
+                    (bound[1], chat),
+                ).fetchone()
+                allowed = {bound[0], user[0] if user else None}
+            else:
+                allowed = None
             wanted = terms(query)
             matches = []
             for r in rows:
+                if allowed is not None and r["id"] not in allowed:
+                    continue
+                if (
+                    since
+                    and r["created_at"] < since
+                    or until
+                    and r["created_at"] > until
+                ):
+                    continue
                 score = len(wanted & terms(r["content"])) + (
                     4 if query and query.casefold() in r["content"].casefold() else 0
                 )
-                if not score and not mid:
+                if not score and not (mid or task or since or until):
                     continue
                 text, start = excerpt(r["content"], query, 550)
                 historic = [
@@ -329,7 +356,17 @@ class Memory:
         for k, rows in (
             (
                 "recall",
-                [v for v in self.recall(chat, compact_q, 7) if v["message_id"] != mid],
+                [
+                    v
+                    for key in re.findall(
+                        r"(?<![a-f0-9])[a-f0-9]{32}(?![a-f0-9])", question
+                    )[:3]
+                    for v in self.recall(chat, compact_q, mid=key)
+                    if v["message_id"] != mid
+                ]
+                + [
+                    v for v in self.recall(chat, compact_q, 7) if v["message_id"] != mid
+                ],
             ),
             (
                 "history",

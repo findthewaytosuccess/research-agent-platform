@@ -64,13 +64,9 @@ class Conversation:
             db.execute(
                 "CREATE TABLE IF NOT EXISTS cm_reserve(chat TEXT,owner TEXT,cap INT,tokens INT,PRIMARY KEY(chat,owner))"
             )
-            db.execute(
-                "UPDATE cm_task SET status='interrupted', progress='服务重启，需检查已保存的研究版本后继续' WHERE status IN ('queued','running','paused','pause_requested','cancel_requested')"
-            )
-            db.execute(
-                "UPDATE cm_turn SET status='interrupted' WHERE status='deciding'"
-            )
-            # Keep interrupted reservations charged conservatively until manually reconciled.
+        from .conversation_recovery import recover
+
+        recover(self)
 
     def state(self, chat):
         with self.mem.db() as db:
@@ -90,37 +86,43 @@ class Conversation:
 
     @contextmanager
     def meter(self, chat, owner, profile, role, max_calls, max_tokens):
-        with self.mem.db(True) as db:
-            history = [
-                json.loads(r[0])
-                for r in db.execute("SELECT body FROM cm_usage WHERE chat=?", (chat,))
-            ]
-            held = db.execute(
-                "SELECT COALESCE(SUM(cap),0),COALESCE(SUM(tokens),0) FROM cm_reserve WHERE chat=?",
-                (chat,),
-            ).fetchone()
-            cap = min(
-                max_calls,
-                self.limit_calls
-                - held[0]
-                - sum(v.get("model_calls", 0) for v in history),
-            )
-            tokens = min(
-                max_tokens,
-                self.limit_tokens
-                - held[1]
-                - sum(v.get("charged_tokens", 0) for v in history),
-            )
-            if cap < 1 or tokens < 500:
-                raise BudgetError("本会话模型预算已用完或正在被研究使用")
-            db.execute(
-                "INSERT INTO cm_reserve VALUES(?,?,?,?)", (chat, owner, cap, tokens)
-            )
+        from .conversation_budget import Quota
+
+        quota = Quota(self.mem, chat, owner, self.limit_calls, self.limit_tokens)
         m = WindowMeter(
             profile,
-            dict(model_calls=cap, total_tokens=tokens, wall_time_seconds=480),
+            dict(
+                model_calls=min(max_calls, self.limit_calls),
+                total_tokens=min(max_tokens, self.limit_tokens),
+                wall_time_seconds=480,
+            ),
             window=self.window,
         )
+        original = m.factory
+
+        def factory(provider, **kw):
+            model, response = original(provider, **kw)
+
+            def run(messages):
+                size = (
+                    len(json.dumps(messages, ensure_ascii=False).encode())
+                    + 128
+                    + kw["max_tokens"]
+                )
+                with quota.ticket(size) as charge:
+                    charge["sent"] = True
+                    try:
+                        return response(messages)
+                    finally:
+                        run.calls = response.calls
+                        usage = (response.calls or [{}])[-1].get("usage") or {}
+                        charge["tokens"] = usage.get("total_tokens", size)
+
+            run.calls = []
+            return model, run
+
+        m.factory = factory
+        m.quota = quota
         try:
             yield m
         finally:
@@ -128,9 +130,6 @@ class Conversation:
                 db.execute(
                     "INSERT INTO cm_usage VALUES(?,?,?,?)",
                     (chat, owner, role, dump(m.summary())),
-                )
-                db.execute(
-                    "DELETE FROM cm_reserve WHERE chat=? AND owner=?", (chat, owner)
                 )
 
     def profile(self, chat, opts):
@@ -194,14 +193,22 @@ class Conversation:
             reply=reply,
             **extra,
         )
-        if not res.get("job_id"):
-            self.server.chat_store.set_message(
-                t["assistant_id"],
-                reply,
-                status="failed" if kind == "error" else "completed",
-                chat_id=t["chat"],
-            )
+        from .chat_store import _now
+
         with self.mem.db(True) as db:
+            if not res.get("job_id"):
+                now = _now()
+                db.execute(
+                    "UPDATE messages SET content=?,metadata_json=?,updated_at=? WHERE id=? AND chat_id=? AND role='assistant'",
+                    (
+                        reply,
+                        dump({"status": "failed" if kind == "error" else "completed"}),
+                        now,
+                        t["assistant_id"],
+                        t["chat"],
+                    ),
+                )
+                db.execute("UPDATE chats SET updated_at=? WHERE id=?", (now, t["chat"]))
             db.execute(
                 "UPDATE cm_turn SET status='resolved',receipt=? WHERE chat=? AND request=?",
                 (dump(res), t["chat"], t["request"]),
@@ -348,7 +355,7 @@ class Conversation:
                         or opts.get("upload_ids")
                     )
                 ):
-                    if decision.get("action") in ("respond", "clarify"):
+                    if decision.get("action") in ("respond", "clarify", "read"):
                         decision.update(
                             action="research",
                             operation="continue"
@@ -357,7 +364,45 @@ class Conversation:
                             else "start",
                             target=None,
                         )
+                if (
+                    re.search(
+                        r"(?:上一版|旧版|上个版本).{0,36}(?:第.{0,5}[行步]|字段|MAE|RMSE|数值)",
+                        q,
+                        re.I,
+                    )
+                    and decision.get("action") != "read"
+                ):
+                    decision.update(
+                        action="read",
+                        read={
+                            "revision": "previous",
+                            "step": 1,
+                            "field": "selected",
+                            "row": 1,
+                        }
+                        if re.search(r"selected.{0,6}第一行", q, re.I)
+                        else {"revision": "previous"},
+                    )
                 if decision.get("action") == "read":
+                    if "上一版" in q or "previous revision" in q.lower():
+                        decision.setdefault("read", {})["revision"] = "previous"
+                    specification = decision.get("read")
+                    if isinstance(specification, dict):
+                        ordinal = re.search(
+                            r"第\s*([1-9]\d*|[一二三四五六七八九十])\s*行", q
+                        )
+                        if ordinal:
+                            n = ordinal[1]
+                            specification["row"] = (
+                                int(n)
+                                if n.isdigit()
+                                else "一二三四五六七八九十".index(n) + 1
+                            )
+                        if (
+                            specification.get("revision") == "previous"
+                            and "selected" in q
+                        ):
+                            specification["field"] = "selected"
                     record, problem = self.lookup(tasks, decision)
                     if problem:
                         decision.update(action="clarify", reply=problem)
@@ -389,7 +434,19 @@ class Conversation:
             if decision.get("target") == "":
                 decision["target"] = None
             targets = sorted({x["sid"] for x in tasks})
+            if (
+                tasks
+                and re.search(
+                    r"沿用|原来的研究|原来的数据表|延续|生成新版本|继续原|追加", q
+                )
+                and not re.search(r"另开|另一项|新开", q)
+            ):
+                op = "continue"
             target = decision.get("target")
+            if op == "continue" and len(targets) == 1:
+                target = next(
+                    x["id"] for x in reversed(tasks) if x["sid"] == targets[0]
+                )
             if target and target not in {x["id"] for x in tasks}:
                 return self.finish(t, "clarify", "请指定本会话中要继续的研究。", {})
             if op == "continue" and len(targets) > 1 and not target:
@@ -423,6 +480,19 @@ class Conversation:
     def lookup(self, tasks, d):
         reads = d.get("read") or {}
         target = d.get("target")
+        ref = reads.get("artifact_ref")
+        if ref:
+            with self.mem.db() as db:
+                chat_id = next((x["id"] for x in tasks), None)
+                hits = list(
+                    db.execute(
+                        "SELECT task,revision,step FROM cm_observation WHERE ref=? AND chat=(SELECT chat FROM cm_task WHERE id=?)",
+                        (ref, chat_id),
+                    )
+                )
+            if len(hits) != 1:
+                return None, "请提供本会话里唯一的工件引用和版本。"
+            target, reads["revision"], reads["step"] = hits[0]
         choices = [
             x for x in tasks if x["revision"] and (not target or target == x["id"])
         ]
@@ -508,6 +578,52 @@ class Conversation:
             change = "cancel_requested"
         if op not in {"status", "resume", "pause", "cancel"}:
             return self.finish(t, "clarify", "你想查看进度、暂停、继续还是取消？", {})
+        if op == "resume" and task["status"] == "interrupted":
+            from .conversation_recovery import checkpoint
+
+            saved = checkpoint(self, task)
+            folder = self.server.out / "deep-research" / task["sid"]
+            if folder.exists() and saved is None:
+                return self.finish(
+                    t,
+                    "control",
+                    "研究条件和已有产物已恢复。没有唯一可续接的执行检查点，请创建新的研究版本。",
+                    dict(target=jid, task_status="interrupted"),
+                )
+            with self.mem.db(True) as db:
+                cfg = json.loads(
+                    db.execute(
+                        "SELECT config FROM cm_task WHERE id=? AND chat=?",
+                        (jid, t["chat"]),
+                    ).fetchone()[0]
+                )
+                if saved:
+                    cfg["resume_checkpoint"] = saved
+                changed = db.execute(
+                    "UPDATE cm_task SET config=?,status='queued',progress='等待恢复原任务' WHERE id=? AND chat=? AND status='interrupted'",
+                    (dump(cfg), jid, t["chat"]),
+                ).rowcount
+                if changed != 1:
+                    raise ValueError("原任务已被其他请求恢复")
+                db.execute(
+                    "INSERT OR REPLACE INTO cm_owner VALUES(?,?)", (jid, os.getpid())
+                )
+            with self.server.lock:
+                self.server.jobs[jid] = dict(
+                    id=jid,
+                    chat_id=t["chat"],
+                    session_id=task["sid"],
+                    status="queued",
+                    message="等待恢复",
+                    started=time.monotonic(),
+                )
+            self.kick(t["chat"])
+            return self.finish(
+                t,
+                "control",
+                "已登记恢复原任务的请求。",
+                dict(target=jid, task_status="queued"),
+            )
         if change:
             with self.mem.db() as db:
                 legacy = json.loads(
@@ -587,6 +703,7 @@ class Conversation:
             dataset=opts.get("dataset"),
             review=opts.get("project_review", False),
             parent=bool(parent),
+            selected=opts.get("selected_hypothesis"),
             snapshot=snap,
             network=opts.get("network", False),
         )
@@ -594,6 +711,20 @@ class Conversation:
             legacy = False
             cfg.update(legacy=False, explicit_study=opts["_explicit_study"])
         if legacy:
+            view = self.mem.context(chat, t["user_id"], q)
+            cfg["legacy_context"] = [
+                {"role": "user", "content": v["body"]} for v in state["items"]
+            ] + [
+                {"role": m["role"], "content": m["text"]}
+                for m in reversed(view["history"])
+            ]
+            if view["summary"]:
+                cfg["legacy_context"].append(
+                    {
+                        "role": "assistant",
+                        "content": "历史摘要：" + dump(view["summary"]),
+                    }
+                )
             cfg["legacy_args"] = {
                 k: v for k, v in opts.items() if k not in ("command", "edit", "target")
             }
@@ -621,6 +752,7 @@ class Conversation:
                     time.time(),
                 ),
             )
+            db.execute("INSERT INTO cm_owner VALUES(?,?)", (jid, os.getpid()))
         self.server.chat_store.set_message(
             t["assistant_id"],
             "研究已排队。",
@@ -657,7 +789,9 @@ class Conversation:
             for row in rows:
                 jid = row["id"]
                 with self.server.lock:
-                    job = self.server.jobs.get(jid, {})
+                    if jid not in self.server.jobs:
+                        return
+                    job = self.server.jobs[jid]
                     if job.get("dispatched"):
                         return
                     if row["status"] == "pause_requested":
@@ -734,36 +868,56 @@ class Conversation:
             boundary()
             with self.server.lock:
                 self.server.jobs[jid].update(status="running", message="开始研究")
-            if cfg["legacy"]:
+            if cfg.get("resume_checkpoint"):
+                from .orchestration.recovery import resume
+
+                rev, step = cfg["resume_checkpoint"]
+                with self.meter(
+                    chat, jid, cfg["profile"], "research.recovery", 80, 200000
+                ) as account:
+                    result = resume(
+                        self.server.out,
+                        sid,
+                        rev,
+                        step,
+                        meter_factory=lambda *_: account,
+                    )
+                status = "partial"
+                reply = (
+                    "原专业任务已返回 "
+                    + result["status"]
+                    + "。已有正式运行与工件已保留，完整研究报告待继续。"
+                )
+                self.server.chat_store.set_message(
+                    row["assistant_id"],
+                    reply,
+                    chat_id=chat,
+                    status="completed",
+                    result=dict(
+                        session_id=sid,
+                        state_version=row["state_version"],
+                        professional_result=result["status"],
+                    ),
+                )
+            elif cfg["legacy"]:
                 args = cfg["legacy_args"]
                 args.update(chat_id=chat, assistant_message_id=row["assistant_id"])
                 for k in ("sources", "cases"):
                     args[k] = [Path(p) for p in args[k]]
-                args["conversation"] = (
-                    self.server.chat_store.history_to_context(chat)
-                    if not self.server.chat_is_private(chat)
-                    or cfg["profile"] in ("offline", "local")
-                    else []
-                )
-                prior = self.mem.context(
-                    chat, cfg["snapshot"]["source_message"], cfg["question"]
-                )
-                args["conversation"] = [
-                    {"role": "user", "content": v["body"]}
-                    for v in cfg["snapshot"]["items"]
-                ] + [
-                    {"role": m["role"], "content": m["text"]}
-                    for m in reversed(prior["history"])
-                ]
-                if prior["summary"]:
-                    args["conversation"].append(
-                        {
-                            "role": "assistant",
-                            "content": "历史摘要：" + dump(prior["summary"]),
-                        }
-                    )
+                args["conversation"] = cfg.get("legacy_context", [])
                 args["research_state"] = cfg["snapshot"]
-                self.server.execute_job(jid, args)
+                if cfg["profile"] == "offline":
+                    self.server.execute_job(jid, args)
+                else:
+                    from .conversation_meter import bind
+
+                    with (
+                        self.meter(
+                            chat, jid, cfg["profile"], "research", 60, 180000
+                        ) as account,
+                        bind(account),
+                    ):
+                        self.server.execute_job(jid, args)
                 job = self.server.job_snapshot(jid)
                 status = "completed" if job["status"] == "completed" else "failed"
                 reply = job["message"]
@@ -809,10 +963,21 @@ class Conversation:
                             sid,
                             cfg["question"],
                             cfg["materials"],
-                            mode="harness",
+                            mode=req["mode"],
+                            selected=cfg.get("selected"),
                             progress=progress,
                             meter=m,
                             conversation_state=cfg["snapshot"],
+                            request_overrides={
+                                **cfg.get("explicit_study", {}),
+                                "model_profile": cfg["profile"],
+                                **(
+                                    {"harness": harness}
+                                    if cfg.get("dataset")
+                                    and not cfg.get("explicit_study")
+                                    else {}
+                                ),
+                            },
                         )
                     else:
                         s = service.start_research(

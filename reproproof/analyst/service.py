@@ -835,6 +835,7 @@ def continue_research(
     progress=None,
     meter=None,
     conversation_state=None,
+    request_overrides=None,
 ):
     folder = _root(root, sid)
     if not (folder / "latest.json").is_file():
@@ -855,6 +856,9 @@ def continue_research(
         if instruction:
             req["constraints"]["followup"] = instruction
         if conversation_state is not None:req["conversation_state"]=conversation_state
+        if request_overrides:
+            for field in ("model_profile","corpus_mode","harness","scope","budget"):
+                if field in request_overrides:req[field]=request_overrides[field]
         return _execute(request(req), root, sid, old, instruction, selected, progress, meter)
 
 

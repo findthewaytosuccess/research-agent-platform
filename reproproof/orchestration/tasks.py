@@ -541,6 +541,7 @@ def _execute(
                     code,
                     {
                         "split": spec["protocol"],
+                        "frozen_host_binding":binding,
                         "development_receipt": json.loads(
                             (current / "pi-receipt.json").read_bytes()
                         )["events"][-1:],
@@ -579,7 +580,7 @@ def _execute(
                     goal,
                     spec,
                     code,
-                    dict(metrics=metrics, statement=statement, n=len(labels)),
+                    dict(metrics=metrics, statement=statement, n=len(labels),frozen_host_binding=binding,state_version=state_snapshot.get("state_version")),
                 )
                 last_review = hand("review", f"postcheck-v{v}", check, [cref, rref])
                 updates.append(check)

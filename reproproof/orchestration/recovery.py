@@ -11,7 +11,7 @@ from ..research_runtime.store import Registry
 from .tasks import delegate
 
 
-def resume(root, sid, revision, step):
+def resume(root, sid, revision, step, meter_factory=Meter):
     if not re.fullmatch(r"rev-[a-f0-9]{12}", revision) or not re.fullmatch(
         r"step-\d{2,3}", step
     ):
@@ -38,7 +38,8 @@ def resume(root, sid, revision, step):
         raise ValueError(
             "Original package or dataset unavailable; create a new version"
         )
-    meter = Meter(c["profile"], c["limits"])
+    meter = meter_factory(c["profile"], c["limits"])
+    meter.limit.update({k:min(v,meter.limit[k]) for k,v in c["limits"].items()})
     snap = c["budget_at_start"]
     for p in sorted(
         attempt.glob("handoff/v*/budget-checkpoint.json"),

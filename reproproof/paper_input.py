@@ -1,11 +1,12 @@
 """Resolve explicit paper identifiers and preserve PDF page/line provenance."""
 import hashlib
 import io
+from http.client import HTTPException
 import json
 from pathlib import Path
 import re
 from urllib import request, error, parse
-from .papers import parse_arxiv, parse_crossref, _read_url, NoRedirect, PaperError
+from .papers import parse_arxiv, parse_crossref, _read_url, _read_body, NoRedirect, PaperError
 
 MAX_PDF = 12 * 1024 * 1024
 ARXIV_ID = r"(?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?/\d{7})(?:v\d+)?"
@@ -45,16 +46,16 @@ def _read_pdf_bytes(url):
     req = request.Request(url, headers={"User-Agent": "ReproProof-reproduction/0.5", "Accept": "application/pdf"})
     try:
         with request.build_opener(NoRedirect).open(req, timeout=25) as response:
-            raw = response.read(MAX_PDF + 1)
+            raw = _read_body(response, MAX_PDF)
     except error.HTTPError as exc:
         code = exc.code
         exc.close()
         status = {401: "auth_required", 403: "access_denied", 404: "not_found", 429: "rate_limited"}.get(code, "access_failed")
         raise PaperError(f"Paper PDF returned HTTP {code}; no login or redirect followed", status, code) from None
-    except OSError:
+    except (OSError, HTTPException):
         raise PaperError("Paper PDF request failed", "connection_error") from None
-    if len(raw) > MAX_PDF or not raw.startswith(b"%PDF"):
-        raise PaperError("Paper is not a PDF within the 12 MiB acquisition budget")
+    if not raw.startswith(b"%PDF-"):
+        raise PaperError("Paper response is not a PDF", "invalid_response")
     return raw
 
 

@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 import hashlib
 from html import unescape
 from html.parser import HTMLParser
+from http.client import HTTPException
 import json
 from pathlib import Path
 import re
@@ -49,6 +50,25 @@ def _validate_url(url):
     return parsed
 
 
+def _read_body(response, budget):
+    length = response.headers.get("Content-Length")
+    if length is not None:
+        try:
+            length = int(length)
+        except (TypeError, ValueError):
+            raise PaperError("Invalid response length", "invalid_response") from None
+        if length < 0:
+            raise PaperError("Invalid response length", "invalid_response")
+        if length > budget:
+            raise PaperError("Response exceeds the acquisition budget", "response_too_large")
+    body = response.read(budget + 1)
+    if len(body) > budget:
+        raise PaperError("Response exceeds the acquisition budget", "response_too_large")
+    if length is not None and len(body) != length:
+        raise PaperError("Incomplete source response", "connection_error")
+    return body
+
+
 def _read_url(url):
     parsed = _validate_url(url)
     global _last_arxiv
@@ -64,20 +84,14 @@ def _read_url(url):
                                       "Accept": "application/json, application/xml, text/html"})
     try:
         with request.build_opener(NoRedirect).open(req, timeout=TIMEOUT) as response:
-            length = response.headers.get("Content-Length")
-            if length and int(length) > MAX_BYTES:
-                raise PaperError("Response exceeds the 5 MiB acquisition budget")
-            body = response.read(MAX_BYTES + 1)
+            return _read_body(response, MAX_BYTES)
     except error.HTTPError as exc:
         code = exc.code
         exc.close()
         status = {401: "auth_required", 403: "access_denied", 404: "not_found", 429: "rate_limited"}.get(code, "access_failed")
         raise PaperError(f"Public source returned HTTP {code}; no redirect or login followed", status, code) from None
-    except (error.URLError, OSError):
+    except (OSError, HTTPException):
         raise PaperError("Public source connection failed or timed out", "connection_error") from None
-    if len(body) > MAX_BYTES:
-        raise PaperError("Response exceeds the 5 MiB acquisition budget")
-    return body
 
 
 def _clean(value):
@@ -128,7 +142,7 @@ def _xml(raw):
     try:
         return ET.fromstring(raw)
     except ET.ParseError as exc:
-        raise PaperError("Invalid scholarly XML: " + str(exc)) from None
+        raise PaperError("Invalid scholarly XML: " + str(exc), "invalid_response") from None
 
 
 def _doi(value):
@@ -148,18 +162,24 @@ def _paper(provider, title, authors, year, doi, url, abstract, **extra):
             "license": None, "public": True, **extra}
 
 
+def _list_field(record, key):
+    values = record.get(key) if isinstance(record, dict) else None
+    return values if isinstance(values, list) else []
+
+
 def parse_europepmc(data):
     results = []
-    items = data.get("resultList", {}).get("result") if isinstance(data, dict) else None
+    group = data.get("resultList") if isinstance(data, dict) else None
+    items = group.get("result") if isinstance(group, dict) else None
     if not isinstance(items, list):
-        raise PaperError("Europe PMC response lacks resultList.result")
+        raise PaperError("Europe PMC response lacks resultList.result", "invalid_response")
     for item in items:
-        if not isinstance(item, dict) or not item.get("title"):
+        if not isinstance(item, dict) or not isinstance(item.get("title"), str) or not item["title"].strip():
             continue
         pmcid = item.get("pmcid")
         pmcid = pmcid if isinstance(pmcid, str) and re.fullmatch(r"PMC\d+", pmcid) else None
         oa = item.get("isOpenAccess") == "Y"
-        authors = [a.get("fullName", "") for a in item.get("authorList", {}).get("author", []) if isinstance(a, dict)]
+        authors = [a.get("fullName", "") for a in _list_field(item.get("authorList"), "author") if isinstance(a, dict)]
         doi = _doi(item.get("doi"))
         url = "https://doi.org/" + parse.quote(doi, safe="/") if doi else "https://europepmc.org/article/" + parse.quote(str(item.get("source", "MED")), safe="") + "/" + parse.quote(str(item.get("id", "")), safe="")
         results.append(_paper("europepmc", item["title"], authors, item.get("pubYear"), doi, url,
@@ -171,9 +191,14 @@ def parse_europepmc(data):
 def parse_arxiv(raw):
     ns = {"a": "http://www.w3.org/2005/Atom", "ar": "http://arxiv.org/schemas/atom"}
     feed = _xml(raw)
+    if feed.tag != "{http://www.w3.org/2005/Atom}feed":
+        raise PaperError("arXiv response lacks an Atom feed", "invalid_response")
     results = []
     for entry in feed.findall("a:entry", ns):
-        identifier = (entry.findtext("a:id", "", ns)).split("/abs/")[-1]
+        entry_id = entry.findtext("a:id", "", ns)
+        if entry_id.startswith(("http://arxiv.org/api/errors", "https://arxiv.org/api/errors")):
+            raise PaperError("arXiv returned an API error entry", "source_unavailable")
+        identifier = entry_id.split("/abs/")[-1]
         if not re.fullmatch(r"(?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?/\d{7})(?:v\d+)?", identifier):
             continue
         title = entry.findtext("a:title", "", ns)
@@ -189,24 +214,27 @@ def parse_arxiv(raw):
     return results
 
 
-def parse_crossref(data):
+def parse_crossref(data, *, for_discovery=False):
     from .paper_access import _repository_location
-    items = data.get("message", {}).get("items") if isinstance(data, dict) else None
+    message = data.get("message") if isinstance(data, dict) else None
+    items = message.get("items") if isinstance(message, dict) else None
     if not isinstance(items, list):
-        raise PaperError("Crossref response lacks message.items")
+        raise PaperError("Crossref response lacks message.items", "invalid_response")
     results = []
     for item in items:
-        if not isinstance(item, dict) or not item.get("title"):
+        if not isinstance(item, dict) or (for_discovery and item.get("type") == "component"):
             continue
+        title = next((t for t in _list_field(item, "title") if isinstance(t, str) and t.strip()), None)
         doi = _doi(item.get("DOI"))
-        if not doi:
+        if not title or not doi:
             continue
-        dates = (item.get("published") or {}).get("date-parts") or [[]]
-        authors = [" ".join(str(a.get(k, "")) for k in ("given", "family")) for a in item.get("author", []) if isinstance(a, dict)]
-        licenses = item.get("license") or []
-        paper = _paper("crossref", item["title"][0], authors,
-            dates[0][0] if dates[0] else None, doi, "https://doi.org/" + parse.quote(doi, safe="/"),
-            item.get("abstract", ""), license=licenses[0].get("URL") if licenses else None)
+        dates = _list_field(item.get("published"), "date-parts")
+        year = dates[0][0] if dates and isinstance(dates[0], list) and dates[0] else None
+        authors = [" ".join(str(a.get(k) or "") for k in ("given", "family")) for a in _list_field(item, "author") if isinstance(a, dict)]
+        license_url = next((entry["URL"] for entry in _list_field(item, "license")
+                            if isinstance(entry, dict) and isinstance(entry.get("URL"), str)), None)
+        paper = _paper("crossref", title, authors, year, doi, "https://doi.org/" + parse.quote(doi, safe="/"),
+            item.get("abstract", ""), license=license_url)
         # A Crossref link may also describe a subscription or a text-mining
         # licence. Only carry recognized public-repository copies into retrieval.
         resource = item.get("resource") or {}
@@ -395,10 +423,15 @@ def deduplicate(papers, query=""):
         unique.append(chosen)
 
     wanted = _terms(query)
+    query_title = _normalized_words(query)
+    # Multiple works with the same title are common for broad topic queries.
+    # Give an exact-title boost only when it identifies one candidate.
+    matches = [p for p in unique if query_title and _normalized_words(p["title"]) == query_title]
+    exact_match = matches[0] if len(matches) == 1 else None
     def score(paper):
         title = len(wanted & _terms(paper["title"]))
         body = len(wanted & _terms(paper.get("abstract", "")))
-        return (title * 3 + body, bool(paper.get("abstract")), bool(paper.get("fulltext_url")))
+        return (paper is exact_match, title * 3 + body, bool(paper.get("abstract")), bool(paper.get("fulltext_url")))
     return sorted(unique, key=score, reverse=True)
 
 
@@ -413,8 +446,9 @@ def _search_one(provider, query, limit):
         url = "https://export.arxiv.org/api/query?" + parse.urlencode({"search_query": q, "start": 0, "max_results": limit, "sortBy": "relevance"})
         papers = parse_arxiv(_read_url(url))
     elif provider == "crossref":
-        url = "https://api.crossref.org/works?" + parse.urlencode({"query.bibliographic": query, "rows": limit})
-        papers = parse_crossref(json.loads(_read_url(url)))
+        # Supplementary files can precede their parent article in the API ranking.
+        url = "https://api.crossref.org/works?" + parse.urlencode({"query.bibliographic": query, "rows": limit + 3})
+        papers = parse_crossref(json.loads(_read_url(url)), for_discovery=True)
     elif provider == "openalex":
         from .scholarly_sources import search_openalex
         return search_openalex(query, limit)
@@ -435,24 +469,40 @@ def discover_papers(query: str, limit: int = 5, providers: tuple = PROVIDERS) ->
             or any(p not in PROVIDERS for p in providers) or len(set(providers)) != len(providers)):
         raise PaperError("providers must be unique reviewed source names")
     papers, errors, outcomes = [], [], []
+    attempts = dict.fromkeys(providers, 0)
+
+    def search(name):
+        # Each worker owns one source. Retry only an interrupted, read-only query.
+        attempts[name] = 1
+        try:
+            return _search_one(name, query.strip(), limit)
+        except ValueError as exc:
+            if getattr(exc, "status", None) != "connection_error":
+                raise
+        attempts[name] = 2
+        return _search_one(name, query.strip(), limit)
+
     with ThreadPoolExecutor(max_workers=len(providers)) as pool:
-        pending = [(name, pool.submit(_search_one, name, query.strip(), limit)) for name in providers]
+        pending = [(name, pool.submit(search, name)) for name in providers]
         for name, future in pending:
             try:
                 rows = future.result()
                 papers.extend(rows)
-                outcomes.append({"provider": name, "status": "ok" if rows else "no_results", "count": len(rows)})
+                outcomes.append({"provider": name, "status": "ok" if rows else "no_results", "count": len(rows), "attempts": attempts[name]})
             except (ValueError, TypeError, OSError, KeyError) as exc:
                 status = getattr(exc, "status", "source_unavailable")
                 detail = {"provider": name, "status": status, "error": f"{type(exc).__name__}: {exc}"}
                 if getattr(exc, "http_status", None) is not None:
                     detail["http_status"] = exc.http_status
                 errors.append(detail)
-                outcomes.append({"provider": name, "status": status, "count": 0})
-    status = "partial" if errors and papers else "failed" if errors else "ok" if papers else "no_results"
+                outcomes.append({"provider": name, "status": status, "count": 0, "attempts": attempts[name]})
+    if errors:
+        status = "failed" if len(errors) == len(providers) else "partial"
+    else:
+        status = "ok" if papers else "no_results"
     return {"papers": deduplicate(papers, query)[:limit], "errors": errors,
             "status": status, "providers": outcomes,
-            "requests": len(providers), "query": query.strip(),
+            "requests": sum(attempts.values()), "query": query.strip(),
             "note": "Search coverage is limited to the selected public databases; retrieval is not a systematic-review completeness guarantee."}
 
 

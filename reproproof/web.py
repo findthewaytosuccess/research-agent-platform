@@ -132,8 +132,14 @@ def chat_answer(result, study, report_text):
     if result.get("organized"):
         org=result["organized"]; counts=org.get("ingest",{})
         records = counts.get("records", [])
+        labels = {"arxiv": "arXiv", "europepmc": "Europe PMC", "crossref": "Crossref", "openalex": "OpenAlex"}
+        reasons = {"rate_limited": "限流", "connection_error": "连接中断或超时", "auth_required": "需要认证",
+                   "access_denied": "访问受限", "invalid_response": "返回数据异常"}
+        unavailable = [labels[s["provider"]] + "（" + reasons.get(s["status"], "请求失败") + "）"
+                       for s in result.get("search_providers", []) if s.get("provider") in labels and s.get("status") not in {"ok", "no_results"}]
+        notice = "本轮未能检索的来源：" + "、".join(unavailable) + "。" if unavailable else ""
         if not records:
-            return result.get("stop_reason") or "本轮未取得可入库的文献，请查看检索来源记录。"
+            return "\n".join(filter(None, [result.get("stop_reason") or "本轮未取得可入库的文献。", notice]))
         full = sum(p.get("access_level") == "fulltext" for p in records)
         lines = [f"已整理文献到 **{org.get('collection','文库')}**。本轮归档 {len(records)} 篇，已有全文 {full} 篇，待补全文 {len(records) - full} 篇。", ""]
         levels = {"fulltext": "全文", "abstract": "摘要", "metadata": "题录"}
@@ -142,6 +148,8 @@ def chat_answer(result, study, report_text):
         skipped = sum(isinstance(e, dict) and e.get("node") == "acquire_explicit" for e in result.get("errors", []))
         if skipped:
             lines.append(f"另有 {skipped} 个指定标识未取得题录，详情见检索记录。")
+        if notice:
+            lines.append(notice)
         return "\n".join(lines)
     claims = result.get("subclaims", [])
     if claims:

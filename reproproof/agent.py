@@ -24,6 +24,7 @@ class AgentState(TypedDict, total=False):
     mcp: dict
     intent: dict
     papers: list
+    search_providers: list
     web_search: dict
     pinned_ids: list
     tasks: list
@@ -330,7 +331,7 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
         records = list(merged.values())[:paper_limit]
         save(dest / f"search-{round_number}.json", {"query": query, **found})
         save(dest / "papers.json", records)
-        return {"papers": records, "rounds": round_number, "web_search": web,
+        return {"papers": records, "rounds": round_number, "web_search": web, "search_providers": found.get("providers", []),
                 "errors": state.get("errors", []) + [{"node": "discover", "error": str(e)} for e in found["errors"]]}
 
     def fetch(state):
@@ -715,9 +716,15 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
         elif not synthesis and not state.get("experiment") and not state.get("draft") and not state.get("error") and not state.get("mcp", {}).get("handled") and not state.get("organized"):
             gaps = gaps + ["没有可取阅的资料；联网已关闭或尚未提供本地材料。请开启公开检索或补充文献。"]
         status = "completed" if synthesis or state.get("experiment") or state.get("mcp", {}).get("handled") or state.get("organized") else "needs_evidence"
-        if state.get("organized") and not state["organized"].get("exports",{}).get("count"):
+        if state.get("organized") and not state["organized"]["ingest"]["paper_ids"]:
             status="needs_evidence"
-            gaps += ["本轮未取得可整理的文献；请提供明确论文标识、本地资料或更具体的检索主题。"]
+            sources_checked = state.get("search_providers", [])
+            if sources_checked and all(s["status"] not in {"ok", "no_results"} for s in sources_checked):
+                gaps.append("本轮检索来源均未能完成请求，未取得可整理的文献。请稍后重试。")
+            elif sources_checked:
+                gaps.append("本轮未取得匹配的文献，可以调整检索词后再试。")
+            else:
+                gaps.append("本轮未取得可整理的文献，请提供论文标识、本地资料或更具体的检索主题。")
         if "review" in state.get("tasks",[]) and synthesis and not (synthesis.get("claims") or synthesis.get("comparisons")):
             status="needs_evidence"
             if synthesis.get("review_items"):
@@ -757,6 +764,8 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
                   "subclaims": state.get("experiment", {}).get("subclaims", []),
                   "errors": state.get("errors", []), "graph": graph_name, "checkpoint": str(dest / "checkpoints.sqlite"),
                   "mcp": state.get("mcp"), "resolved_question": task_question(state), "organized":state.get("organized")}
+        if state.get("search_providers"):
+            result["search_providers"] = state["search_providers"]
         tasks=state.get("tasks",[])
         experiment=state.get("experiment",{})
         ex_status=project_tasks.experiment_outcome(experiment,len(cases) or 1) if experiment else "needs_evidence"

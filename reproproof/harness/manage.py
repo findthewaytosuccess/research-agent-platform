@@ -41,8 +41,14 @@ def saved_skill(root, sid, name, description):
             continue
         p = directory / record["folder"]
         protocol = json.loads((p / "protocol.json").read_bytes())
-        lines.append("- " + record["tool"] + " · " + str(protocol["gap"])[:240])
         args = protocol.get("arguments", {})
+        lines.append(
+            "- 使用 "
+            + record["tool"]
+            + "，以本次输入绑定参数 "
+            + ", ".join(sorted(args))
+            + "。"
+        )
         if "expressions" in args:
             lines.append(
                 "  复用经过运行的预测表达式，按本次字段重新绑定："

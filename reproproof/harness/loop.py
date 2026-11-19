@@ -312,7 +312,12 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None):
                     version=spec.get("digest") or spec.get("version"),
                     arguments=args,
                     dataset=meta,
-                    split="chronological prefix; floor(n*train_fraction), default 0.8",
+                    split=(
+                        "chronological prefix; floor(n*train_fraction), default 0.8"
+                        if key == "numeric.forecast"
+                        or spec.get("operation") == "walk_forward"
+                        else None
+                    ),
                 ),
             )
             stamp = json.dumps([key, args], sort_keys=True, ensure_ascii=False)

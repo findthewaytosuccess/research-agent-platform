@@ -14,6 +14,8 @@ python start.py plan-task --question "调研相关论文，同时核验已有CSV
 
 ## 项目结构与团队开发
 
+要执行已审核的本地任务计划，可使用独立的科研工作流 Runtime。它将任务绑定到五个固定处理器，保存原始资料和证据的精确版本，并支持中断恢复。首次体验可运行 `python scripts/demo_research_workflow.py --out runs/my-runtime-demo`，打开生成的 `D1/report-view.md`。命令、绑定示例和故障处理见 [科研工作流 Runtime V1](docs/RESEARCH_WORKFLOW_RUNTIME_V1.md)。
+
 本项目采用 Python 单服务结构：`ThreadingHTTPServer` 提供本地 HTTP 接口，`ThreadPoolExecutor` 运行长任务；前端为原生 HTML/CSS/JavaScript，使用已有进度轮询，不需要 npm 构建。Agent 使用 LangGraph/SQLite 检查点，模型通过 DeepSeek 或本地兼容接口接入；MCP 扩展工具，Matplotlib/SVG/draw.io 生成论文图，Word/LaTeX 导出依赖可选文档运行时。
 
 | 目录/文件 | 用途 |

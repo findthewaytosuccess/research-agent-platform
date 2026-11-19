@@ -9,8 +9,9 @@
 在项目根目录使用现有 Python 环境。以下产生新运行目录的命令需要空目标。
 
 ```powershell
-python start.py serve --out runs/harness07-acceptance/skill-demo --port 8817
+python start.py serve --out runs/harness07-acceptance/ship-skill --port 8819
 python scripts/demo_harness_maturity.py --select-skill --source runs/conversation06-acceptance/formal/nile.csv --out runs/harness07-skill-new
+python scripts/demo_harness_controls.py --source runs/conversation06-acceptance/formal/nile.csv --out runs/harness07-controls-new
 python scripts/replay_harness_checkpoint.py --source runs/conversation06-acceptance/formal/nile.csv --out runs/harness07-restart-new
 python -m unittest discover -s tests -p test_harness_maturity.py -v
 python scripts/validate_clean.py

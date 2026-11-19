@@ -11,3 +11,9 @@
 | 独立专业任务 | 已实现 | orchestration/tasks.py、pi_rpc.py | 复用独立文献/代码/审查上下文与父预算；核验真实委派、收回结果与版本 |
 | 研究恢复与故障 | 部分实现 | graph_runtime.py、research_runtime、conversation_recovery.py | 复用冻结 DAG、幂等运行和登记工件；验收保留故障与恢复前后状态 |
 | 运行可观测性 | 部分实现 | chat-history.sqlite 的 cm_usage、cm_task，研究 progress.json | 将模型调用、条件版本、窗口、用量及工件事件关联到真实研究运行，并在工作台查看 |
+
+## 本机验收
+
+V6 同题基线的当轮得分为 1/8。V7 在 128,000 累计预算下为 7/8，在 256,000 下为 6/8。每档均实际执行八组各 20 轮，两档单次窗口采用相同的 64,000 字节保守估算。加入已送达的后台回执后，两档均为 7/8。最终一档分歧来自文献总结的评审裁剪；双会话中的研究在收到暂停请求前已经完成。独立的长作业已贯通暂停、交流、条件修订及恢复。[长对话结果与复演路径](docs/HARNESS_V7_ACCEPTANCE.md)
+
+阅读子任务的实测用量落在自己的账项，汇总到本次研究和所属会话。恢复在原工作台的 Run 与 Revision 上进行，逐条复核已登记动作。对正在外部执行、尚无受理回执的动作仍需核对现场。[子任务](reproproof/harness/delegation.py) · [研究恢复](reproproof/harness/recovery.py)

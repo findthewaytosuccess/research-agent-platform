@@ -103,7 +103,7 @@ def previous_evidence(reg,records,query):
             hits.append(dict(step=r.get("step"),ref=r["ref"],snippet=snippet,offset=start))
     return hits
 
-def execute(req, root, s, dest, reg, pool, meter, action, previous=None):
+def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpoint=None):
     cat = Catalog(root)
     cfg = req.get("harness", {})
     dataset = cfg.get("dataset")
@@ -136,12 +136,13 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None):
     performed = []
     records = []
     work = dest / "experiment"
-    work.mkdir()
+    work.mkdir(exist_ok=checkpoint is not None)
     goal = req["question"]
     snapshot=req.get("conversation_state") or {}
     meter.conversation_state=snapshot
     instruction=req["constraints"].get("followup","")
-    prompt_goal=(str(instruction)+"\n当前用户请求优先；原研究主题仅供指代消解："+goal) if instruction else goal
+    # The active scope is carried separately. Completed operations are history.
+    prompt_goal=str(instruction or goal)
     if snapshot:prompt_goal+="\n本轮绑定的有效要求："+json.dumps(snapshot["items"],ensure_ascii=False)
     from ..conversation_commands import requested_reads
     simple_reads=requested_reads(instruction or goal,meta["columns"]) if meta and not opts else []
@@ -186,6 +187,14 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None):
 
     for k in preferred:
         use_skill(k)
+    if checkpoint:
+        records.extend(checkpoint["records"])
+        observations.extend(records)
+        performed.extend(checkpoint["performed"])
+        tried.update(checkpoint["tried"])
+        project_pending=checkpoint["project_pending"]
+        for skill in checkpoint["skills"]:
+            if skill in entries:use_skill(skill)
     available = discover(entries, prompt_goal)
 
     def overview():
@@ -202,7 +211,7 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None):
         return [idx[k] for k in dict.fromkeys(ids)]
 
     try:
-        for step in range(1, meter.limit["model_calls"] + 1):
+        for step in range(len(records)+1, meter.limit["model_calls"] + 1):
             if hasattr(meter,"boundary"):meter.boundary()
             if (dest.parent / "pause.request").exists():
                 gaps.append("Paused at an action boundary")
@@ -428,7 +437,7 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None):
                         from .delegation import delegate_read
                         card = delegate_read(
                             p,
-                            prompt_goal,
+                            instruction or goal,
                             args["focus"][p["id"]],
                             meter,
                             reg,
@@ -677,6 +686,9 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None):
             )
             observations.append(record)
             records.append(record)
+            if not checkpoint and len(records)==1 or key in {"research.search","research.acquire"}:
+                save(dest/"checkpoint-materials.json",pool)
+            save(dest/"harness-checkpoint.json",dict(state=s,records=records,performed=performed,tried=sorted(tried),skills=list(skills),project_pending=project_pending,usage=meter.summary(),saved_at=time.time(),next_step=step+1))
             action(
                 "use_capability",
                 gap,

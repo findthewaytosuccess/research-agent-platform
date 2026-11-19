@@ -38,7 +38,7 @@ def client(make, provider, kwargs):
         result=None
         m.calls.append(record)
         try:
-            with m.quota.ticket(size + cap) as charge:
+            with m.quota.ticket(size + cap,size) as charge:
                 charge["sent"] = True
                 try:
                     result=respond(messages)

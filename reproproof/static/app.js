@@ -434,7 +434,15 @@ async function watchTurn(chat,id){
 }
 async function showConversationState(){
   const chat=state.chatId;const data=chat?await api('/api/conversations/'+chat+'/state'):{version:0,items:[],tasks:[]};if(chat!==state.chatId)return;
-  $('memory-state').textContent='条件版本 '+data.version;$('memory-tasks').replaceChildren();
+  $('memory-state').textContent='条件版本 '+data.version+(data.budget?' · 会话已计量 '+data.budget.accounted_tokens+' / '+data.budget.token_limit+' tokens':'');$('memory-tasks').replaceChildren();
+  if(data.events?.length){
+    const details=el('details'),heading=el('summary','','运行轨迹与用量');details.append(heading);
+    for(const event of data.events){
+      const p=event.payload;const info=[event.at,p.role||p.tool||event.kind,p.actual!=null?p.actual+' tokens':null,p.artifact_ref,p.error].filter(Boolean);
+      details.append(el('p','',info.join(' · ')));
+    }
+    $('memory-tasks').append(details);
+  }
   async function update(message,extra){try{await api('/api/turns',{question:message,chat_id:chat,request_id:crypto.randomUUID().replaceAll('-',''),sources:[],cases:[],max_actions:1,max_experiments:0,provider:$('provider').value,mode:'agent',network:false,...extra});await refreshTurnChat(chat)}catch(e){toast(e.message,true)}}
   function button(label,fn){const b=el('button','',label);b.type='button';b.onclick=fn;return b}
   for(const v of data.items){const p=el('p','',v.body+' ');p.append(button('查看原话',()=>document.querySelector('[data-message-id="'+CSS.escape(v.source)+'"]')?.scrollIntoView({block:'center'})),button('修正',()=>{const q=prompt('更新这项研究条件',v.body);if(q?.trim())update(q.trim(),{edit:[{op:'replace',kind:v.kind,quote:q.trim(),target:v.id}]})}),button('撤销',()=>{const q='撤销条件：'+v.body;update(q,{edit:[{op:'retract',kind:v.kind,quote:q,target:v.id}]})}));$('memory-tasks').append(p)}

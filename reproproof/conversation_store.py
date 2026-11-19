@@ -196,6 +196,14 @@ class Memory:
             rows=db.execute("SELECT seq,owner,kind,at,payload FROM cm_event WHERE "+where+" ORDER BY seq DESC LIMIT ?",(*params,limit))
             return [dict(r)|{"payload":json.loads(r["payload"])} for r in reversed(list(rows))]
 
+    def budget_view(self,chat,call_limit,token_limit,window):
+        with self.db() as db:
+            spent=db.execute("SELECT COALESCE(SUM(calls),0),COALESCE(SUM(tokens),0) FROM cm_charge WHERE chat=?",(chat,)).fetchone()
+            held=db.execute("SELECT COALESCE(SUM(cap),0),COALESCE(SUM(tokens),0) FROM cm_reserve WHERE chat=?",(chat,)).fetchone()
+            rows=db.execute("SELECT json_extract(payload,'$.basis'),SUM(json_extract(payload,'$.accounted')) FROM cm_event WHERE chat=? AND kind='model' GROUP BY 1",(chat,))
+            counts=dict(rows)
+        return dict(calls=spent[0],accounted_tokens=spent[1],call_limit=call_limit,token_limit=token_limit,inflight_tokens=held[1],provider_tokens=counts.get("provider",0),estimated_tokens=counts.get("estimated_bytes",0),window_bytes=window)
+
     def tasks(self, chat):
         with self.db() as db:
             return [

@@ -42,6 +42,7 @@ class Conversation:
         self.locks = [threading.Lock() for _ in range(63)]
         self.slots = threading.BoundedSemaphore(6)
         self.dispatch = threading.Lock()
+        self.quick_results={}
         self.summary_threshold = int(os.getenv("REPROPROOF_SUMMARY_BYTES", "8500"))
         self.window = int(os.getenv("REPROPROOF_CONTEXT_BYTES", "64000"))
         self.limit_calls = int(os.environ.get("REPROPROOF_SESSION_CALLS","160"))
@@ -69,6 +70,7 @@ class Conversation:
             "summary": self.mem.summary(chat),
             "observations": obs,
             "events":self.mem.events(chat,limit=12),
+            "budget":self.mem.budget_view(chat,self.limit_calls,self.limit_tokens,self.window),
         }
 
     @contextmanager
@@ -96,7 +98,7 @@ class Conversation:
                     + 128
                     + kw["max_tokens"]
                 )
-                with quota.ticket(size) as charge:
+                with quota.ticket(size,size-kw["max_tokens"]) as charge:
                     charge["sent"] = True
                     result=None
                     try:
@@ -661,14 +663,14 @@ class Conversation:
                     dict(target=jid, task_status=task["status"]),
                 )
             with self.mem.db(True) as db:
-                if (
-                    db.execute(
-                        "UPDATE cm_task SET status=? WHERE id=? AND chat=? AND status=?",
-                        (change, jid, t["chat"], task["status"]),
-                    ).rowcount
-                    != 1
-                ):
-                    return self.finish_after_race(t)
+                current=db.execute("SELECT status,progress FROM cm_task WHERE id=? AND chat=?",(jid,t["chat"])).fetchone()
+                task={**task,"status":current["status"],"progress":current["progress"]}
+                allowed={"pause":{"running","queued"},"resume":{"paused","pause_requested"},"cancel":{"running","queued","paused","pause_requested"}}
+                if task["status"] not in allowed[op]:change=None
+                elif op=="resume":
+                    with self.server.lock:dispatched=self.server.jobs.get(jid,{}).get("dispatched",False)
+                    change="running" if dispatched else "queued"
+                if change:db.execute("UPDATE cm_task SET status=? WHERE id=? AND chat=?",(change,jid,t["chat"]))
             self.kick(t["chat"])
         msg = {
             "running": "正在执行",
@@ -689,8 +691,6 @@ class Conversation:
             dict(target=jid, task_status=change or task["status"]),
         )
 
-    def finish_after_race(self, t):
-        raise ValueError("任务刚刚改变状态，请重新查看")
 
     def start(self, t, q, profile, opts, state, parent):
         chat = t["chat"]
@@ -790,13 +790,40 @@ class Conversation:
                 message="等待研究",
                 started=time.monotonic(),
             )
+        acknowledgement="研究已排队。"
+        if cfg["materials"] and re.search(r"读|文献|论文|方法资料",q) and not self.explicit_table_read(q,opts):
+            from .analyst.materials import resolve
+            from .harness.reading import passages
+            opened=[]
+            for ref in cfg["materials"][:3]:
+                if not ref.startswith("library:"):continue
+                paper=resolve(ref,self.server.out,profile)
+                parts=passages(paper["text"],q,limit=1)
+                if parts:
+                    pos,body=parts[0]
+                    opened.append(f'{paper["title"]}（{ref}，字符 {pos} 起）：“{body[:300]}”')
+            if opened:acknowledgement+="已打开以下资料，后续研究会登记对应证据。\n"+"\n".join(opened)
         res = self.finish(
             t,
             "research",
-            "研究已排队。",
+            acknowledgement,
             dict(job_id=jid, research_session_id=sid, state_version=state["version"]),
         )
+        signal=None
+        if self.explicit_table_read(q,opts):
+            signal=threading.Event()
+            with self.server.lock:self.quick_results[jid]=signal
         self.kick(chat)
+        if signal:
+            try:
+                if signal.wait(1.5):
+                    with self.mem.db() as db:finished=db.execute("SELECT status,revision FROM cm_task WHERE id=? AND chat=?",(jid,chat)).fetchone()
+                    if finished and finished["status"] in ("completed","partial"):
+                        with self.mem.db() as db:answer=db.execute("SELECT content FROM messages WHERE chat_id=? AND id=?",(chat,t["assistant_id"])).fetchone()[0]
+                        res.update(reply=answer,task_status=finished["status"],revision=finished["revision"])
+                        with self.mem.db(True) as db:db.execute("UPDATE cm_turn SET receipt=? WHERE chat=? AND request=?",(dump(res),chat,t["request"]))
+            finally:
+                with self.server.lock:self.quick_results.pop(jid,None)
         return res
 
     def kick(self, chat):
@@ -859,7 +886,7 @@ class Conversation:
                 self.server.jobs[jid].update(message=msg, progress=event)
             gained=event.get("gained")
             receipt=gained if isinstance(gained,dict) else {}
-            self.mem.event(chat,jid,"research.action",dict(sid=sid,action=event.get("action"),progress=msg,state_version=row["state_version"],tool=receipt.get("tool"),artifact_ref=receipt.get("ref"),error=receipt.get("reason")))
+            self.mem.event(chat,jid,"research.action",dict(sid=sid,action=event.get("action"),progress=msg,state_version=row["state_version"],tool=receipt.get("tool"),artifact_ref=receipt.get("ref"),error=receipt.get("reason"),delegated_refs=receipt.get("delegated_refs",[]),seconds=receipt.get("seconds")))
             boundary()
 
         def boundary():
@@ -890,9 +917,10 @@ class Conversation:
         art = []
         try:
             boundary()
+            with self.mem.db(True) as db:db.execute("UPDATE cm_task SET progress='正在准备选定资料' WHERE id=? AND progress='等待研究'",(jid,))
             with self.server.lock:
                 self.server.jobs[jid].update(status="running", message="开始研究")
-            if cfg.get("resume_checkpoint"):
+            if cfg.get("resume_checkpoint") and cfg["resume_checkpoint"][1]!="harness":
                 from .orchestration.recovery import resume
 
                 rev, step = cfg["resume_checkpoint"]
@@ -981,7 +1009,10 @@ class Conversation:
                     old = (
                         self.server.out / "deep-research" / sid / "latest.json"
                     ).exists()
-                    if old:
+                    if cfg.get("resume_checkpoint"):
+                        from .harness.recovery import resume
+                        s=resume(self.server.out,sid,cfg["resume_checkpoint"][0],row["request"],m,progress)
+                    elif old:
                         s = service.continue_research(
                             self.server.out,
                             sid,
@@ -1078,6 +1109,8 @@ class Conversation:
                     message=reply[:350],
                     finished=time.monotonic(),
                 )
+                signal=self.quick_results.get(jid)
+                if signal:signal.set()
             self.kick(chat)
 
 

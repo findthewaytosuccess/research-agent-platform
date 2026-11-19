@@ -126,7 +126,7 @@ def read(paper, goal, focus, meter, reg, dest, previous=None):
         inspected=seen + [[a, a + len(t)] for a, t in excerpts],
     )
     if not excerpts:
-        card["unknown"] = ["no_readable_text"]
+        card["unknown"] = [] if card["facts"] else ["already_inspected_sections" if text and seen else "no_readable_text"]
         return card
     result = meter.call(
         "locate_evidence",
@@ -190,6 +190,13 @@ def read(paper, goal, focus, meter, reg, dest, previous=None):
             card["coverage"].append(
                 dict(start=offset, end=offset + len(quote), focus=focus)
             )
+    if not card["facts"] and len(text)<=500 and paper["access_level"]=="fulltext" and set(_tokens(goal+" "+focus)) & set(_tokens(text)):
+        # Preserve the complete primary passage when a short supplied note can be
+        # inspected directly. No inferred method or numerical conclusion is added.
+        with reg.db(True) as db:
+            item=evidence.register(reg,db,art,dict(type="text_span",char_start=0,char_end=len(text)))["evidence"]
+        card["facts"]["source_passage"]=dict(value="原文摘录："+text,origin="source_explicit",evidence_id=item["evidence_id"],artifact_ref=art,start=0,end=len(text),quote=text)
+        card["coverage"].append(dict(start=0,end=len(text),focus=focus))
     if not card["facts"]:
         card["unknown"] = ["requested_fact_not_located_in_read_sections"]
     return card

@@ -45,6 +45,16 @@ def checkpoint(c, task):
             and not (path.parent / "task-result.json").exists()
         ):
             records.append((path.parent.parent.parent.name, path.parent.name))
+    with c.mem.db() as db:
+        job=db.execute("SELECT request FROM cm_task WHERE id=? AND sid=?",(task["id"],task["sid"])).fetchone()
+    if not job:return None
+    accepted=[]
+    for p in folder.glob("rev-*/harness-checkpoint.json"):
+        cp=json.loads(p.read_bytes())
+        if cp["state"]["request"].get("conversation_state",{}).get("request_id")==job[0] and not (p.parent/"research_summary.json").exists() and not (p.parent/"experiment"/f"step-{cp['next_step']:02d}").exists():
+            accepted.append((p.parent.name,"harness"))
+    if len(accepted)==1:return accepted[0]
+    records=[r for r in records if json.loads((folder/r[0]/"experiment"/r[1]/"task-context.json").read_bytes()).get("research_state",{}).get("request_id")==job[0]]
     if len(records) != 1:
         return None
     return records[0]

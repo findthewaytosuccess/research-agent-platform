@@ -1,12 +1,16 @@
 """Metered JSON requests through the existing model provider."""
 
 import json
+from contextvars import ContextVar
 import time
 from pathlib import Path
 
 from ..planner import live_client, ModelCallError
 from ..context_assembler import ContextAssembler, usage_cost
 import os
+
+
+subtask_owner = ContextVar("research_subtask_owner", default=None)
 
 
 class BudgetError(ValueError):
@@ -107,6 +111,8 @@ class Meter:
             input_bytes_bound=reserve,
             output_cap=cap,
         )
+        if subtask_owner.get():
+            row["subtask"] = subtask_owner.get()
         row["assembly"] = assembly
         self.calls.append(row)
         value = None

@@ -27,6 +27,9 @@ class Quota:
 
     @contextmanager
     def ticket(self, upper, input_bound=None):
+        from .analyst.model import subtask_owner
+        subtask = subtask_owner.get()
+        owner = f"{self.owner}/{subtask}" if subtask else self.owner
         key = uuid4().hex
         with self.mem.db(True) as db:
             from .conversation_recovery import alive
@@ -61,7 +64,7 @@ class Quota:
             )
             db.execute(
                 "INSERT INTO cm_inflight_detail VALUES(?,?,?,?)",
-                (key, os.getpid(), self.owner, input_bound or 0),
+                (key, os.getpid(), owner, input_bound or 0),
             )
         actual = {"tokens": input_bound or 0, "sent": False}
         try:
@@ -75,7 +78,7 @@ class Quota:
                 if actual["sent"]:
                     db.execute(
                         "INSERT INTO cm_charge VALUES(?,?,?,1,?)",
-                        (self.chat, key, self.owner, actual["tokens"]),
+                        (self.chat, key, owner, actual["tokens"]),
                     )
 
     def external(self, measured):

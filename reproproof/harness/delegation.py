@@ -35,7 +35,7 @@ class ChildBudget:
 
 
 def delegate_read(paper, goal, focus, meter, reg, attempt, previous):
-    from ..analyst.model import Meter
+    from ..analyst.model import Meter, subtask_owner
 
     child = (
         ChildBudget(meter, 2)
@@ -43,7 +43,14 @@ def delegate_read(paper, goal, focus, meter, reg, attempt, previous):
         else meter
     )
     start = len(meter.calls)
-    card = read(paper, goal, focus, child, reg, attempt, previous)
+    name = "reading-" + hashlib.sha256(paper["id"].encode()).hexdigest()[:20]
+    key = f"{attempt.name}/{name}"
+    token = subtask_owner.set(key)
+    try:
+        card = read(paper, goal, focus, child, reg, attempt, previous)
+    finally:
+        subtask_owner.reset(token)
+    calls = [c for c in meter.calls[start:] if c.get("subtask") == key]
     refs = sorted({v["artifact_ref"] for v in card["facts"].values()})
     report = dict(
         goal=focus,
@@ -54,10 +61,12 @@ def delegate_read(paper, goal, focus, meter, reg, attempt, previous):
         parent_state_version=getattr(meter, "conversation_state", {}).get(
             "state_version"
         ),
-        model_calls=len(meter.calls) - start,
+        subtask=key,
+        model_calls=len(calls),
+        provider_tokens=sum(c.get("accounted_tokens", 0) for c in calls if c.get("accounting_basis") == "provider"),
+        estimated_tokens=sum(c.get("accounted_tokens", 0) for c in calls if c.get("accounting_basis") == "estimated_bytes"),
         budget_calls=2,
     )
-    name = "reading-" + hashlib.sha256(paper["id"].encode()).hexdigest()[:20]
     path = attempt / (name + ".json")
     path.write_text(json.dumps(report, ensure_ascii=False), encoding="utf8")
     card["reading_task_ref"] = reg.register(path, name, deps=refs)["record"]["ref"]

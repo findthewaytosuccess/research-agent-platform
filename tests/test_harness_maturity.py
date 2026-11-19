@@ -62,6 +62,29 @@ class MaturityTests(unittest.TestCase):
             budget = mem.budget_view(chat, 1, 2000, 64000)
             self.assertEqual((budget["calls"], budget["accounted_tokens"], budget["provider_tokens"]), (1, 11, 11))
 
+    def test_subtask_receipts_are_isolated_and_sum_to_parent_quota(self):
+        from reproproof.analyst.model import subtask_owner
+        from reproproof.conversation_budget import Quota
+        from reproproof.web import WorkbenchServer
+
+        with tempfile.TemporaryDirectory() as tmp:
+            server = WorkbenchServer(Path(__file__).resolve().parents[1], Path(tmp), 0)
+            self.addCleanup(server.server_close)
+            chat = server.chat_store.create("delegation")["id"]
+            mem = server.conversation.mem
+            quota = Quota(mem, chat, "job", 3, 500)
+            for owner, usage in [(None, 25), ("read-a", 13), ("read-b", 18)]:
+                token = subtask_owner.set(owner)
+                try:
+                    with quota.ticket(100, 15) as receipt:
+                        receipt.update(sent=True, tokens=usage)
+                finally:
+                    subtask_owner.reset(token)
+            with mem.db() as db:
+                charges = dict(db.execute("SELECT owner,tokens FROM cm_charge WHERE chat=?", (chat,)))
+                self.assertEqual(tuple(quota.totals(db)), (3, 56))
+            self.assertEqual(charges, {"job": 25, "job/read-a": 13, "job/read-b": 18})
+
     def test_provider_window_failure_reassembles_once(self):
         from reproproof.planner import ModelCallError
 

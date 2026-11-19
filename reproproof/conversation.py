@@ -110,7 +110,7 @@ class Conversation:
                         from .context_assembler import usage_cost
                         charge["tokens"],basis=usage_cost(usage,size-kw["max_tokens"],result)
                         record=m.calls[-1] if m.calls else {}
-                        self.mem.event(chat,owner,"model",dict(role=record.get("role"),model=model,actual=usage.get("total_tokens"),accounted=charge["tokens"],basis=basis,assembly=record.get("assembly"),error=(response.calls or [{}])[-1].get("error_code")))
+                        self.mem.event(chat,owner,"model",dict(role=record.get("role"),subtask=record.get("subtask"),model=model,actual=charge["tokens"] if basis=="provider" else None,accounted=charge["tokens"],basis=basis,assembly=record.get("assembly"),error=(response.calls or [{}])[-1].get("error_code")))
 
             run.calls = []
             return model, run

@@ -73,7 +73,8 @@ def run(out, source):
         first = study(goal)
         jid = first["job_id"]
         # Wait for dispatch, then control the actual task at a supported boundary.
-        wait(jid, {"running"})
+        active = wait(jid, {"running"})
+        while_running = turn("你是谁？")
         turn("暂停当前研究", command="pause", target=jid)
         paused = wait(jid, {"paused"})
         status = turn("当前进度？")
@@ -121,6 +122,7 @@ def run(out, source):
         cancelled = wait(third["job_id"], {"cancelled"})
         checks = dict(
             identity=welcome["action"] == "respond",
+            chat_during_research=active["status"] == "running" and while_running["action"] == "respond",
             paused=paused["status"] == "paused",
             chat_while_paused=hello["action"] == "respond",
             status=status.get("task_status") == "paused",

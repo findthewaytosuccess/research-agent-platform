@@ -213,7 +213,9 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
         return [idx[k] for k in dict.fromkeys(ids)]
 
     try:
-        for step in range(len(records)+1, meter.limit["model_calls"] + 1):
+        step_limit=max(meter.limit["model_calls"],len(simple_reads)+1)
+        for step in range(len(records)+1, step_limit + 1):
+            if meter.remaining()<=0:raise ValueError("Research wall-time limit reached")
             if hasattr(meter,"boundary"):meter.boundary()
             if (dest.parent / "pause.request").exists():
                 gaps.append("Paused at an action boundary")
@@ -694,7 +696,7 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
             )
             observations.append(record)
             records.append(record)
-            if not checkpoint and len(records)==1 or key in {"research.search","research.acquire"}:
+            if (not checkpoint and len(records)==1) or key in {"research.search","research.acquire"}:
                 save(dest/"checkpoint-materials.json",pool)
             save(dest/"harness-checkpoint.json",dict(state=s,records=records,performed=performed,tried=sorted(tried),skills=list(skills),project_pending=project_pending,usage=meter.summary(),saved_at=time.time(),next_step=step+1))
             action(

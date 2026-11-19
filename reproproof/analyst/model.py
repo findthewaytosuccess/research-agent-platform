@@ -49,11 +49,12 @@ class Meter:
         self.factory = factory
         self.started = time.monotonic()
         self.calls = []
+        self.denied_requests = []
         self.tokens = 0
         self.searches = 0
         self.reads = 0
-        self.window=int(os.environ.get('REPROPROOF_CONTEXT_BYTES','64000'))
-        self.assembler=ContextAssembler()
+        self.window = int(os.environ.get("REPROPROOF_CONTEXT_BYTES", "64000"))
+        self.assembler = ContextAssembler()
 
     def remaining(self):
         return self.limit["wall_time_seconds"] - (time.monotonic() - self.started)
@@ -68,22 +69,29 @@ class Meter:
         try:
             return self._once(role, task, context, maximum)
         except ModelCallError as exc:
-            if exc.code=="context_overflow":
-                return self._once(role+"/context-retry",task,context,maximum)
+            if exc.code == "context_overflow":
+                return self._once(role + "/context-retry", task, context, maximum)
             if exc.code not in ("invalid_json", "output_truncated"):
                 raise
             return self._once(
                 role + "/format-repair",
-                task + " Keep field values brief. Return compact valid JSON, no commentary.",
+                task
+                + " Keep field values brief. Return compact valid JSON, no commentary.",
                 context,
                 min(7000, maximum * 2),
             )
 
     def _once(self, role, task, context, maximum):
-        messages,assembly=self.assembler.assemble(task,context,self.window,maximum,compact=role.endswith("/context-retry"))
-        reserve=assembly["input_bytes_bound"]
+        messages, assembly = self.assembler.assemble(
+            task, context, self.window, maximum, compact=role.endswith("/context-retry")
+        )
+        reserve = assembly["input_bytes_bound"]
         cap = min(maximum, self.limit["total_tokens"] - self.tokens - reserve)
-        if cap < 128 or self.remaining() < 1 or len(self.calls) >= self.limit["model_calls"]:
+        if (
+            cap < 128
+            or self.remaining() < 1
+            or len(self.calls) >= self.limit["model_calls"]
+        ):
             raise BudgetError(role)
         model, respond = self.factory(
             self.profile,
@@ -92,10 +100,16 @@ class Meter:
             temperature=0.0,
             timeout_seconds=min(75, int(self.remaining())),
         )
-        row = dict(role=role, model=model, status="attempted", input_bytes_bound=reserve, output_cap=cap)
-        row["assembly"]=assembly
+        row = dict(
+            role=role,
+            model=model,
+            status="attempted",
+            input_bytes_bound=reserve,
+            output_cap=cap,
+        )
+        row["assembly"] = assembly
         self.calls.append(row)
-        value=None
+        value = None
         start = time.monotonic()
         try:
             value = respond(messages)
@@ -103,6 +117,11 @@ class Meter:
                 raise ValueError("model_object_required")
             row["status"] = "returned"
             return value
+        except BudgetError:
+            row["status"] = "admission_denied"
+            self.calls.remove(row)
+            self.denied_requests.append(row)
+            raise
         finally:
             rec = (getattr(respond, "calls", []) or [{}])[-1]
             usage = rec.get("usage") or {}
@@ -112,9 +131,12 @@ class Meter:
                 seconds=round(time.monotonic() - start, 3),
                 error=rec.get("error_code"),
             )
-            charged,basis=usage_cost(usage,reserve,value)
-            row.update(accounted_tokens=charged,accounting_basis=basis)
-            self.tokens+=charged
+            charged, basis = usage_cost(usage, reserve, value)
+            row.update(accounted_tokens=charged, accounting_basis=basis)
+            if row["status"] == "admission_denied":
+                row.update(accounted_tokens=0, accounting_basis="not_sent")
+            else:
+                self.tokens += charged
 
     def summary(self):
         return dict(
@@ -122,9 +144,16 @@ class Meter:
             temperature=0.0,
             calls=self.calls,
             model_calls=len(self.calls),
+            denied_requests=len(self.denied_requests),
             charged_tokens=self.tokens,
-            provider_tokens=sum(c.get("usage",{}).get("total_tokens") or 0 for c in self.calls),
-            estimated_tokens=sum(c.get("accounted_tokens",0) for c in self.calls if c.get("accounting_basis")=="estimated_bytes"),
+            provider_tokens=sum(
+                c.get("usage", {}).get("total_tokens") or 0 for c in self.calls
+            ),
+            estimated_tokens=sum(
+                c.get("accounted_tokens", 0)
+                for c in self.calls
+                if c.get("accounting_basis") == "estimated_bytes"
+            ),
             search_requests=self.searches,
             papers_read=self.reads,
             seconds=round(time.monotonic() - self.started, 3),

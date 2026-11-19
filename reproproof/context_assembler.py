@@ -52,7 +52,7 @@ class ContextAssembler:
                 and len(current) > 480
                 and data.get("context_accounting", {}).get("source_message")
             ):
-                chunks = re.findall(r"[^。！？\\n]+[。！？\\n]*|[。！？\\n]+", current)
+                chunks = re.findall(r"[^。！？\n]+[。！？\n]*|[。！？\n]+", current)
                 if "".join(chunks) == current:
                     parts = []
                     for sentence, group in itertools.groupby(chunks):

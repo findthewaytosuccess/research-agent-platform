@@ -32,6 +32,67 @@ class MaturityTests(unittest.TestCase):
         self.assertLess(m.tokens, row["input_bytes_bound"] + 100)
         self.assertEqual(m.summary()["provider_tokens"], 0)
 
+    def test_provider_window_failure_reassembles_once(self):
+        from reproproof.planner import ModelCallError
+
+        sizes = []
+
+        def factory(*a, **kw):
+            def reply(messages):
+                sizes.append(len(json.dumps(messages)))
+                if len(sizes) == 1:
+                    raise ModelCallError("too large", "context_overflow")
+                return {"ok": True}
+
+            reply.calls = [{"usage": {"total_tokens": 42}}]
+            return "test", reply
+
+        m = Meter("local", {}, factory)
+        self.assertEqual(
+            m.call(
+                "plan",
+                "test",
+                {"observations": [{"ref": "a@1", "summary": "x" * 3000}]},
+            ),
+            {"ok": True},
+        )
+        self.assertLess(sizes[1], sizes[0])
+        self.assertEqual(len(m.calls), 2)
+        self.assertEqual(m.summary()["provider_tokens"], 84)
+
+    def test_window_and_cumulative_budget_are_independent(self):
+        # A larger cumulative allowance does not admit a single oversized envelope.
+        m = Meter("local", {"total_tokens": 256000})
+        m.window = 128000
+        with self.assertRaises(ValueError):
+            m.call("test", "test", {"current": "a" * 140000})
+        self.assertFalse(m.calls)
+        m = Meter("local", {"total_tokens": 128000})
+        m.window = 256000
+        from reproproof.analyst.model import BudgetError
+
+        with self.assertRaises(BudgetError):
+            m.call("test", "test", {"current": "a" * 140000})
+        self.assertFalse(m.calls)
+
+    def test_rejected_admission_does_not_bill_a_completion(self):
+        from reproproof.analyst.model import BudgetError
+
+        def factory(*args, **kwargs):
+            def denied(messages):
+                raise BudgetError("shared budget busy")
+
+            denied.calls = []
+            return "fixture", denied
+
+        m = Meter("local", {}, factory)
+        with self.assertRaises(BudgetError):
+            m.call("plan", "test", {}, 2000)
+        self.assertEqual(
+            (m.summary()["model_calls"], m.tokens, m.summary()["denied_requests"]),
+            (0, 0, 1),
+        )
+
     def test_context_pressure_keeps_state_and_full_source_pointer(self):
         state = {"version": 8, "items": [{"body": "主指标改为 MAE"}]}
         recorded = {

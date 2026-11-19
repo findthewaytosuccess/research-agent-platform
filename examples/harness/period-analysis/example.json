@@ -1,0 +1,34 @@
+{
+  "arguments": {
+    "group_column": "period",
+    "year_column": "year",
+    "method_column": "method",
+    "error_column": "abs_error"
+  },
+  "rows": [
+    {
+      "period": "P1",
+      "year": "2020",
+      "method": "A",
+      "abs_error": "1.0"
+    },
+    {
+      "period": "P1",
+      "year": "2020",
+      "method": "B",
+      "abs_error": "2.0"
+    },
+    {
+      "period": "P1",
+      "year": "2021",
+      "method": "A",
+      "abs_error": "3.0"
+    },
+    {
+      "period": "P1",
+      "year": "2021",
+      "method": "B",
+      "abs_error": "2.0"
+    }
+  ]
+}

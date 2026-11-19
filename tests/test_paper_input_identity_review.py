@@ -169,6 +169,26 @@ class PaperInputIdentityReviewTests(unittest.TestCase):
                 with self.subTest(title=title_lines, route=route.__name__), TemporaryDirectory() as tmp:
                     self.assert_success(route(Path(tmp)), raw)
 
+    def test_iclr_running_header_precedes_verified_primary_title(self):
+        raw = pdf_bytes(["Published as a conference paper at ICLR 2018", TITLE,
+                         "arXiv:" + ARXIV, "Abstract", BODY])
+        self.pdf.return_value = raw
+        for route in (self.explicit, self.automatic):
+            with self.subTest(route=route.__name__), TemporaryDirectory() as tmp:
+                self.assert_success(route(Path(tmp)), raw)
+
+    def test_iclr_header_cannot_hide_a_wrong_title_or_identifier(self):
+        header = "Published as a conference paper at ICLR 2018"
+        openings = ([header, OTHER_TITLE, "arXiv:" + ARXIV],
+                    [header, TITLE, "arXiv:2501.99999v1"],
+                    [OTHER_TITLE, header, TITLE, "arXiv:" + ARXIV],
+                    [header + " - sign in", TITLE, "arXiv:" + ARXIV])
+        for opening in openings:
+            raw = pdf_bytes([*opening, "Abstract", BODY])
+            for route in ("explicit", "automatic"):
+                with self.subTest(opening=opening, route=route):
+                    self.assert_rejected(raw, route)
+
     def test_valid_primary_id_without_a_title_block_remains_supported(self):
         raw = pdf_bytes(["arXiv:" + ARXIV, "Abstract", BODY])
         self.pdf.return_value = raw

@@ -1,5 +1,6 @@
 """Regression checks for selected-copy provenance; all inputs are synthetic."""
 import copy
+from contextlib import closing
 import hashlib
 import json
 from pathlib import Path
@@ -54,7 +55,8 @@ def legacy_nonfulltext(library, root, level):
     pid = library.ingest([paper])["paper_ids"][0]
     rejected = root / "legacy-rejected.html"
     rejected.write_text("<article>Unverified historical response.</article>", encoding="utf-8")
-    with sqlite3.connect(library.path) as db:
+    # sqlite3's context manager ends the transaction, but does not close the file.
+    with closing(sqlite3.connect(library.path)) as db, db:
         row = db.execute("SELECT data_json FROM papers WHERE id=?", (pid,)).fetchone()
         data = json.loads(row[0])
         stale = {"version": "publishedVersion", "license": "unverified-publisher-license",
@@ -79,7 +81,7 @@ class ResourceProvenanceReviewTests(unittest.TestCase):
 
     @staticmethod
     def database_snapshot(library):
-        with sqlite3.connect(library.path) as db:
+        with closing(sqlite3.connect(library.path)) as db, db:
             return tuple(db.iterdump())
 
     def test_discovery_conflict_candidate_is_archived_without_promoting_evidence(self):
@@ -203,7 +205,7 @@ class ResourceProvenanceReviewTests(unittest.TestCase):
                 library.ingest([incoming])
             self.assertEqual(self.database_snapshot(library), before)
             self.assertEqual(library.get(pid)["pmcid"], "PMC123")
-            with sqlite3.connect(library.path) as db:
+            with closing(sqlite3.connect(library.path)) as db, db:
                 columns = [row[1] for row in db.execute("PRAGMA table_info(papers)")]
                 self.assertNotIn("pmcid", columns)
                 self.assertEqual(db.execute("SELECT value FROM settings WHERE key='schema_version'").fetchone()[0], "1")
@@ -339,7 +341,7 @@ class ResourceProvenanceReviewTests(unittest.TestCase):
                     self.assertEqual(record["local_text_path"], legacy["local_text_path"])
                     self.assertEqual(record["provenance"], legacy["provenance"])
                     self.assertFalse(record["public"])
-                with sqlite3.connect(library.path) as db:
+                with closing(sqlite3.connect(library.path)) as db, db:
                     self.assertEqual(db.execute("SELECT data_json FROM papers WHERE id=?", (pid,)).fetchone()[0], raw_json)
                     self.assertEqual(db.execute("SELECT value FROM settings WHERE key='schema_version'").fetchone()[0], "1")
                 self.assertTrue(Path(legacy["raw_path"]).is_file())
@@ -355,7 +357,7 @@ class ResourceProvenanceReviewTests(unittest.TestCase):
                 weak = publication(access_level=level,
                                    abstract="Later synthetic abstract." if level == "abstract" else "")
                 library.ingest([weak])
-                with sqlite3.connect(library.path) as db:
+                with closing(sqlite3.connect(library.path)) as db, db:
                     stored = json.loads(db.execute("SELECT data_json FROM papers WHERE id=?", (pid,)).fetchone()[0])
                 for field in stale_fields:
                     self.assertIsNone(stored.get(field), field)

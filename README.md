@@ -1,8 +1,24 @@
 # ReproProof 科研工作台
 
+深度研究的「证据与实验工具协作」模式可主动取得全文、定位原文，在用户登记的 CSV 上调用 Python 插件、生成数值预测程序或使用已授权的 MCP 服务。实验结果附逐样本数据、可下载图表及独立回执。工作台侧栏进入「深度研究 → 研究能力」即可导入本机工具和技能。[安装、使用与复演](docs/research-harness/README.md)
+
+在工作台侧栏选择「深度研究」，可按子问题补查论文、定位正文、比较实验口径、批判候选方向，并在预算内运行检索策略对照实验。也可用 `python start.py research-deep --question "比较异常检测的评价协议并设计公平消融"`。查看[使用说明与复演命令](docs/research-analyst/README.md)。
+
 面向多个学科的本地科研工作智能体：文献检索与 RAG、证据比较、假设与实验设计、注册工具执行及独立重放、论文写作和确定性科研绘图。数据不足时说明缺项，不把示例或模型生成值当作真实实验。
 
+## 先审阅任务计划
+
+独立命令 `plan-task` 可把当前研究目标拆成任务、依赖、预期产物和待确认问题。默认使用离线规则。
+
+```bash
+python start.py plan-task --question "调研相关论文，同时核验已有CSV，最后整理报告" --out runs/my-first-task-plan
+```
+
+请指定一个新目录。打开 `plan.md` 审阅任务顺序，或读取 `plan.json` 获取结构化计划。所有步骤都待执行。字段、模型选项和限制见 [任务 DAG 规划器 V1](docs/TASK_DAG_V1.md)。
+
 ## 项目结构与团队开发
+
+要执行已审核的本地任务计划，可使用独立的科研工作流 Runtime。它将任务绑定到五个固定处理器，保存原始资料和证据的精确版本，并支持中断恢复。首次体验可运行 `python scripts/demo_research_workflow.py --out runs/my-runtime-demo`，打开生成的 `D1/report-view.md`。命令、绑定示例和故障处理见 [科研工作流 Runtime V1](docs/RESEARCH_WORKFLOW_RUNTIME_V1.md)。
 
 本项目采用 Python 单服务结构：`ThreadingHTTPServer` 提供本地 HTTP 接口，`ThreadPoolExecutor` 运行长任务；前端为原生 HTML/CSS/JavaScript，使用已有进度轮询，不需要 npm 构建。Agent 使用 LangGraph/SQLite 检查点，模型通过 DeepSeek 或本地兼容接口接入；MCP 扩展工具，Matplotlib/SVG/draw.io 生成论文图，Word/LaTeX 导出依赖可选文档运行时。
 

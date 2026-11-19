@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "lab.period-analysis",
+  "name": "Paired Period Error Comparison",
+  "version": "1.0.0",
+  "description": "Compare two or more methods over paired annual observations grouped by period. Validates pairing (same years per group, no repeated method per year per group), then reports per group/method mean and best (minimum) absolute error with compact group-wise rankings.",
+  "entry_point": "plugin:register",
+  "python_requires": ">=3.10"
+}

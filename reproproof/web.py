@@ -9,6 +9,7 @@ import json
 import os
 import re
 import sqlite3
+import subprocess
 from pathlib import Path
 import threading
 import time
@@ -437,6 +438,14 @@ class Handler(BaseHTTPRequestHandler):
         if not self.valid_host():
             return self.send_content(403, {"error": "仅允许本机工作台地址。"})
         route = urlsplit(self.path).path
+        if route == "/research-capabilities":
+            return self.send_content(200,(Path(__file__).parent/"static/capabilities.html").read_text(encoding="utf8"),"text/html; charset=utf-8")
+        if route == "/api/research-capabilities":
+            from .harness.manage import manage
+            return self.send_content(200,manage(self.server.out,{}))
+        if route == "/deep-research" or route.startswith("/api/deep/"):
+            from .analyst.entry import get
+            return get(self,route)
         if route == "/":
             return self.send_content(200, (STATIC_DIR / "index.html").read_text(encoding="utf-8"), "text/html; charset=utf-8")
         if route in {"/static/app.js", "/static/app.css", "/static/paired_form.js"}:
@@ -557,6 +566,15 @@ class Handler(BaseHTTPRequestHandler):
         self.send_content(404, {"error": "页面不存在。"})
 
     def management_post(self, route, value):
+        if route == "/api/research-capabilities":
+            from .harness.manage import manage
+            try:
+                return self.send_content(200,manage(self.server.out,value))
+            except (ValueError,OSError,TypeError,KeyError,subprocess.TimeoutExpired) as exc:
+                return self.send_content(400,{"error":str(exc)[:300]})
+        if route == "/api/deep/jobs":
+            from .analyst.entry import post
+            return post(self,value)
         if not isinstance(value, dict):
             raise ValueError("请求必须为JSON对象。")
         if route in {'/api/figures/jobs','/api/figures/cancel'}:
@@ -720,6 +738,7 @@ class Handler(BaseHTTPRequestHandler):
         route = urlsplit(self.path).path
         supported = {"/api/uploads","/api/jobs", "/api/chats", "/api/mcp/config", "/api/mcp/demo", "/api/mcp/inspect", "/api/mcp/call", "/api/mcp/resource", "/api/mcp/prompt", "/api/library/update", "/api/library/export", "/api/reproduction/continue",
                      '/api/ideas/create','/api/ideas/update','/api/writing/jobs','/api/formatting/jobs','/api/figures/plot','/api/figures/diagram','/api/figures/jobs','/api/figures/cancel'}
+        supported.update({"/api/deep/jobs","/api/research-capabilities"})
         if route not in supported:
             return self.send_content(404, {"error": "页面不存在。"})
         try:

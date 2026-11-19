@@ -44,6 +44,7 @@ function toast(text, error = false) {
   toast.timer = setTimeout(() => { $('toast').hidden = true; }, 4200);
 }
 function safeLink(raw) {
+  if(typeof raw==='string' && /^\/deep-research\?session=[0-9a-f]{32}(&[a-z]+=[a-z0-9-]+)*$/.test(raw))return raw;
   if (typeof raw !== 'string') return null;
   if (raw.startsWith('/artifacts/') && !raw.includes('\\')) return raw;
   try { const url = new URL(raw); return ['http:', 'https:'].includes(url.protocol) ? url.href : null; } catch (_) { return null; }
@@ -114,8 +115,8 @@ function updateScrollButton() { const scroller = $('conversation-scroll'); $('sc
 function syncConversationLayout() { $('workspace').classList.toggle('is-empty', !state.messages.length); updateScrollButton(); }
 function resizeComposer() {
   const node = $('question'); node.style.height = 'auto'; node.style.height = Math.min(node.scrollHeight, 200) + 'px';
-  $('send').disabled = state.busy || state.uploadBusy || !node.value.trim(); $('send').classList.toggle('busy', state.busy);
-  $('send').setAttribute('aria-label', state.busy ? '研究进行中' : '发送研究问题');
+  $('send').disabled = state.sending || state.uploadBusy || !node.value.trim(); $('send').classList.toggle('busy', state.sending);
+  $('send').setAttribute('aria-label', state.sending ? '消息提交中' : '发送研究问题');
   $('character-count').textContent = node.value.length + ' / ' + node.maxLength; $('character-count').hidden = node.value.length < 1300;
   syncConversationLayout();
 }
@@ -226,7 +227,8 @@ async function loadChat(id) {
   $('chat-title').textContent = chat.title || '研究记录'; closeSidebar(); renderMessages(); renderHistory(); restoreDraft(); $('composer-state').textContent = '根据证据回答，重要结论请核验。';
   try { localStorage.setItem('reproproof-current-chat', state.chatId); } catch (_) {}
   const pending = [...state.messages].reverse().find(m => m.role === 'assistant' && m.job_id && !m.result && (!m.content || ['pending', 'running', 'queued'].includes(m.status)));
-  if (pending) { state.busy = true; resizeComposer(); const target = $('messages').querySelector('[data-message-id="' + CSS.escape(pending.id || pending.job_id) + '"]'); pollJob(pending.job_id, pending, target, ++state.pollToken); }
+  if(pending)watchTurn(id,pending.job_id);
+  showConversationState().catch(()=>{});
   scrollToBottom(true);
 }
 function newChat() {
@@ -383,7 +385,7 @@ async function continueReproduction(studyDir, button) {
   }
 }
 async function sendQuestion(event) {
-  event.preventDefault(); const question = $('question').value.trim(); if (!question || state.busy || state.uploadBusy) return;
+  event.preventDefault(); const question = $('question').value.trim(); if (!question || state.sending || state.uploadBusy) return;
   let pairedSpec;
   try { pairedSpec = window.pairedForm.read(); } catch (error) { toast(error.message,true); return; }
   const payload = { question, chat_id: state.chatId, sources: selectedFiles('sources'), cases: selectedFiles('cases'), max_actions: Number($('actions').value), max_experiments: Number($('experiments').value), mode: 'agent', provider: $('provider').value, intent_provider: $('intent-provider').value, network: $('network').checked, embedding: $('embedding').value, paper_limit: Number($('papers').value), mcp_servers: [...state.selectedServers], paper_refs: paperReferences(), collection: $('collection').value.trim() || '默认文库', reproduction_execute: !$('plan-only').checked, upload_ids: [...state.selectedUploads], source_scope: $('source-scope').value };
@@ -391,27 +393,51 @@ async function sendQuestion(event) {
   if (state.selectedIdeaId) payload.idea_id = state.selectedIdeaId;
   Object.assign(payload,templateSelection('paper'));
   if (state.selectedManuscript) payload.manuscript_run = state.selectedManuscript.id;
-  const token = ++state.pollToken, sequence = state.chatSeq;
-  state.busy = true; resizeComposer(); $('composer-state').textContent = '正在准备研究…';
-  try {
-    if (!payload.chat_id) {
-      const chat = await api('/api/chats', { title: question.slice(0, 35) });
-      if (sequence !== state.chatSeq || token !== state.pollToken) { loadHistory().catch(()=>{}); return; }
-      payload.chat_id = chat.id; state.chatId = chat.id; $('chat-title').textContent = chat.title || question.slice(0, 35);
-      try { localStorage.setItem('reproproof-current-chat', chat.id); sessionStorage.removeItem('reproproof-draft-new'); } catch (_) {}
+  const sequence=state.chatSeq;
+  if(state.sending)return;state.sending=true;resizeComposer();
+  let submitted=false;
+  try{
+    if(!payload.chat_id){
+      const chat=await api('/api/chats',{title:question.slice(0,35)});
+      if(sequence!==state.chatSeq)return;
+      state.chatId=chat.id;payload.chat_id=chat.id;$('chat-title').textContent=chat.title;
+      localStorage.setItem('reproproof-current-chat',chat.id);
     }
-    const user = { id: 'local-user-' + Date.now(), role: 'user', content: question };
-    state.messages.push(user); $('welcome').hidden = true; $('messages').append(renderMessage(user)); $('question').value = ''; saveDraft(); resizeComposer();
-    const message = { id: 'local-assistant-' + Date.now(), role: 'assistant', content: '' };
-    const article = renderMessage(message); showProgress(article, { status: 'queued', message: '正在建立本轮研究记录…' }); $('messages').append(article); state.messages.push(message); scrollToBottom(true);
-    try {
-      const job = await api('/api/jobs', payload); message.job_id = job.id; message.status = job.status; loadHistory().catch(error => toast('研究已提交，但历史列表暂未刷新：' + error.message, true));
-      if (sequence !== state.chatSeq || token !== state.pollToken) return;
-      pollJob(job.id, message, article, token); $('question').focus();
-    } catch (error) { if (sequence !== state.chatSeq || token !== state.pollToken) return; state.busy = false; message.status = 'failed'; message.content = '本次研究未提交：' + error.message; article.replaceWith(renderMessage(message)); resizeComposer(); $('composer-state').textContent = '发送未完成，可点击“取回问题”修改后重试。'; toast(error.message, true); }
-  } catch (error) { if (sequence !== state.chatSeq || token !== state.pollToken) return; state.busy = false; resizeComposer(); toast(error.message, true); }
+    const signature=JSON.stringify([payload,$('conversation-table').value,$('conversation-review').checked]);
+    if(state.retryTurn?.key!==signature)state.retryTurn={key:signature,id:crypto.randomUUID().replaceAll('-','')};
+    payload.request_id=state.retryTurn.id;payload.dataset=$('conversation-table').value||null;payload.project_review=$('conversation-review').checked;
+    $('composer-state').textContent='已提交消息，等待答复…';
+    const r=await api('/api/turns',payload);submitted=true;state.retryTurn=null;
+    if(sequence!==state.chatSeq||payload.chat_id!==state.chatId)return;
+    if($('question').value.trim()===question)$('question').value='';
+    saveDraft();await refreshTurnChat(payload.chat_id);$('composer-state').textContent=r.reply||'消息已登记。';
+    if(r.job_id)watchTurn(payload.chat_id,r.job_id);
+    loadHistory().catch(()=>{});$('question').focus();
+  }catch(err){if(sequence===state.chatSeq)toast(err.message,true)}
+  finally{state.sending=false;resizeComposer();if(!submitted&&sequence===state.chatSeq)$('composer-state').textContent='可重试本条消息。';}
 }
 
+const watchingTurns=new Set();
+async function refreshTurnChat(id){
+  const c=await api('/api/chats/'+id);if(id!==state.chatId)return;
+  state.messages=c.messages;renderMessages();await showConversationState();scrollToBottom();
+}
+async function watchTurn(chat,id){
+  if(watchingTurns.has(id))return;watchingTurns.add(id);
+  try{while(chat===state.chatId){const j=await api('/api/jobs/'+id);if(chat!==state.chatId)break;
+    if(!['running','queued'].includes(j.status)){await refreshTurnChat(chat);break;}
+    $('composer-state').textContent=j.message||'研究进行中，可继续交流。';await new Promise(r=>setTimeout(r,900));}}
+  catch(e){if(chat===state.chatId)$('composer-state').textContent=e.message}finally{watchingTurns.delete(id);}
+}
+async function showConversationState(){
+  const chat=state.chatId;const data=chat?await api('/api/conversations/'+chat+'/state'):{version:0,items:[],tasks:[]};if(chat!==state.chatId)return;
+  $('memory-state').textContent='条件版本 '+data.version;$('memory-tasks').replaceChildren();
+  for(const v of data.items){const p=el('p','',v.body+' ');const b=el('button','','查看原话');b.type='button';b.onclick=()=>{const n=document.querySelector('[data-message-id="'+CSS.escape(v.source)+'"]');n?.scrollIntoView({block:'center'})};p.append(b);$('memory-tasks').append(p)}
+  for(const t of data.tasks){const p=el('p','',t.status+' · '+t.progress.slice(0,100)+' ');if(t.revision){const a=el('a','','打开研究版本');a.href='/deep-research?session='+t.sid+'&revision='+t.revision+'&chat='+chat;p.append(a)}$('memory-tasks').append(p)}
+}
+document.querySelector('a[href="/deep-research"]')?.addEventListener('click',e=>{if(state.chatId){e.preventDefault();location.href='/deep-research?chat='+state.chatId}});
+$('conversation-memory').ontoggle=async()=>{if(!$('conversation-memory').open)return;try{await showConversationState();const d=await api('/api/research-capabilities');const select=$('conversation-table'),prior=select.value;select.replaceChildren(new Option('无',''),...Object.entries(d.datasets).map(([id,m])=>new Option(m.name,id)));select.value=prior}catch(e){toast(e.message,true)}};
+$('conversation-find').onclick=async()=>{const chat=state.chatId;if(!chat)return;const q=$('conversation-query').value;try{const v=await api('/api/conversations/'+chat+'/recall?'+(/^[a-f0-9]{32}$/.test(q)?'message=':'q=')+encodeURIComponent(q));if(chat!==state.chatId)return;$('memory-matches').replaceChildren(...v.matches.map(x=>el('p','',x.role+' · '+x.text+' · '+x.message_id)))}catch(e){toast(e.message,true)}};
 function fillFiles(kind, values) {
   $(kind).replaceChildren();
   values.forEach(item => { const label = el('label', 'file-choice'); const input = el('input'); input.type = 'checkbox'; input.value = item.path; input.onchange = updateSelections;
@@ -944,7 +970,7 @@ async function initialize() {
   syncSidebar(); updateModel(); syncNetwork(); restoreDraft();
   const results = await Promise.allSettled([loadCatalog(), loadHistory(), loadMCP(), loadTemplates()]);
   for (const result of results) if (result.status === 'rejected') toast(result.reason.message, true);
-  let previous; try { previous = localStorage.getItem('reproproof-current-chat'); } catch (_) {}
+  let previous; try { previous = new URLSearchParams(location.search).get('chat') || localStorage.getItem('reproproof-current-chat'); } catch (_) {}
   if (previous && state.chats.some(chat => chat.id === previous)) try { await loadChat(previous); } catch (error) { toast(error.message, true); }
 }
 let paperFigureJob = null;

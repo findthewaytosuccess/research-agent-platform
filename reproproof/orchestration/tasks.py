@@ -249,9 +249,10 @@ def method_spec(task, papers, goal, reg, folder, meter, binding, focus=None):
         + reply.get("simplifications", []),
         blocking=task.get("missing", []) + reply.get("blocking", []),
         protocol=dict(
-            split="first floor(0.8*N) rows for training, remaining rows held out in input order",
+            split=f"first floor({binding.get('train_fraction',0.8)}*N) rows for training, remaining rows held out in input order",
+            research_state=binding.get("research_state",{}),
             metrics=["MAE", "RMSE"],
-            primary="MAE",
+            primary=binding.get("primary","MAE"),
             seed=0,
         ),
     )
@@ -374,7 +375,10 @@ def _execute(
 
     from .holdout import split_inputs
 
-    data, labels = split_inputs(rows, args, meta, reg.root.parent.parent.parent)
+    from ..conversation_protocol import settings
+    state_snapshot=getattr(meter,"conversation_state",{})
+    fraction,primary=settings(state_snapshot)
+    data, labels = split_inputs(rows, args, meta, reg.root.parent.parent.parent,fraction)
     raw = data["train"]
     cut = len(raw)
     if not all(math.isfinite(v) for row in raw for v in row) or not all(
@@ -393,6 +397,7 @@ def _execute(
             version=cap["version"],
             schema=cap["output_schema"],
             executor=cap["executor"],
+            research_state=state_snapshot,
             budget=meter.limit,
         ),
     )
@@ -403,7 +408,8 @@ def _execute(
         rows=len(rows),
         train_rows=cut,
         holdout_rows=len(rows) - cut,
-        split="supplied order, first floor(.8*n) for training",
+        train_fraction=fraction,primary=primary,research_state=state_snapshot,
+        split=f"supplied order, first floor({fraction}*n) for training",
         metrics=["MAE", "RMSE"],
         ready=True,
     )
@@ -559,11 +565,12 @@ def _execute(
             rref = hand(
                 "experiment", f"result-v{v}", run, [cref, mref, *run["refs"].values()]
             )
-            winner = min(metrics, key=lambda k: metrics[k]["MAE"])
+            winner = min(metrics, key=lambda k: metrics[k][primary])
+            # The frozen version in spec is also presented to the independent reviewer.
             statement = (
                 "在冻结的留出样本中，"
                 + winner
-                + " 的 MAE 达到最小值。该结果只描述本次划分。"
+                + f" 的 {primary} 达到最小值。该结果只描述本次划分。"
             )
             if review:
                 check = reviewer(

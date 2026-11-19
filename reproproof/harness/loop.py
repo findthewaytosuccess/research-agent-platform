@@ -53,6 +53,8 @@ CORE = {
         obj(
             {
                 "step": {"type": "integer", "minimum": 1},
+                "revision": STR,
+                "row": {"type":"integer","minimum":1},
                 "field": STR,
                 "offset": {"type": "integer", "minimum": 0},
             },
@@ -124,7 +126,10 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None):
     work = dest / "experiment"
     work.mkdir()
     goal = req["question"]
+    snapshot=req.get("conversation_state") or {}
+    meter.conversation_state=snapshot
     prompt_goal = goal + " " + str(req["constraints"].get("followup", ""))
+    if snapshot:prompt_goal+="\n本轮绑定的有效要求："+json.dumps(snapshot["items"],ensure_ascii=False)
     prior_records = (previous or {}).get("harness", {}).get("actions", [])
     if previous:
         for p in pool:
@@ -183,6 +188,7 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None):
 
     try:
         for step in range(1, meter.limit["model_calls"] + 1):
+            if hasattr(meter,"boundary"):meter.boundary()
             if (dest.parent / "pause.request").exists():
                 gaps.append("Paused at an action boundary")
                 break
@@ -324,6 +330,8 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None):
                     ),
                 ),
             )
+            if snapshot:
+                f=attempt/"protocol.json"; frozen=json.loads(f.read_bytes());save(f,{**frozen,"research_state":snapshot})
             stamp = json.dumps([key, args], sort_keys=True, ensure_ascii=False)
             start = time.monotonic()
             try:
@@ -359,6 +367,9 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None):
                         )
                         for p in selected(args["papers"])
                     }
+                elif key=="result.read" and args.get("revision"):
+                    from ..conversation_evidence import read_result
+                    data=read_result(root,s["session_id"],args["revision"],args["step"],args.get("field"),args.get("row"))
                 elif key == "result.read":
                     path = work / f"step-{args['step']:02d}" / "observation.json"
                     if not path.is_file():
@@ -469,6 +480,11 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None):
                 elif (
                     key == "numeric.forecast" or spec.get("operation") == "walk_forward"
                 ):
+                    if snapshot:
+                        from ..conversation_protocol import settings
+                        fraction,metric=settings(snapshot)
+                        args={**args,"train_fraction":fraction}
+                        path=attempt/"protocol.json";frozen=json.loads(path.read_bytes());save(path,{**frozen,"arguments":args,"primary_metric":metric,"research_state":snapshot})
                     values, cut = experiment.split(rows, args)
                     timeout = max(1, min(30, int(meter.remaining())))
                     if key == "numeric.forecast":

@@ -57,6 +57,7 @@ def configured(value, root):
 def request(value):
     keys = {
         "schema_version",
+        "conversation_state",
         "question",
         "model_profile",
         "materials",
@@ -87,7 +88,7 @@ def request(value):
         type(req["schema_version"]) is not int
         or req["schema_version"] != 1
         or not isinstance(req.get("question"), str)
-        or not 1 <= len(req["question"].strip()) <= 4000
+        or not 1 <= len(req["question"].strip()) <= 16000
     ):
         raise ValueError("Invalid research question")
     if (
@@ -134,7 +135,7 @@ def request(value):
             raise ValueError("Invalid year")
     if (req["scope"]["year_from"] or 0) > (req["scope"]["year_to"] or 3000):
         raise ValueError("Invalid year range")
-    if len(json.dumps([req["constraints"], req["scope"]])) > 5000:
+    if len(json.dumps([{k:v for k,v in req["constraints"].items() if k!="followup"}, req["scope"]])) > 5000:
         raise ValueError("Research constraints too large")
     req["budget"] = limits(req["budget"])
     return req
@@ -291,6 +292,20 @@ def _render(state):
     return "\n".join(lines) + "\n"
 
 
+def merge_document(pool,new):
+    rank={"metadata":0,"abstract":1,"fulltext":2}
+    for i,existing in enumerate(pool):
+        same_id=existing.get("id")==new.get("id") or same_publication(existing,new)
+        if not same_id:continue
+        def version(d):
+            ar=str(d.get("arxiv_id") or "")
+            return (ar.split("v")[-1] if re.search(r"v\d+$",ar) else None,d.get("version"))
+        if version(existing)!=version(new):return  # Explicit current material wins when manifestations differ.
+        if rank.get(new.get("access_level"),-1)>rank.get(existing.get("access_level"),-1) and new.get("text"):
+            pool[i]=new
+        return
+    pool.append(new)
+
 def _execute(req, root, sid, previous=None, instruction="", selected=None, progress=None, meter=None):
     docs = _sources(req, root)
     folder = _root(root, sid)
@@ -349,13 +364,16 @@ def _execute(req, root, sid, previous=None, instruction="", selected=None, progr
                 not year or not (req["scope"]["year_from"] or 0) <= year <= (req["scope"]["year_to"] or 3000)
             ):
                 continue
-            if not any(d["id"] == v["id"] or same_publication(d, v) for v in pool):
-                pool.append(d)
+            merge_document(pool,d)
 
     pool = []
     add_docs(pool, docs)
     if previous:
         for v in load(folder / old["revision"] / "corpus.json"):
+            card=old.get("papers",{}).get(v["id"],{})
+            fingerprint=card.get("sha256") or v.get("acquired_text_sha256")
+            if v.get("access_level")=="fulltext" and fingerprint and hashlib.sha256(v["text"].encode()).hexdigest()!=fingerprint:continue
+            if v.get("access_level")=="fulltext" and not fingerprint and any(d["id"]==v["id"] for d in pool):continue
             add_docs(pool, [v])
 
     if req["mode"] == "harness":
@@ -816,6 +834,7 @@ def continue_research(
     mode=None,
     progress=None,
     meter=None,
+    conversation_state=None,
 ):
     folder = _root(root, sid)
     if not (folder / "latest.json").is_file():
@@ -834,14 +853,18 @@ def continue_research(
             req["scope"] = {**req["scope"], **scope}
         req["mode"] = mode or ("harness" if req["mode"] == "harness" else "research")
         if instruction:
-            req["constraints"]["followup"] = instruction[:1600]
+            req["constraints"]["followup"] = instruction
+        if conversation_state is not None:req["conversation_state"]=conversation_state
         return _execute(request(req), root, sid, old, instruction, selected, progress, meter)
 
 
-def export_research(root, sid):
+def export_research(root, sid, revision=None):
     import io, zipfile
 
     state = get_research(root, sid)
+    if revision is not None:
+        if not re.fullmatch("rev-[0-9a-f]{12}",revision):raise ValueError("Invalid revision")
+        state=load(_root(root,sid)/revision/"research_summary.json")
     folder = Path(state["report"]).parent
     stream = io.BytesIO()
     with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as archive:

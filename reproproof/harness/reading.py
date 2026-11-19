@@ -61,7 +61,7 @@ def acquire(paper, root, folder, meter, online):
         return "no_readable_version_in_selected_scope"
     if len(text.strip()) < 400:
         return "body_parse_incomplete"
-    paper.update(text=text, access_level="fulltext", acquisition_route=route)
+    paper.update(text=text, access_level="fulltext", acquisition_route=route, acquired_text_sha256=hashlib.sha256(text.encode()).hexdigest())
     return route
 
 

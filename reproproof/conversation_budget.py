@@ -29,22 +29,40 @@ class Quota:
     def ticket(self, upper, input_bound=None):
         key = uuid4().hex
         with self.mem.db(True) as db:
-            c, t = self.totals(db)
             from .conversation_recovery import alive
-            db.execute("CREATE TABLE IF NOT EXISTS cm_inflight_detail(ticket TEXT PRIMARY KEY,pid INTEGER,run TEXT,input_bound INTEGER)")
-            stale=list(db.execute("SELECT r.owner,d.pid,d.run,d.input_bound FROM cm_reserve r JOIN cm_inflight_detail d ON r.owner=d.ticket WHERE r.chat=?",(self.chat,)))
-            for ticket,pid,run,bound in stale:
+
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS cm_inflight_detail(ticket TEXT PRIMARY KEY,pid INTEGER,run TEXT,input_bound INTEGER)"
+            )
+            stale = list(
+                db.execute(
+                    "SELECT r.owner,d.pid,d.run,d.input_bound FROM cm_reserve r JOIN cm_inflight_detail d ON r.owner=d.ticket WHERE r.chat=?",
+                    (self.chat,),
+                )
+            )
+            for ticket, pid, run, bound in stale:
                 if not alive(pid):
-                    db.execute("INSERT OR IGNORE INTO cm_charge VALUES(?,?,?,1,?)",(self.chat,ticket,run,bound))
-                    db.execute("DELETE FROM cm_reserve WHERE chat=? AND owner=?",(self.chat,ticket))
-                    db.execute("DELETE FROM cm_inflight_detail WHERE ticket=?",(ticket,))
-            c,t=self.totals(db)
+                    db.execute(
+                        "INSERT OR IGNORE INTO cm_charge VALUES(?,?,?,1,?)",
+                        (self.chat, ticket, run, bound),
+                    )
+                    db.execute(
+                        "DELETE FROM cm_reserve WHERE chat=? AND owner=?",
+                        (self.chat, ticket),
+                    )
+                    db.execute(
+                        "DELETE FROM cm_inflight_detail WHERE ticket=?", (ticket,)
+                    )
+            c, t = self.totals(db)
             if c >= self.calls or t + upper > self.tokens:
                 raise BudgetError("本会话剩余模型预算不足")
             db.execute(
                 "INSERT INTO cm_reserve VALUES(?,?,1,?)", (self.chat, key, upper)
             )
-            db.execute("INSERT INTO cm_inflight_detail VALUES(?,?,?,?)",(key,os.getpid(),self.owner,input_bound or 0))
+            db.execute(
+                "INSERT INTO cm_inflight_detail VALUES(?,?,?,?)",
+                (key, os.getpid(), self.owner, input_bound or 0),
+            )
         actual = {"tokens": input_bound or 0, "sent": False}
         try:
             yield actual
@@ -53,7 +71,7 @@ class Quota:
                 db.execute(
                     "DELETE FROM cm_reserve WHERE chat=? AND owner=?", (self.chat, key)
                 )
-                db.execute("DELETE FROM cm_inflight_detail WHERE ticket=?",(key,))
+                db.execute("DELETE FROM cm_inflight_detail WHERE ticket=?", (key,))
                 if actual["sent"]:
                     db.execute(
                         "INSERT INTO cm_charge VALUES(?,?,?,1,?)",
@@ -61,7 +79,27 @@ class Quota:
                     )
 
     def external(self, measured):
+        from .chat_store import _now
+        from .conversation_store import dump
+
         with self.mem.db(True) as db:
+            db.execute(
+                "INSERT INTO cm_event(chat,owner,kind,at,payload) VALUES(?,?,?,?,?)",
+                (
+                    self.chat,
+                    self.owner,
+                    "model",
+                    _now(),
+                    dump(
+                        dict(
+                            role="pi.coding",
+                            actual=measured,
+                            accounted=measured or 0,
+                            basis="provider" if measured is not None else "unknown",
+                        )
+                    ),
+                ),
+            )
             db.execute(
                 "INSERT INTO cm_charge VALUES(?,?,?,1,?)",
                 (self.chat, uuid4().hex, self.owner, measured or 0),

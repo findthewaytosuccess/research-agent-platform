@@ -297,8 +297,15 @@ class ChatStore:
         candidates = [message for message in chat["messages"] if message["content"].strip()
                       and (message["role"] == "user" or message.get("status") == "completed")]
         result, remaining = [], max_chars
-        for message in reversed(candidates[-max_messages:]):
-            text = message["content"][:remaining]
+        selected=candidates[-max_messages:]
+        for index,message in enumerate(reversed(selected)):
+            # Leave space for earlier turns. A long reply also retains its conclusion.
+            share=max(1,remaining//(len(selected)-index))
+            cap=min(remaining,max(share,remaining//2)) if index+1<len(selected) else remaining
+            content=message["content"]
+            if len(content)>cap and cap>=12:
+                head=cap//2;text=content[:head]+" … "+content[-(cap-head-3):]
+            else:text=content[:cap]
             result.append({"role": message["role"], "content": text})
             remaining -= len(text)
             if remaining == 0:

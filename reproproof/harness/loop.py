@@ -133,6 +133,7 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
     skills = {}
     observations = []
     tried = set()
+    transient_retries=set()
     performed = []
     records = []
     work = dest / "experiment"
@@ -161,6 +162,7 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
     conclusion = ""
     done = False
     project_pending = False
+    verify_next=None
     last = ""
 
     def brief(k):
@@ -240,7 +242,9 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                 remaining_calls=meter.limit["model_calls"] - len(meter.calls),
             )
             bound_args=None
-            if simple_reads and len(records)<len(simple_reads) and all(r["status"]=="observed" for r in records):
+            if verify_next:
+                plan=dict(action="finish",conclusion=verify_next);verify_next=None
+            elif simple_reads and len(records)<len(simple_reads) and all(r["status"]=="observed" for r in records):
                 bound_args=simple_reads[len(records)]
                 plan=dict(action="use",id="table.inspect",gap=instruction or goal,reason="按当前请求的行范围读取已登记数据")
             elif simple_reads and len(records)==len(simple_reads) and all(r["status"]=="observed" for r in records):
@@ -278,7 +282,8 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                         "verify_conclusion",
                         'Independently check whether the actual observations or source quotations answer ALL parts of the goal. Discard distractor papers; check numerical value, method variant, order, denominator and forecast metric direction. Do not treat plans as execution. If unsupported set complete false and name the missing evidence. Return {"complete":boolean,"answer":"concise answer in the language of the goal; values in requested order first, attach source IDs where available","gap":"concrete missing element"}. Never claim verification beyond the receipts.',
                         dict(
-                            goal=prompt_goal,
+                            goal=instruction or goal,
+                            active_requirements=[v["body"] for v in snapshot.get("items",[]) if v["kind"] in ("constraint","decision")],
                             draft=conclusion,
                             quotes=quotes,
                             observations=observations[-8:],
@@ -589,7 +594,7 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                             attempt,
                             timeout,
                         )
-                    data = experiment.assess(outputs, rows, args, attempt)
+                    data = experiment.assess(outputs, rows, args, attempt,metric if snapshot else "MAE")
                     from .runtime import verify
 
                     data["verification"] = verify(
@@ -660,6 +665,8 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                     project_pending=not usable
                 if usable:
                     performed.append(key)
+                    if data and isinstance(data,dict) and data.get("verification") and data.get("metrics"):
+                        verify_next="本次正式实验已登记。按协议核对当前目标、方法和误差："+json.dumps(data["metrics"],ensure_ascii=False)+"。逐行预测见 predictions.csv，结果引用 "+rec
                 record = dict(
                     tool=key,
                     status="observed",
@@ -678,9 +685,10 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                 OSError,
                 subprocess.TimeoutExpired,
             ) as exc:
-                record = dict(
-                    tool=key, status="failed", reason=str(exc)[:320], arguments=args
-                )
+                retryable=key in {"research.read","result.read","table.inspect"} and getattr(exc,"code",None) in {"transport","rate_limit"} and stamp not in transient_retries
+                if retryable:
+                    tried.discard(stamp);transient_retries.add(stamp)
+                record = dict(tool=key,status="failed",reason=str(exc)[:320],arguments=args,retryable=retryable)
             record.update(
                 seconds=round(time.monotonic() - start, 3), folder=attempt.name
             )

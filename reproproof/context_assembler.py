@@ -19,6 +19,10 @@ def estimated_input(messages):
 
 def usage_cost(usage, input_bound, output=None):
     actual = usage.get("total_tokens")
+    if actual is None and all(
+        type(usage.get(k)) is int for k in ("prompt_tokens", "completion_tokens")
+    ):
+        actual = usage["prompt_tokens"] + usage["completion_tokens"]
     if type(actual) is int and actual >= 0:
         return actual, "provider"
     observed = 0 if output is None else len(encoded(output).encode())
@@ -144,6 +148,20 @@ class ContextAssembler:
                             }
                         )
                         messages = envelope()
+        if isinstance(data, dict) and ("excerpts" in data or "passages" in data):
+            for field in ("excerpts", "passages"):
+                sections = data.get(field)
+                if not isinstance(sections, list):
+                    continue
+                sections = list(sections)
+                data[field] = sections
+                target = window // 2 if compact else window
+                while len(sections) > 1 and estimated_input(messages) + output > target:
+                    item = sections.pop()
+                    omitted.append(
+                        dict(section=field, source=item.get("id") or item.get("pid"))
+                    )
+                    messages = envelope()
         size = estimated_input(messages)
         report = dict(
             at=datetime.now(timezone.utc).isoformat(),

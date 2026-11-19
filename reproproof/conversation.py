@@ -679,7 +679,7 @@ class Conversation:
             "pause_requested": "暂停请求已登记，将在执行边界生效",
             "cancel_requested": "取消请求已登记，将在执行边界生效",
             "cancelled": "已取消",
-            "completed": "研究已结束",
+            "completed": "该次任务的请求已执行完毕，后续仍可继续本项研究",
             "partial": "已保存部分研究成果",
             "failed": "执行失败",
             "interrupted": "服务重启后执行已中断，已保存的版本仍可查阅",

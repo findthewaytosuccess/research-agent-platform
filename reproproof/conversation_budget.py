@@ -25,6 +25,11 @@ class Quota:
         ).fetchone()
         return spent[0] + held[0], spent[1] + held[1]
 
+    def available_tokens(self):
+        with self.mem.db() as db:
+            _, held_and_spent = self.totals(db)
+        return max(0, self.tokens - held_and_spent)
+
     @contextmanager
     def ticket(self, upper, input_bound=None):
         from .analyst.model import subtask_owner

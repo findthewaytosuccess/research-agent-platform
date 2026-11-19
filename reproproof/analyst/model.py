@@ -89,8 +89,26 @@ class Meter:
         messages, assembly = self.assembler.assemble(
             task, context, self.window, maximum, compact=role.endswith("/context-retry")
         )
+        available = self.limit["total_tokens"] - self.tokens
+        quota = getattr(self, "quota", None)
+        if quota is not None:
+            available = min(available, quota.available_tokens())
         reserve = assembly["input_bytes_bound"]
-        cap = min(maximum, self.limit["total_tokens"] - self.tokens - reserve)
+        if available < reserve + maximum and available >= 256:
+            # Repack optional history before asking the shared ledger to reserve a call.
+            # The atomic reservation still decides admission under concurrent requests.
+            output_room = min(maximum, max(128, available // 4))
+            try:
+                messages, assembly = self.assembler.assemble(
+                    task, context, min(self.window, available), output_room, compact=True
+                )
+            except ValueError as exc:
+                raise BudgetError(role) from exc
+            assembly["admission_bound"] = available
+            assembly["window_bound"] = self.window
+            reserve = assembly["input_bytes_bound"]
+            maximum = output_room
+        cap = min(maximum, available - reserve)
         if (
             cap < 128
             or self.remaining() < 1

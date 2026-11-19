@@ -89,6 +89,7 @@ class ContextAssembler:
             for field in (
                 "prior_observations",
                 "observations",
+                "published_research",
                 "history",
                 "recall",
                 "tasks",
@@ -101,13 +102,15 @@ class ContextAssembler:
                     if not isinstance(row, dict):
                         keep.append(row)
                         continue
-                    ref = row.get("ref") or row.get("message_id") or row.get("id")
+                    ref = row.get("ref") or row.get("message_id") or row.get("id") or row.get("message")
                     if ref and (i < len(rows) - 2 or len(encoded(row)) > 1600):
                         record = {
                             k: row[k]
                             for k in (
                                 "id",
                                 "message_id",
+                                "message",
+                                "run",
                                 "ref",
                                 "tool",
                                 "step",
@@ -121,6 +124,7 @@ class ContextAssembler:
                         body = (
                             row.get("summary")
                             or row.get("text")
+                            or row.get("answer")
                             or row.get("progress", "")
                         )
                         record["excerpt"] = str(body)[:240]

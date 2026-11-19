@@ -113,6 +113,59 @@ class MaturityTests(unittest.TestCase):
         self.assertEqual(len(m.calls), 2)
         self.assertEqual(m.summary()["provider_tokens"], 84)
 
+    def test_repack_under_remaining_quota_preserves_current_request(self):
+        from unittest.mock import Mock
+
+        sent = []
+        def factory(*args, **kwargs):
+            def respond(messages):
+                sent.append(json.loads(messages[-1]["content"]))
+                return {"reply": "ok"}
+            respond.calls = [{"usage": {"total_tokens": 71}}]
+            return "fixture", respond
+
+        meter = Meter("local", {}, factory)
+        meter.quota = Mock()
+        meter.quota.available_tokens.return_value = 2400
+        context = {"current": "Explain the collected evidence",
+                   "history": [{"id": "old-msg", "text": "evidence " * 2000}]}
+        meter.call("explain", "Use the current evidence", context, 600)
+        assembly = meter.calls[0]["assembly"]
+        self.assertEqual(assembly["window_bound"], meter.window)
+        self.assertEqual(assembly["admission_bound"], 2400)
+        self.assertLessEqual(assembly["input_bytes_bound"] + assembly["output_reserved"], 2400)
+        self.assertEqual(sent[0]["current"], context["current"])
+        self.assertEqual(sent[0]["history"][0]["id"], "old-msg")
+        self.assertEqual(meter.tokens, 71)
+
+    def test_reworded_evidence_gap_requires_a_new_observation_to_keep_retrying(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            data = root / "values.csv"
+            data.write_text("year,value\n1,10\n2,20\n", encoding="utf8")
+            dataset = Catalog(root).dataset(data)
+            meter = Meter("local", {})
+            roles = []
+
+            def reply(role, *args):
+                roles.append(role)
+                if role == "next_action":
+                    if roles.count(role) == 1:
+                        return {"action": "use", "id": "table.inspect"}
+                    return {"action": "finish", "conclusion": "仅有两条观测"}
+                if role == "bind_arguments":
+                    return {"arguments": {"end": "first", "count": 2, "columns": ["value"]}}
+                self.assertEqual(role, "verify_conclusion")
+                return {"complete": False, "answer": "没有独立重复",
+                        "gap": "missing independent sample " + str(len(roles))}
+
+            meter.call = reply
+            result = start_research(dict(question="这份观测是否足以支持推广？", mode="harness",
+                corpus_mode="provided", model_profile="local", harness={"dataset": dataset}), root, meter=meter)
+            self.assertEqual(roles.count("verify_conclusion"), 2)
+            self.assertEqual(len(result["harness"]["actions"]), 1)
+            self.assertEqual(result["status"], "partial")
+
     def test_window_and_cumulative_budget_are_independent(self):
         # A larger cumulative allowance does not admit a single oversized envelope.
         m = Meter("local", {"total_tokens": 256000})

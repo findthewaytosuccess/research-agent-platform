@@ -169,9 +169,7 @@ def read(path):
 def freeze(out, dev):
     out.mkdir(parents=True, exist_ok=False)
     scenarios = short_script(dev) + long_script(dev)
-    source = ROOT / "runs/orchestration05-acceptance/dev2/D1/source.csv"
-    if not source.is_file():
-        raise ValueError("Nile public CSV required; prepare V5 demonstration first")
+    source = ROOT / "examples/conversation/nile.csv"
     shutil.copy2(source, out / "nile.csv")
     docdir = ROOT / "examples/project_demo"
     for i, p in enumerate(sorted(docdir.rglob("*.md"))[:2]):

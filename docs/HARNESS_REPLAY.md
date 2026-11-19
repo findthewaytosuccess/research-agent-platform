@@ -6,13 +6,19 @@
 
 ### 本机命令
 
-在项目根目录使用现有 Python 环境。以下产生新运行目录的命令需要空目标。
+在项目根目录使用现有 Python 环境。以下产生新运行目录的命令需要空目标。首次检出项目可先冻结原题和公开样例，后续直接使用该目录。
+
+```powershell
+python scripts/evaluate_conversation_memory.py --freeze --out runs/harness-replay-input
+```
+
+仓库随附的 100 年流量序列逐行对应 statsmodels v0.14.4 的公开 Nile 数据，上游注明为公共领域。volume 为阿斯旺年流量，单位为一亿立方米。两份方法笔记沿用项目内的合成教学资料。[公开数据](https://github.com/statsmodels/statsmodels/blob/v0.14.4/statsmodels/datasets/nile/nile.csv) · [来源与授权](https://github.com/statsmodels/statsmodels/blob/v0.14.4/statsmodels/datasets/nile/data.py)
 
 ```powershell
 python start.py serve --out runs/harness07-acceptance/ship-skill --port 8819
-python scripts/demo_harness_maturity.py --select-skill --source runs/conversation06-acceptance/formal/nile.csv --out runs/harness07-skill-new
-python scripts/demo_harness_controls.py --source runs/conversation06-acceptance/formal/nile.csv --out runs/harness07-controls-new
-python scripts/replay_harness_checkpoint.py --source runs/conversation06-acceptance/formal/nile.csv --out runs/harness07-restart-new
+python scripts/demo_harness_maturity.py --select-skill --source runs/harness-replay-input/nile.csv --out runs/harness07-skill-new
+python scripts/demo_harness_controls.py --source runs/harness-replay-input/nile.csv --out runs/harness07-controls-new
+python scripts/replay_harness_checkpoint.py --source runs/harness-replay-input/nile.csv --out runs/harness07-restart-new
 python -m unittest discover -s tests -p test_harness_maturity.py -v
 python scripts/validate_clean.py
 ```
@@ -20,7 +26,7 @@ python scripts/validate_clean.py
 真实评测复用 V6 原来的八组用户消息、样例和判分函数。每组 20 个用户轮，L08 由两个 chat_id 共同完成。把 --tokens 分别设为 128000 和 256000，并使用两个新输出目录。两组调用上限都为 100，单次工作窗口均为 64000 字节保守上界。初始 V6 对照可传入解包的 dc40138 作为 --checkout。运行和独立评分均会实际调用已配置的模型。
 
 ```powershell
-python scripts/evaluate_harness_maturity.py --suite runs/conversation06-acceptance/formal --tokens 128000 --out runs/harness07-long-new
+python scripts/evaluate_harness_maturity.py --suite runs/harness-replay-input --tokens 128000 --out runs/harness07-long-new
 python scripts/score_harness_maturity.py --suite runs/harness07-long-new --out runs/harness07-grade-new
 ```
 

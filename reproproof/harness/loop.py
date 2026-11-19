@@ -163,6 +163,7 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
     done = False
     project_pending = False
     verify_next=None
+    reviewed_evidence = set()
     last = ""
 
     def brief(k):
@@ -286,7 +287,7 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                     ]
                     audit = meter.call(
                         "verify_conclusion",
-                        'Independently check whether the actual observations or source quotations answer ALL parts of the goal. Discard distractor papers; check numerical value, method variant, order, denominator and forecast metric direction. Do not treat plans as execution. If unsupported set complete false and name the missing evidence. Return {"complete":boolean,"answer":"concise answer in the language of the goal; values in requested order first, attach source IDs where available","gap":"concrete missing element"}. Never claim verification beyond the receipts.',
+                        'Independently check whether the actual observations or source quotations answer ALL parts of the goal. For questions about what papers did, judge the reported methods against their source passages. Project constraints govern new experiments; use them to grade a paper only when the question asks for that comparison. Discard distractor papers; check numerical value, method variant, order, denominator and forecast metric direction. Do not treat plans as execution. If unsupported set complete false and name the missing evidence. Return {"complete":boolean,"answer":"concise answer in the language of the goal; values in requested order first, attach source IDs where available","gap":"concrete missing element"}. Never claim verification beyond the receipts.',
                         dict(
                             goal=instruction or goal,
                             active_requirements=[v["body"] for v in snapshot.get("items",[]) if v["kind"] in ("constraint","decision")],
@@ -303,11 +304,14 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                         missing = str(
                             audit.get("gap") or "Incomplete supporting evidence"
                         )[:400]
+                        evidence = tuple(r["ref"] for r in records if r.get("ref"))
                         if (
-                            missing not in gaps
+                            evidence not in reviewed_evidence
+                            and missing not in gaps
                             and meter.remaining() > 15
                             and len(meter.calls) + 2 < meter.limit["model_calls"]
                         ):
+                            reviewed_evidence.add(evidence)
                             gaps.append(missing)
                             observations.append({"review_requests": missing})
                             continue

@@ -88,6 +88,30 @@
         "literal_credential_candidate"
       ],
       "reason": "Reviewed npm dependency path-key in cross-spawn: the literal is its semver range ^3.1.0. This review is bound to the pinned public registry lockfile."
+    },
+    {
+      "path": "auth-server/README.md",
+      "sha256": "96c8bed0ed53bb182a38936c6bc9e9a98a81ce1e6003889455739a2d321e09a2",
+      "allowed_rules": [
+        "literal_credential_candidate"
+      ],
+      "reason": "Reviewed documentation-only sample passwords and a PowerShell Authorization expression that references the login response. All literals are illustrative fixtures, with no real account credentials or issued tokens."
+    },
+    {
+      "path": "auth-server/src/test/java/com/reproproof/auth/AuthIntegrationTest.java",
+      "sha256": "75222b56389f7c09157c008bba584e81a9ba6a7af8e4a8a93ddfc6ad40801991",
+      "allowed_rules": [
+        "literal_credential_candidate"
+      ],
+      "reason": "Reviewed synthetic password constants used only by disposable H2/MySQL integration-test accounts. They exercise password hashing, rejection, changes and token revocation, with no production account credentials."
+    },
+    {
+      "path": "docs/PHONE_AUTH_API.md",
+      "sha256": "2850380080e7a0748c10937c0a0853bf19932c074f7ebec181193e8655e26385",
+      "allowed_rules": [
+        "literal_credential_candidate"
+      ],
+      "reason": "Reviewed frontend documentation fixtures. Passwords are illustrative examples. The sample accessToken is the deterministic Base64URL encoding of bytes 0 through 31 and was never issued by the service."
     }
   ]
 }

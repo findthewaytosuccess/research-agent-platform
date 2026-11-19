@@ -345,6 +345,13 @@ class TurnTests(unittest.TestCase):
                     )
                     job = c.turn(req)
                     self.assertTrue(started.wait(3))
+                    job_id = job["job_id"]
+                    c.mem.event(chat, job_id, "research.action", {"tool": "table.inspect", "artifact_ref": "rows@1"})
+                    c.mem.event(chat, job_id, "research.action", {"tool": "table.inspect", "artifact_ref": "rows@1"})
+                    status = turn("当前研究进度？", command="status", target=job_id)
+                    self.assertEqual(status["observation_count"], 1)
+                    self.assertIn("rows@1", status["reply"])
+                    self.assertIn(req["question"], status["reply"])
                     self.assertEqual(c.turn(req)["job_id"], job["job_id"])
                     self.assertEqual(turn("什么是论文复现？")["action"], "respond")
                     self.assertEqual(
@@ -370,6 +377,14 @@ class TurnTests(unittest.TestCase):
                         if c.mem.tasks(chat)[0]["status"] == "completed":
                             break
                         time.sleep(0.025)
+                    stopped = turn("取消当前研究", command="cancel", target=job_id)
+                    self.assertEqual(stopped["current_status"], "completed")
+                    self.assertFalse(stopped["control_applied"])
+                    self.assertIn(stopped["revision"], stopped["reply"])
+                    self.assertEqual(c.mem.recent_deliveries(chat)[0]["revision"], stopped["revision"])
+                    other = srv.chat_store.create()["id"]
+                    self.assertEqual(c.mem.recent_deliveries(other), [])
+                    self.assertIsNone(c.mem.run_progress(other, job_id))
                     self.assertEqual(c.mem.tasks(chat)[0]["state_version"], 1)
                     self.assertEqual(c.mem.state(chat)["version"], 2)
                     self.assertTrue(

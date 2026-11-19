@@ -204,6 +204,43 @@ class Memory:
             counts=dict(rows)
         return dict(calls=spent[0],accounted_tokens=spent[1],call_limit=call_limit,token_limit=token_limit,inflight_tokens=held[1],provider_tokens=counts.get("provider",0),estimated_tokens=counts.get("estimated_bytes",0),window_bytes=window)
 
+    def recent_deliveries(self, chat, limit=3):
+        """Read the assistant's published answer for each run in this chat only."""
+        with self.db() as db:
+            rows = db.execute(
+                """SELECT t.id AS run, t.revision, t.state_version, t.status,
+                          m.id AS message, substr(m.content, 1, 2000) AS answer
+                   FROM cm_task t JOIN messages m
+                     ON m.id=t.assistant_id AND m.chat_id=t.chat AND m.role='assistant'
+                   WHERE t.chat=? AND t.status IN ('completed','partial')
+                   ORDER BY t.rowid DESC LIMIT ?""", (chat, limit),
+            )
+            return [dict(row) for row in rows]
+
+    def run_progress(self, chat, job):
+        """Take one consistent snapshot of the run, its frozen inputs and its receipts."""
+        with self.db() as db:
+            db.execute("BEGIN")
+            row = db.execute(
+                "SELECT status,progress,revision,state_version,config FROM cm_task WHERE chat=? AND id=?",
+                (chat, job),
+            ).fetchone()
+            if row is None:
+                return None
+            config = json.loads(row["config"])
+            evidence = db.execute(
+                """SELECT COUNT(DISTINCT json_extract(payload,'$.artifact_ref')),
+                          MAX(seq) FROM cm_event
+                   WHERE chat=? AND owner=? AND kind='research.action'
+                     AND json_extract(payload,'$.artifact_ref') IS NOT NULL""",
+                (chat, job),
+            ).fetchone()
+            latest = db.execute("SELECT payload FROM cm_event WHERE seq=?", (evidence[1],)).fetchone()
+        return dict(status=row["status"], revision=row["revision"], state_version=row["state_version"],
+                    progress=row["progress"], goal=config.get("question", "")[:180],
+                    material_count=len(config.get("materials") or []),
+                    observation_count=evidence[0], latest=json.loads(latest[0]) if latest else None)
+
     def tasks(self, chat):
         with self.db() as db:
             return [

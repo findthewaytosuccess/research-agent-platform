@@ -207,7 +207,10 @@ class Conversation:
                 "UPDATE cm_turn SET status='resolved',receipt=? WHERE chat=? AND request=?",
                 (dump(res), t["chat"], t["request"]),
             )
-        self.mem.event(t["chat"],t["request"],"turn."+kind,{k:v for k,v in res.items() if k in {"job_id","target","task_status","state_version","message_id","research_session_id"}})
+        event_fields = {"job_id", "target", "task_status", "current_status", "control_applied",
+                        "revision", "state_version", "message_id", "research_session_id", "observation_count"}
+        self.mem.event(t["chat"], t["request"], "turn." + kind,
+                       {key: value for key, value in res.items() if key in event_fields})
         return res
 
     def decide(self, t, q, profile, opts):
@@ -342,7 +345,17 @@ class Conversation:
                     for x in tasks
                     if x["revision"]
                 ][-16:]
-                decision = m.call("turn.decide", ROUTE, pack, 1000)
+                instruction = ROUTE
+                if re.search(r"总结|汇总|回顾|summari[sz]e|recap", q, re.I):
+                    pack["published_research"] = self.mem.recent_deliveries(chat)
+                    instruction += (
+                        " For a research recap, start with a short standalone paragraph giving the actual "
+                        "finding, its revision or source, and the most important unresolved question. "
+                        "Use the delivered answers, artifact index and active items from this chat. "
+                        "Keep original research conditions tied to their version. Distinguish a source's "
+                        "claim from an experiment run here. Give additional details only as needed."
+                    )
+                decision = m.call("turn.decide", instruction, pack, 1000)
                 explicit = bool(
                     re.search(
                         r"(?:请实际|帮我|请)(?:.{0,5})(?:读取|整理|比较|运行|执行|核验)|实际执行|交付可复跑|生成新版本|重新.+比较",
@@ -566,8 +579,8 @@ class Conversation:
                     "interrupted",
                 )
             ]
-        if not target and not eligible and len(tasks) == 1:
-            eligible = list(tasks)
+        if not target and not eligible and len({task["sid"] for task in tasks}) == 1:
+            eligible = tasks[-1:]
         if op == "status" and not target and len(eligible) > 1:
             active = [
                 j
@@ -651,7 +664,7 @@ class Conversation:
                 t,
                 "control",
                 "已登记恢复原任务的请求。",
-                dict(target=jid, task_status="queued"),
+                dict(target=jid, task_status="queued", control_applied=True),
             )
         if change:
             with self.mem.db() as db:
@@ -690,12 +703,33 @@ class Conversation:
             "failed": "执行失败",
             "interrupted": "服务重启后执行已中断，已保存的版本仍可查阅",
         }
-        return self.finish(
-            t,
-            "control",
-            msg.get(change or task["status"], task["status"]) + "。" + task["progress"],
-            dict(target=jid, task_status=change or task["status"]),
-        )
+        snapshot = self.mem.run_progress(t["chat"], jid)
+        status = snapshot["status"]
+        # Keep the acknowledgement of an accepted transition even if a fast worker
+        # advanced to the next state before the status snapshot was read.
+        receipt = dict(target=jid, task_status=change or status, current_status=status,
+                       revision=snapshot["revision"], state_version=snapshot["state_version"])
+        if op != "status" and not change and status in {"completed", "partial", "cancelled", "failed"}:
+            verb = {"pause": "暂停", "cancel": "取消", "resume": "恢复"}[op]
+            reply = f"这次{verb}未执行。任务状态为“{msg[status].split('，')[0]}”。"
+            if snapshot["revision"]:
+                reply += f"可查阅已保存的版本 {snapshot['revision']}。"
+            receipt["control_applied"] = False
+        elif op == "status":
+            reply = msg.get(status, status) + "。" + snapshot["progress"]
+            if status in {"running", "queued", "paused", "pause_requested", "cancel_requested"}:
+                reply += f"。本次目标：{snapshot['goal']}。使用条件 v{snapshot['state_version']}"
+                if snapshot["material_count"]:
+                    reply += f"，已选 {snapshot['material_count']} 份资料"
+                reply += f"。已登记 {snapshot['observation_count']} 条工具观察。"
+                if snapshot["latest"]:
+                    latest = snapshot["latest"]
+                    reply += f"最近一条来自 {latest.get('tool') or '研究工具'}，证据 {latest['artifact_ref']}。"
+            receipt["observation_count"] = snapshot["observation_count"]
+        else:
+            reply = msg.get(change or status, status) + "。" + snapshot["progress"]
+            receipt["control_applied"] = bool(change)
+        return self.finish(t, "control", reply, receipt)
 
 
     def start(self, t, q, profile, opts, state, parent):

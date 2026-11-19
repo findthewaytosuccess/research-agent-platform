@@ -34,16 +34,17 @@ def client(make, provider, kwargs):
             raise ValueError("研究任务已达到会话预算")
         start = time.monotonic()
         record = dict(role="legacy.research", model=model, input_bytes_bound=size)
+        from .context_assembler import usage_cost
+        result=None
         m.calls.append(record)
         try:
             with m.quota.ticket(size + cap) as charge:
                 charge["sent"] = True
                 try:
-                    return respond(messages)
+                    result=respond(messages)
+                    return result
                 finally:
-                    charge["tokens"] = (
-                        (respond.calls or [{}])[-1].get("usage") or {}
-                    ).get("total_tokens", size + cap)
+                    charge["tokens"],_=usage_cost((respond.calls or [{}])[-1].get("usage") or {},size,result)
         finally:
             source = (respond.calls or [{}])[-1]
             usage = source.get("usage") or {}
@@ -52,7 +53,9 @@ def client(make, provider, kwargs):
                 seconds=time.monotonic() - start,
                 model=source.get("model", model),
             )
-            m.tokens += usage.get("total_tokens", size + cap)
+            cost,basis=usage_cost(usage,size,result)
+            record.update(accounted_tokens=cost,accounting_basis=basis)
+            m.tokens+=cost
             run.calls = respond.calls
 
     run.calls = []

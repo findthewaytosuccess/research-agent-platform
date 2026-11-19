@@ -10,6 +10,8 @@ from .chat_store import _content, _now, _identifier
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS cm_owner(id TEXT PRIMARY KEY,pid INTEGER);
+CREATE TABLE IF NOT EXISTS cm_event(seq INTEGER PRIMARY KEY AUTOINCREMENT,chat TEXT NOT NULL,owner TEXT NOT NULL,kind TEXT NOT NULL,at TEXT NOT NULL,payload TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS cm_event_run ON cm_event(chat,owner,seq);
 CREATE TABLE IF NOT EXISTS cm_head(chat TEXT PRIMARY KEY REFERENCES chats(id),version INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS cm_turn(chat TEXT,request TEXT,body_hash TEXT,user_id TEXT,assistant_id TEXT,status TEXT,receipt TEXT,PRIMARY KEY(chat,request));
 CREATE TABLE IF NOT EXISTS cm_item(id TEXT PRIMARY KEY,chat TEXT,kind TEXT,body TEXT,source TEXT,born INTEGER,ended INTEGER,ending TEXT,replaces TEXT);
@@ -180,6 +182,20 @@ class Memory:
                     )
         return self.state(chat)
 
+    def event(self,chat,owner,kind,payload):
+        with self.db(True) as db:
+            db.execute("INSERT INTO cm_event(chat,owner,kind,at,payload) VALUES(?,?,?,?,?)",(chat,owner,kind,_now(),dump(payload)))
+
+    def events(self,chat,owner=None,after=0,limit=80):
+        with self.db() as db:
+            where="chat=? AND seq>?"
+            params=[chat,after]
+            if owner:
+                where+=" AND owner=?"
+                params.append(owner)
+            rows=db.execute("SELECT seq,owner,kind,at,payload FROM cm_event WHERE "+where+" ORDER BY seq DESC LIMIT ?",(*params,limit))
+            return [dict(r)|{"payload":json.loads(r["payload"])} for r in reversed(list(rows))]
+
     def tasks(self, chat):
         with self.db() as db:
             return [
@@ -291,7 +307,7 @@ class Memory:
             )
             if len(batch) >= 8:
                 break
-        if not batch:
+        if not batch or (old["cursor"] and len(batch)<3):
             return old
         reply = meter.call(
             "memory.summary",
@@ -318,6 +334,7 @@ class Memory:
                     "INSERT INTO cm_summary VALUES(?,?,?,?,?)",
                     (chat, current + 1, cursor, active, dump(data)),
                 )
+                db.execute("INSERT INTO cm_event(chat,owner,kind,at,payload) VALUES(?,?,?,?,?)",(chat,batch[-1]["id"],"context.compacted",_now(),dump(dict(version=current+1,from_cursor=old["cursor"],cursor=cursor,state_version=active,sources=data["sources"]))))
         return self.summary(chat)
 
     def context(self, chat, mid, question, meter=None, threshold=8500, capacity=32000):
@@ -350,6 +367,8 @@ class Memory:
             recall=[],
             summary_error=summary_error,
         )
+        with self.db() as db:
+            pack["artifact_index"]=[dict(r) for r in db.execute("SELECT sid,revision,step,ref,state_version FROM cm_observation WHERE chat=? ORDER BY rowid DESC LIMIT 12",(chat,))]
         compact_q = (
             question if len(question) < 1000 else question[:450] + " " + question[-450:]
         )
@@ -377,7 +396,7 @@ class Memory:
                         text=excerpt(r["content"], compact_q, 480)[0],
                         length=len(r["content"]),
                     )
-                    for r in recent[:6]
+                    for r in recent
                 ],
             ),
         ):

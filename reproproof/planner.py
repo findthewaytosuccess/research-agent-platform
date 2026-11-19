@@ -275,6 +275,10 @@ def _live_client(provider, *, max_tokens=1200, thinking=None, timeout_seconds=35
                 with opener.open(req,timeout=timeout_seconds) as response:payload=response.read(MAX_RESPONSE_BYTES+1)
             except error.HTTPError as exc:
                 record['http_status']=exc.code
+                if exc.code in (400,413):
+                    detail=exc.read(8192).decode("utf8",errors="replace").lower()
+                    if exc.code==413 or any(t in detail for t in ("context_length_exceeded","maximum context length","context window")):
+                        raise ModelCallError("provider context limit reached","context_overflow") from None
                 raise ModelCallError(f'provider returned HTTP {exc.code}; no offline fallback ran',
                     'rate_limit' if exc.code==429 else 'authentication' if exc.code in (401,403) else 'provider_http') from None
             except (error.URLError,OSError):raise ModelCallError('provider connection failed; no offline fallback ran','transport') from None

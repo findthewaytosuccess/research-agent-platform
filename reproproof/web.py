@@ -453,6 +453,7 @@ class Handler(BaseHTTPRequestHandler):
             if len(parts)!=4 or not re.fullmatch("[a-f0-9]{32}",parts[2]) or not self.server.chat_store.get(parts[2]):return self.send_content(404,{"error":"会话不存在"})
             chat=parts[2];query=parse_qs(urlsplit(self.path).query)
             if parts[3]=="state":return self.send_content(200,self.server.conversation.state(chat))
+            if parts[3]=="trace":return self.send_content(200,{"events":self.server.conversation.mem.events(chat,owner=query.get("run",[None])[0])})
             if parts[3]=="recall":return self.send_content(200,{"matches":self.server.conversation.mem.recall(chat,query.get("q",[""])[0],mid=query.get("message",[None])[0],since=query.get("since",[None])[0],until=query.get("until",[None])[0],task=query.get("task",[None])[0])})
             return self.send_content(404,{"error":"未知会话端点"})
         if route == "/research-capabilities":

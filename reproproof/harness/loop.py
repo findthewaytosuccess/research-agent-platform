@@ -143,6 +143,8 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None):
     instruction=req["constraints"].get("followup","")
     prompt_goal=(str(instruction)+"\n当前用户请求优先；原研究主题仅供指代消解："+goal) if instruction else goal
     if snapshot:prompt_goal+="\n本轮绑定的有效要求："+json.dumps(snapshot["items"],ensure_ascii=False)
+    from ..conversation_commands import requested_reads
+    simple_reads=requested_reads(instruction or goal,meta["columns"]) if meta and not opts else []
     prior_records = (previous or {}).get("harness", {}).get("actions", [])
     if previous:
         for p in pool:
@@ -225,9 +227,20 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None):
                     if r["status"] == "observed"
                 ],
                 observations=observations[-7:],
+                observation_index=[{"step":r["step"],"tool":r["tool"],"ref":r["ref"]} for r in records if r.get("ref")],
                 remaining_calls=meter.limit["model_calls"] - len(meter.calls),
             )
-            plan = meter.call("next_action", CONTRACT, context, 620)
+            bound_args=None
+            if simple_reads and len(records)<len(simple_reads) and all(r["status"]=="observed" for r in records):
+                bound_args=simple_reads[len(records)]
+                plan=dict(action="use",id="table.inspect",gap=instruction or goal,reason="按当前请求的行范围读取已登记数据")
+            elif simple_reads and len(records)==len(simple_reads) and all(r["status"]=="observed" for r in records):
+                with reg.db() as db:observed=json.loads(reg.read(db,records[-1]["ref"]))
+                conclusion=f"已保存 {len(records)} 次读取。最后一次选取 {observed['n']} 行："+json.dumps(observed["selected"],ensure_ascii=False)+"。来源 "+records[-1]["ref"]
+                done=True
+                break
+            else:
+                plan = meter.call("next_action", CONTRACT, context, 620)
             choice = plan.get("action")
             key = plan.get("id")
             gap = str(plan.get("gap") or goal)[:400]
@@ -301,7 +314,8 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None):
                 continue
             tool_schema = spec["input_schema"]
             args = {}
-            if tool_schema.get("properties") or tool_schema.get("required"):
+            if bound_args is not None:args=bound_args
+            elif tool_schema.get("properties") or tool_schema.get("required"):
                 args = meter.call(
                     "bind_arguments",
                     'Return {"arguments":object} satisfying the selected schema. Use actual IDs and exactly the available data columns. Public MCP means take observed numeric inputs. For numerical expressions translate EACH specifically requested method and window into its exact Python expression. Available numeric operations are arithmetic, indexing/slicing history (past only), mean, median, min, max and abs. Method names must faithfully describe the formula. For literature, name each relevant paper with its own expanded search terms and synonyms, excluding distractors. Match the explicit requested split and methods.',
@@ -411,7 +425,8 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None):
                 elif key == "research.read":
                     data = {}
                     for p in selected(list(args["focus"])):
-                        card = reading.read(
+                        from .delegation import delegate_read
+                        card = delegate_read(
                             p,
                             prompt_goal,
                             args["focus"][p["id"]],
@@ -592,11 +607,12 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None):
                         graph = data["chart"]
                         experiment.chart(attempt, graph["rows"], graph["x"], graph["y"])
                 save(attempt / "observation.json", data)
+                delegated_refs=[s["papers"][pid]["reading_task_ref"] for pid in data if key=="research.read" and pid in s["papers"] and "reading_task_ref" in s["papers"][pid]] if isinstance(data,dict) else []
                 rec = reg.register(
                     attempt / "observation.json",
                     "tool-" + str(step),
                     deps=list(
-                        dict.fromkeys(v["artifact_ref"] for v in bound_sources.values())
+                        dict.fromkeys([*(v["artifact_ref"] for v in bound_sources.values()),*delegated_refs])
                     ),
                 )["record"]["ref"]
                 summary = (
@@ -604,7 +620,8 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None):
                     if isinstance(data, dict)
                     else data
                 )
-                last = json.dumps(summary, ensure_ascii=False)[:12000]
+                raw_summary=json.dumps(summary,ensure_ascii=False)
+                last=raw_summary if len(raw_summary)<=1700 else raw_summary[:1450]+" … 完整观察登记为 "+rec+"，可通过 result.read 分页读取。"
                 produced = {
                     p.name: {
                         "bytes": p.stat().st_size,
@@ -639,6 +656,7 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None):
                     status="observed",
                     summary=last,
                     ref=rec,
+                    delegated_refs=delegated_refs,
                     files=produced,
                     step=step,
                     available_fields=list(data) if isinstance(data, dict) else [],

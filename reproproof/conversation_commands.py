@@ -1,0 +1,122 @@
+"""Handle exact requests that can be answered from the current conversation ledger."""
+
+import json
+import re
+from .conversation_store import terms
+from .conversation_protocol import table_slice
+
+
+def observation_query(text):
+    if not re.search(r"上一版|上个版本|previous revision", text, re.I):
+        return None
+    step = re.search(r"第\s*([0-9]+|[一二三四五六七八九])\s*步", text)
+    if not step:
+        return None
+
+    def integer(v):
+        return int(v) if v.isdigit() else "一二三四五六七八九".index(v) + 1
+
+    row = re.search(r"第\s*([0-9]+|[一二三四五六七八九])\s*行", text)
+    field = re.search(r"([\w./-]*[a-zA-Z][a-zA-Z0-9_./-]*)\s*字段", text, re.ASCII)
+    return dict(
+        revision="previous",
+        step=integer(step[1]),
+        row=integer(row[1]) if row else None,
+        field=field[1] if field else None,
+    )
+
+
+def exact_reply(c, t, q, before, tasks):
+    if re.search(r"进展到哪|当前.{0,5}进度|目前.{0,5}进度", q) and not re.search(
+        r"如何设计|功能|能否显示", q
+    ):
+        return c.control(t, tasks, "status", None)
+    read = observation_query(q)
+    if read:
+        value, why = c.lookup(tasks, {"read": read})
+        if why:
+            return c.finish(t, "clarify", why, {})
+        reply = f"研究版本 {value['revision']} 第 {value['step']} 步"
+        if read["row"]:
+            reply += f"第 {read['row']} 行"
+        reply += (
+            "记录了 "
+            + json.dumps(value["value"], ensure_ascii=False)
+            + "。来源 "
+            + value["artifact_ref"]
+        )
+        return c.finish(
+            t, "respond", reply, dict(evidence=value, state_version=before["version"])
+        )
+    if re.search(r"查回|找回|回忆|回查", q) and re.search(
+        r"原话|最初.{0,20}(?:原因|理由)", q
+    ):
+        candidates = c.mem.recall(t["chat"], q, 20)
+        candidates = [
+            r
+            for r in candidates
+            if r["role"] == "user"
+            and r["message_id"] != t["user_id"]
+            and not re.search("查回|找回|回查", r["text"])
+        ]
+        if candidates:
+            hit = max(candidates, key=lambda r: len(terms(q) & terms(r["text"])))
+            if len(terms(q) & terms(hit["text"])) >= 2:
+                return c.finish(
+                    t,
+                    "respond",
+                    "你当时说：“"
+                    + hit["text"]
+                    + "”。原消息 "
+                    + hit["message_id"]
+                    + ("。该条要求后来已变更。" if hit["historical"] else ""),
+                    dict(message_ref=hit["message_id"]),
+                )
+    if re.search(r"(?:目前|当前|如今).{0,14}(?:有效|适用).{0,15}(?:条件|指标|约束)", q):
+        active = [
+            v["body"]
+            for v in before["items"]
+            if v["kind"] in {"constraint", "goal", "decision"}
+        ]
+        reply = (
+            "当前条件 v"
+            + str(before["version"])
+            + "："
+            + ("；".join(active) or "尚未登记约束")
+        )
+        if re.search("撤销|取消", q):
+            with c.mem.db() as db:
+                gone = [
+                    r[0]
+                    for r in db.execute(
+                        "SELECT body FROM cm_item WHERE chat=? AND ending='retracted' ORDER BY ended",
+                        (t["chat"],),
+                    )
+                ]
+            reply += "。已撤销：" + ("；".join(gone) or "无")
+        return c.finish(t, "respond", reply, dict(state_version=before["version"]))
+    return None
+
+
+def requested_reads(question, columns):
+    """Resolve explicit first/last slices or a monotone prefix sweep on a registered table."""
+    if not re.search(r"读取|读出|查看|提取|取出", question) or re.search(
+        r"不要.{0,8}(?:读取|执行)|拟合|训练|预测|绘图|画图|如何|为什么", question
+    ):
+        return []
+    if len(columns) > 8 or re.search(
+        r"仅.{0,6}列|只.{0,6}列|筛选|过滤|排序|降序|升序", question
+    ):
+        return []
+    prefix = re.search(
+        r"第?\s*(\d+)\s*(?:至|到|[-–])\s*第?\s*(\d+)\s*个.{0,6}前缀", question
+    )
+    if prefix:
+        start, stop = map(int, prefix.groups())
+        if 1 <= start <= stop <= 60:
+            return [
+                dict(end="first", count=n, columns=columns)
+                for n in range(start, stop + 1)
+            ]
+    selection = table_slice(question)
+    return [dict(**selection, columns=columns)] if selection else []

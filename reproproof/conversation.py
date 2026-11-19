@@ -32,21 +32,7 @@ class WindowMeter(Meter):
         super().__init__(*a, **kw)
         self.window = window
 
-    def _once(self, role, task, context, maximum):
-        envelope = (
-            len(
-                dump(
-                    [
-                        {"role": "system", "content": task},
-                        {"role": "user", "content": dump(context)},
-                    ]
-                ).encode()
-            )
-            + 220
-        )
-        if envelope + maximum > self.window:
-            raise BudgetError("所选模型的本次上下文容量不足，请按消息或工件分段读取")
-        return super()._once(role, task, context, maximum)
+
 
 
 class Conversation:
@@ -58,8 +44,8 @@ class Conversation:
         self.dispatch = threading.Lock()
         self.summary_threshold = int(os.getenv("REPROPROOF_SUMMARY_BYTES", "8500"))
         self.window = int(os.getenv("REPROPROOF_CONTEXT_BYTES", "64000"))
-        self.limit_calls = 160
-        self.limit_tokens = 600000
+        self.limit_calls = int(os.environ.get("REPROPROOF_SESSION_CALLS","160"))
+        self.limit_tokens = int(os.environ.get("REPROPROOF_SESSION_TOKENS","600000"))
         with self.mem.db(True) as db:
             db.execute(
                 "CREATE TABLE IF NOT EXISTS cm_reserve(chat TEXT,owner TEXT,cap INT,tokens INT,PRIMARY KEY(chat,owner))"
@@ -82,6 +68,7 @@ class Conversation:
             "tasks": self.mem.tasks(chat),
             "summary": self.mem.summary(chat),
             "observations": obs,
+            "events":self.mem.events(chat,limit=12),
         }
 
     @contextmanager
@@ -111,12 +98,17 @@ class Conversation:
                 )
                 with quota.ticket(size) as charge:
                     charge["sent"] = True
+                    result=None
                     try:
-                        return response(messages)
+                        result=response(messages)
+                        return result
                     finally:
                         run.calls = response.calls
                         usage = (response.calls or [{}])[-1].get("usage") or {}
-                        charge["tokens"] = usage.get("total_tokens", size)
+                        from .context_assembler import usage_cost
+                        charge["tokens"],basis=usage_cost(usage,size-kw["max_tokens"],result)
+                        record=m.calls[-1] if m.calls else {}
+                        self.mem.event(chat,owner,"model",dict(role=record.get("role"),model=model,actual=usage.get("total_tokens"),accounted=charge["tokens"],basis=basis,assembly=record.get("assembly"),error=(response.calls or [{}])[-1].get("error_code")))
 
             run.calls = []
             return model, run
@@ -213,6 +205,7 @@ class Conversation:
                 "UPDATE cm_turn SET status='resolved',receipt=? WHERE chat=? AND request=?",
                 (dump(res), t["chat"], t["request"]),
             )
+        self.mem.event(t["chat"],t["request"],"turn."+kind,{k:v for k,v in res.items() if k in {"job_id","target","task_status","state_version","message_id","research_session_id"}})
         return res
 
     def decide(self, t, q, profile, opts):
@@ -227,6 +220,10 @@ class Conversation:
                 "你好，我是 ReproProof 科研助手。我可以和你讨论问题、整理文献、比较方法，也能用登记的数据运行实验并帮你核对结果。",
                 {},
             )
+        if not any(opts.get(k) for k in ("command","edit","_explicit_study")):
+            from .conversation_commands import exact_reply
+            answer=exact_reply(self,t,q,before,tasks)
+            if answer is not None:return answer
         manual = opts.get("command")
         if not manual:
             if re.fullmatch(
@@ -287,12 +284,14 @@ class Conversation:
                 reply="已按本轮消息更新当前研究条件。",
                 changes=opts["edit"],
             )
+        elif self.explicit_table_read(q,opts):
+            decision=dict(action="research",operation="continue" if len({x["sid"] for x in tasks})==1 else "start",changes=[],target=None)
         elif profile == "offline":
             decision = offline(q, tasks, before)
         else:
             with self.meter(chat, rid, profile, "turn", 7, min(self.limit_tokens,self.window*2)) as m:
                 pack = self.mem.context(
-                    chat, t["user_id"], q, m, self.summary_threshold, self.window - 3500
+                    chat, t["user_id"], q, m, min(self.summary_threshold,max(512,self.window//3)), self.window - 3500
                 )
                 if len(q.encode()) > self.window // 3:
                     chunks = [q[i : i + 2400] for i in range(0, len(q), 2400)]
@@ -422,10 +421,22 @@ class Conversation:
                         (chat, rid, "context", dump(dict(pack=pack))),
                     )
         changes = decision.get("changes") or []
+        if changes:
+            valid={x["id"]:x for x in before["items"]}
+            for change in changes:
+                target=valid.get(change.get("target"))
+                if target and change.get("op") in ("replace","retract"):change["kind"]=target["kind"]
         if isinstance(decision.get("target"), str):
             matches = [x for x in tasks if x["sid"] == decision["target"]]
             decision["target"] = matches[-1]["id"] if matches else decision["target"]
-        after = self.mem.edit(chat, before["version"], t["user_id"], q, changes)
+        try:
+            after=self.mem.edit(chat,before["version"],t["user_id"],q,changes)
+        except ValueError:
+            if not changes or manual or opts.get("edit") or profile=="offline" or self.mem.state(chat)["version"]!=before["version"]:raise
+            with self.meter(chat,rid+".state",profile,"turn",1,10000) as repair:
+                fixed=repair.call("memory.edit_repair","Return {changes:[{op,kind,quote,target}]}. Repair the proposed changes only. Copy quote verbatim from the user's text. For replace/retract use the exact id and kind of the matching active item. If no unambiguous match return an empty array.",dict(message=q,active=before["items"],proposed=changes),800)
+            if not fixed.get("changes"):return self.finish(t,"clarify","你想修正哪项已登记的条件？"+ "、".join(v["body"] for v in before["items"]),{})
+            after=self.mem.edit(chat,before["version"],t["user_id"],q,fixed["changes"])
         op = decision.get("operation")
         kind = decision.get("action")
         if kind == "control":
@@ -442,6 +453,10 @@ class Conversation:
                 and not re.search(r"另开|另一项|新开", q)
             ):
                 op = "continue"
+            if len(targets)==1 and opts.get("dataset") and op!="continue" and not re.search(r"另开|另起|另一项|新开|独立研究",q):
+                with self.mem.db() as db:
+                    old=db.execute("SELECT config FROM cm_task WHERE chat=? AND sid=? ORDER BY rowid DESC LIMIT 1",(chat,targets[0])).fetchone()
+                if old and json.loads(old[0]).get("dataset")==opts["dataset"]:op="continue"
             target = decision.get("target")
             if op == "continue" and len(targets) == 1:
                 target = next(
@@ -472,6 +487,12 @@ class Conversation:
         if decision.get("evidence"):
             extra["evidence"] = decision["evidence"]
         return self.finish(t, kind, decision["reply"], extra)
+
+    @staticmethod
+    def explicit_table_read(q,opts):
+        from .conversation_commands import requested_reads
+        if not opts.get("dataset") or opts.get("provider")=="offline" or re.search(r"约束|记住|主指标|撤销|更改|主张|假设|旧版|上一版",q):return False
+        return bool(requested_reads(q,[]))
 
     @staticmethod
     def options(tasks):
@@ -836,6 +857,9 @@ class Conversation:
                 db.execute("UPDATE cm_task SET progress=? WHERE id=?", (msg, jid))
             with self.server.lock:
                 self.server.jobs[jid].update(message=msg, progress=event)
+            gained=event.get("gained")
+            receipt=gained if isinstance(gained,dict) else {}
+            self.mem.event(chat,jid,"research.action",dict(sid=sid,action=event.get("action"),progress=msg,state_version=row["state_version"],tool=receipt.get("tool"),artifact_ref=receipt.get("ref"),error=receipt.get("reason")))
             boundary()
 
         def boundary():

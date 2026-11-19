@@ -2,6 +2,16 @@
 
 面向多个学科的本地科研工作智能体：文献检索与 RAG、证据比较、假设与实验设计、注册工具执行及独立重放、论文写作和确定性科研绘图。数据不足时说明缺项，不把示例或模型生成值当作真实实验。
 
+## 先审阅任务计划
+
+独立命令 `plan-task` 可把当前研究目标拆成任务、依赖、预期产物和待确认问题。默认使用离线规则。
+
+```bash
+python start.py plan-task --question "调研相关论文，同时核验已有CSV，最后整理报告" --out runs/my-first-task-plan
+```
+
+请指定一个新目录。打开 `plan.md` 审阅任务顺序，或读取 `plan.json` 获取结构化计划。所有步骤都待执行。字段、模型选项和限制见 [任务 DAG 规划器 V1](docs/TASK_DAG_V1.md)。
+
 ## 项目结构与团队开发
 
 本项目采用 Python 单服务结构：`ThreadingHTTPServer` 提供本地 HTTP 接口，`ThreadPoolExecutor` 运行长任务；前端为原生 HTML/CSS/JavaScript，使用已有进度轮询，不需要 npm 构建。Agent 使用 LangGraph/SQLite 检查点，模型通过 DeepSeek 或本地兼容接口接入；MCP 扩展工具，Matplotlib/SVG/draw.io 生成论文图，Word/LaTeX 导出依赖可选文档运行时。

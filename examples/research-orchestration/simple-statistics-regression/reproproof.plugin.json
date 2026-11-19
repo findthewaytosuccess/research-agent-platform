@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "simple-statistics-regression",
+  "name": "Simple Statistics line fit",
+  "version": "1.0.0",
+  "description": "Adapt the pinned Simple Statistics 7.8.9 least-squares solver to a univariate prediction task.",
+  "research_tasks": [
+    "task.json"
+  ]
+}

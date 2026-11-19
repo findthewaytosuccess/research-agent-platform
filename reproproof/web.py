@@ -569,6 +569,12 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/api/research-capabilities":
             from .harness.manage import manage
             try:
+                if isinstance(value,dict) and value.get("op")=="pause":
+                    with self.server.lock:
+                        for job in self.server.jobs.values():
+                            if job.get("session_id")==value.get("session") and job.get("status")=="queued":
+                                job.update(cancel_requested=True,message="等待取消")
+                                return self.send_content(200,{"status":"cancel_requested"})
                 return self.send_content(200,manage(self.server.out,value))
             except (ValueError,OSError,TypeError,KeyError,subprocess.TimeoutExpired) as exc:
                 return self.send_content(400,{"error":str(exc)[:300]})

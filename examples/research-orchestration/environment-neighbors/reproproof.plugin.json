@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "environment-neighbors",
+  "name": "Nearest-neighbor regression for environmental series",
+  "version": "1.0.0",
+  "description": "Estimate a continuous response from nearby past observations in one feature dimension.",
+  "research_tasks": [
+    "task.json"
+  ]
+}

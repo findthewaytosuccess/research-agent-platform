@@ -80,6 +80,14 @@
         "literal_credential_candidate"
       ],
       "reason": "Historical integration fixture uses synthetic test-brave-value and test-openalex-value only inside patch.dict to verify /api/catalog never discloses configuration values. Reviewed the exact historical file bytes; no provider credentials are present."
+    },
+    {
+      "path": "integrations/pi/package-lock.json",
+      "sha256": "52db4ae87a5caa73f878d58783a0134f8ee06632c7e87bb9a4a2aff4aa14d60d",
+      "allowed_rules": [
+        "literal_credential_candidate"
+      ],
+      "reason": "Reviewed npm dependency path-key in cross-spawn: the literal is its semver range ^3.1.0. This review is bound to the pinned public registry lockfile."
     }
   ]
 }

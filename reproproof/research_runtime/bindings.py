@@ -15,6 +15,7 @@ from .store import validate_plan
 ROOT = Path(__file__).resolve().parents[2]
 # Input values name an external file (None) or a strictly typed upstream port.
 HANDLERS = {
+    "numerical_project.v1": ("experiment_execution", {"code": None,"data": None,"labels": None,"methods": None}, "", ("predictions","metrics")),
     "forecast_score.v1": ("experiment_execution", {"table": None, "protocol": None, "forecasts": None}, "", ("metrics",)),
     "retrieval_ablation.v1": ("experiment_execution", {"rankings": None, "labels": None, "protocol": None, "corpus": None, "queries": None}, "", ("metrics",)),
     "text_excerpt.v1": ("evidence_review", {"text": None}, "spans", ("excerpts",)),

@@ -147,6 +147,9 @@ def manage(root, body):
             body["description"],
             body["sample"],
         )
+    if op == "resume_task":
+        from ..orchestration.recovery import resume
+        return resume(root,body["session"],body["revision"],body["step"])
     if op == "pause":
         from ..analyst.service import _root
 
@@ -181,6 +184,7 @@ def manage(root, body):
                     id=k,
                     kind=v["kind"],
                     description=v["description"],
+                    available=v.get("available",True),unavailable_reason=v.get("unavailable_reason"),executor=v.get("executor"),
                     missing=[r for r in v.get("requires", []) if r not in entries],
                 )
                 for k, v in entries.items()

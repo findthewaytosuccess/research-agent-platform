@@ -111,6 +111,9 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None):
         entries.pop("table.inspect")
     opts = cfg.get("tools", [])
     preferred = cfg.get("skills", [])
+    for selected_id in opts:
+        if selected_id in entries and entries[selected_id].get("available") is False:raise ValueError(str(entries[selected_id]["unavailable_reason"]))
+    entries={k:v for k,v in entries.items() if v.get("available",True)}
     if any(k not in entries for k in opts + preferred):
         raise ValueError("Selected capability is unavailable")
     skills = {}
@@ -136,6 +139,7 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None):
     gaps = []
     conclusion = ""
     done = False
+    project_pending = False
     last = ""
 
     def brief(k):
@@ -217,7 +221,7 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None):
                 conclusion = str(plan.get("conclusion", ""))[:2400]
                 if plan.get("remaining"):
                     gaps.append(str(plan["remaining"])[:500])
-                done = bool(performed)
+                done = bool(performed) and not project_pending
                 if done:
                     quotes = [
                         {
@@ -266,7 +270,7 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None):
                 )
                 continue
             spec = entries[key]
-            if opts and spec["kind"] == "python" and key not in opts:
+            if opts and spec["kind"] in ("python","project") and key not in opts:
                 observations.append(
                     {"error": "Select the explicitly requested experiment capability"}
                 )
@@ -344,7 +348,11 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None):
                         "Arguments do not match schema: " + issue.message[:180]
                     )
                 kind = spec["kind"]
-                if key == "research.acquire":
+                if kind == "project":
+                    from ..orchestration.tasks import delegate
+                    if not meta:raise ValueError("Register the numerical dataset before delegating")
+                    data=delegate(spec,args,rows,meta,pool,prompt_goal,reg,attempt,meter,s["session_id"],review=cfg.get("project_review",False),cancel=dest.parent/"pause.request")
+                elif key == "research.acquire":
                     data = {
                         p["id"]: reading.acquire(
                             p, root, attempt, meter, req["corpus_mode"] != "provided"
@@ -560,7 +568,7 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None):
                     ),
                 )["record"]["ref"]
                 summary = (
-                    {k: v for k, v in data.items() if k not in ("rows", "chart")}
+                    {k: v for k, v in data.items() if k not in ("rows", "chart","usage")}
                     if isinstance(data, dict)
                     else data
                 )
@@ -572,7 +580,7 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None):
                     }
                     for p in attempt.iterdir()
                     if p.is_file()
-                    and p.suffix in {".csv", ".pdf", ".svg", ".py", ".png"}
+                    and (p.suffix in {".csv", ".pdf", ".svg", ".py", ".png"} or p.name in {"project.zip","task-result.json","method-spec.json","code-submission.json","review-findings.json","run-spec.json"})
                 }
                 if (attempt / "runtime/verification.json").is_file():
                     produced["runtime/verification.json"] = {"verified": True}
@@ -589,6 +597,9 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None):
                     }
                     and bool(data)
                 )
+                if kind=="project":
+                    usable=data.get("completion",{}).get("goal_met",False)
+                    project_pending=not usable
                 if usable:
                     performed.append(key)
                 record = dict(

@@ -103,7 +103,7 @@ def request(value):
     ):
         raise ValueError("Invalid materials")
     cfg = req.get("harness", {})
-    if not isinstance(cfg, dict) or set(cfg)-{"tools","skills","servers","dataset","adaptive_rerank"}:
+    if not isinstance(cfg,dict) or type(cfg.get("project_review",True)) is not bool or set(cfg)-{"tools","skills","servers","dataset","adaptive_rerank","project_review"}:
         raise ValueError("Invalid research capabilities configuration")
     for key in ("tools","skills","servers"):
         if not isinstance(cfg.get(key,[]),list) or len(cfg.get(key,[]))>20 or any(not isinstance(v,str) for v in cfg.get(key,[])):
@@ -865,7 +865,7 @@ def export_research(root, sid):
             archive.write(folder / "relations.csv", "relations.csv")
         if state.get("harness"):
             for path in sorted((folder/"experiment").rglob("*")):
-                if path.is_file() and path.resolve().is_relative_to(folder):
+                if path.is_file() and path.resolve().is_relative_to(folder) and "pi-agent" not in path.relative_to(folder).parts and path.name not in {"pi.stderr.log","task-lock.sqlite","task-lock.sqlite-journal"}:
                     archive.write(path,path.relative_to(folder).as_posix())
         if state["pilot"]:
             for name in ("protocol.json", "paired.csv", "metrics.json", "receipt.json", "rankings.json"):

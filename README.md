@@ -1,5 +1,7 @@
 # ReproProof 科研工作台
 
+专业研究项目可从论文依据生成方法规格，委托 Pi 编辑数值源码，经冻结后的 Runtime 执行、独立评分和可选 Reviewer 复核，下载逐行结果和复演包。[专业任务操作说明](docs/research-orchestration/README.md)
+
 深度研究的「证据与实验工具协作」模式可主动取得全文、定位原文，在用户登记的 CSV 上调用 Python 插件、生成数值预测程序或使用已授权的 MCP 服务。实验结果附逐样本数据、可下载图表及独立回执。工作台侧栏进入「深度研究 → 研究能力」即可导入本机工具和技能。[安装、使用与复演](docs/research-harness/README.md)
 
 在工作台侧栏选择「深度研究」，可按子问题补查论文、定位正文、比较实验口径、批判候选方向，并在预算内运行检索策略对照实验。也可用 `python start.py research-deep --question "比较异常检测的评价协议并设计公平消融"`。查看[使用说明与复演命令](docs/research-analyst/README.md)。

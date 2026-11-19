@@ -32,6 +32,36 @@ class MaturityTests(unittest.TestCase):
         self.assertLess(m.tokens, row["input_bytes_bound"] + 100)
         self.assertEqual(m.summary()["provider_tokens"], 0)
 
+    def test_legacy_quota_records_only_dispatched_calls(self):
+        from reproproof.analyst.model import BudgetError
+        from reproproof.web import WorkbenchServer
+        from reproproof.conversation_budget import Quota
+        from reproproof.conversation_meter import bind, client
+
+
+        def make(*args, **kwargs):
+            def respond(messages):
+                respond.calls.append({"usage": {"prompt_tokens": 8, "completion_tokens": 3}})
+                return {"answer": "ok"}
+            respond.calls = []
+            return "fixture", respond
+
+        with tempfile.TemporaryDirectory() as tmp:
+            server = WorkbenchServer(Path(__file__).resolve().parents[1], Path(tmp), 0)
+            self.addCleanup(server.server_close)
+            chat = server.chat_store.create("quota")["id"]
+            mem = server.conversation.mem
+            m = Meter("local", {})
+            m.quota = Quota(mem, chat, "research-job", 1, 2000)
+            with bind(m):
+                _, run = client(make, "local", {"max_tokens": 200})
+                run([])
+                with self.assertRaises(BudgetError):
+                    run([])
+            self.assertEqual((len(m.calls), m.tokens, m.summary()["provider_tokens"]), (1, 11, 11))
+            budget = mem.budget_view(chat, 1, 2000, 64000)
+            self.assertEqual((budget["calls"], budget["accounted_tokens"], budget["provider_tokens"]), (1, 11, 11))
+
     def test_provider_window_failure_reassembles_once(self):
         from reproproof.planner import ModelCallError
 
@@ -93,6 +123,31 @@ class MaturityTests(unittest.TestCase):
             (0, 0, 1),
         )
 
+    def test_explicit_device_switch_updates_only_current_chat(self):
+        from reproproof.web import WorkbenchServer
+        from reproproof.conversation_commands import compute_resource_edit
+        import uuid
+
+        with tempfile.TemporaryDirectory() as tmp:
+            server = WorkbenchServer(Path(__file__).resolve().parents[1], Path(tmp), 0)
+            self.addCleanup(server.server_close)
+            def turn(chat, question, **kwargs):
+                return server.conversation.turn(dict(chat_id=chat, request_id=uuid.uuid4().hex,
+                    question=question, provider="offline", mode="agent", **kwargs))
+            chats = [server.chat_store.create("devices")["id"] for _ in range(2)]
+            for chat in chats:
+                turn(chat, "资源只允许一张GPU", edit=[dict(op="add", quote="资源只允许一张GPU", kind="constraint")])
+            mem = server.conversation.mem
+            initial = mem.state(chats[0])
+            self.assertIsNone(compute_resource_edit("如果改用CPU会怎样？", initial["items"]))
+            turn(chats[0], "这项GPU研究现在改用CPU，暂不执行。")
+            self.assertEqual([v["body"] for v in mem.state(chats[0])["items"]], ["改用CPU"])
+            self.assertEqual(mem.state(chats[1])["items"][0]["body"], "资源只允许一张GPU")
+            self.assertFalse(mem.tasks(chats[0]))
+            with mem.db() as db:
+                old = db.execute("SELECT ending FROM cm_item WHERE id=?", (initial["items"][0]["id"],)).fetchone()
+            self.assertEqual(old[0], "superseded")
+
     def test_context_pressure_keeps_state_and_full_source_pointer(self):
         state = {"version": 8, "items": [{"body": "主指标改为 MAE"}]}
         recorded = {
@@ -145,6 +200,8 @@ class MaturityTests(unittest.TestCase):
             records = result["harness"]["actions"]
             self.assertEqual([r["step"] for r in records], [1, 2, 3])
             self.assertEqual(records[0]["ref"], first)
+            for row in records:
+                self.assertIn(row["ref"], result["findings"]["answer"])
             self.assertEqual(
                 result["revision"],
                 resume(root, sid, cp.parent.name, rid, Meter("local", {}), None)[

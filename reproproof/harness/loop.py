@@ -251,7 +251,11 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                 plan=dict(action="use",id="table.inspect",gap=instruction or goal,reason="按当前请求的行范围读取已登记数据")
             elif simple_reads and len(records)==len(simple_reads) and all(r["status"]=="observed" for r in records):
                 with reg.db() as db:observed=json.loads(reg.read(db,records[-1]["ref"]))
-                conclusion=f"已保存 {len(records)} 次读取。最后一次选取 {observed['n']} 行："+json.dumps(observed["selected"],ensure_ascii=False)+"。来源 "+records[-1]["ref"]
+                conclusion = f"版本 {s['revision']} 已保存 {len(records)} 次读取。"
+                if len(records) > 1:
+                    index = [f"第{r['step']}步 {r['arguments']['count']}行 {r['ref']}" for r in records]
+                    conclusion += "逐步记录：" + "；".join(index) + "。"
+                conclusion += f"最后一次选取 {observed['n']} 行：" + json.dumps(observed["selected"], ensure_ascii=False) + "。来源 " + records[-1]["ref"]
                 done=True
                 break
             else:

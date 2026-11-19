@@ -35,28 +35,33 @@ def client(make, provider, kwargs):
         start = time.monotonic()
         record = dict(role="legacy.research", model=model, input_bytes_bound=size)
         from .context_assembler import usage_cost
-        result=None
-        m.calls.append(record)
-        try:
-            with m.quota.ticket(size + cap,size) as charge:
-                charge["sent"] = True
-                try:
-                    result=respond(messages)
-                    return result
-                finally:
-                    charge["tokens"],_=usage_cost((respond.calls or [{}])[-1].get("usage") or {},size,result)
-        finally:
-            source = (respond.calls or [{}])[-1]
-            usage = source.get("usage") or {}
-            record.update(
-                usage=usage,
-                seconds=time.monotonic() - start,
-                model=source.get("model", model),
-            )
-            cost,basis=usage_cost(usage,size,result)
-            record.update(accounted_tokens=cost,accounting_basis=basis)
-            m.tokens+=cost
-            run.calls = respond.calls
+        with m.quota.ticket(size + cap, size) as charge:
+            previous = len(respond.calls)
+            result = None
+            m.calls.append(record)
+            charge["sent"] = True
+            try:
+                result = respond(messages)
+                return result
+            finally:
+                # A transport failure can leave only the preceding call's receipt.
+                source = respond.calls[-1] if len(respond.calls) > previous else {}
+                usage = source.get("usage") or {}
+                cost, basis = usage_cost(usage, size, result)
+                charge["tokens"] = cost
+                record.update(
+                    usage=usage, seconds=time.monotonic() - start,
+                    model=source.get("model", model), accounted_tokens=cost,
+                    accounting_basis=basis,
+                )
+                m.tokens += cost
+                run.calls = respond.calls
+                m.quota.mem.event(m.quota.chat, m.quota.owner, "model", {
+                    "role": record["role"], "model": record["model"],
+                    "actual": cost if basis == "provider" else None,
+                    "accounted": cost, "basis": basis,
+                    "input_bytes_bound": size, "error": source.get("error_code"),
+                })
 
     run.calls = []
     return model, run

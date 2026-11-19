@@ -211,6 +211,7 @@ class Conversation:
         return res
 
     def decide(self, t, q, profile, opts):
+        from .conversation_commands import compute_resource_edit
         chat = t["chat"]
         rid = t["request"]
         before = self.mem.state(chat)
@@ -286,6 +287,9 @@ class Conversation:
                 reply="已按本轮消息更新当前研究条件。",
                 changes=opts["edit"],
             )
+        elif (resource_change := compute_resource_edit(q, before["items"])):
+            decision = dict(action="respond", changes=[resource_change],
+                            reply="已更新本会话后续研究的计算资源条件：" + resource_change["quote"] + "。")
         elif self.explicit_table_read(q,opts):
             decision=dict(action="research",operation="continue" if len({x["sid"] for x in tasks})==1 else "start",changes=[],target=None)
         elif profile == "offline":
@@ -562,6 +566,8 @@ class Conversation:
                     "interrupted",
                 )
             ]
+        if not target and not eligible and len(tasks) == 1:
+            eligible = list(tasks)
         if op == "status" and not target and len(eligible) > 1:
             active = [
                 j

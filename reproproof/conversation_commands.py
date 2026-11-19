@@ -6,6 +6,29 @@ from .conversation_store import terms
 from .conversation_protocol import table_slice
 
 
+def compute_resource_edit(text, items):
+    """Bind an unqualified, explicit compute-device switch to one active resource."""
+    if re.search(r"[?？]|如果|假如|能否|是否|不要改|不改|可能|考虑|建议|或者|或是", text):
+        return None
+    change = re.fullmatch(
+        r"(?:请)?(?:把|将)?(?:这项|该|当前|本次|这个|后续)?"
+        r"(?:(?:CPU|GPU|TPU)\s*)?(?:研究|实验|计算|运行|资源|设备)?"
+        r"(?:条件|配置)?(?:现在|以后|后续)?\s*"
+        r"(?P<quote>(?:改用|改为|切换到|换成)\s*(?:仅|只)?(?:使用)?\s*(?:CPU|GPU|TPU))"
+        r"\s*(?:[，,。；;]\s*(?:暂不|先不|不要)(?:执行|运行))?[。！!\s]*", text.strip(), re.I,
+    )
+    if not change:
+        return None
+    candidates = [item for item in items if item["kind"] in ("constraint", "decision")
+                  and re.search(r"CPU|GPU|TPU", item["body"], re.I)]
+    if len(candidates) != 1:
+        return None
+    target = candidates[0]
+    if re.search(r"[，,；;]|并且|同时|内存|显存|时长|预算|存储|GB|小时", target["body"], re.I):
+        return None
+    return dict(op="replace", target=target["id"], kind=target["kind"], quote=change["quote"])
+
+
 def observation_query(text):
     if not re.search(r"上一版|上个版本|previous revision", text, re.I):
         return None

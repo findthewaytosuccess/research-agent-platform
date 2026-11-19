@@ -147,7 +147,8 @@ class Meter:
             denied_requests=len(self.denied_requests),
             charged_tokens=self.tokens,
             provider_tokens=sum(
-                c.get("usage", {}).get("total_tokens") or 0 for c in self.calls
+                c.get("accounted_tokens", c.get("usage", {}).get("total_tokens", 0)) or 0
+                for c in self.calls if c.get("accounting_basis", "provider") == "provider"
             ),
             estimated_tokens=sum(
                 c.get("accounted_tokens", 0)

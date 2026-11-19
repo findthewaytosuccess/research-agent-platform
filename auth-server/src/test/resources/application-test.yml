@@ -1,0 +1,11 @@
+spring:
+  datasource:
+    url: ${AUTH_TEST_DB_URL:jdbc:h2:mem:auth;MODE=MySQL;DB_CLOSE_DELAY=-1}
+    username: ${AUTH_TEST_DB_USERNAME:sa}
+    password: ${AUTH_TEST_DB_PASSWORD:}
+    driver-class-name: ${AUTH_TEST_DB_DRIVER:org.h2.Driver}
+  sql:
+    init:
+      mode: always
+auth:
+  token-ttl: 1h

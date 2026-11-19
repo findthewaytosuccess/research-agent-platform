@@ -60,6 +60,12 @@ SQLite 数据库在第一次运行时自动创建，无需数据库密码或额�
 
 配置、常规命令、获取状态、测试与官方依据见 [资源检索使用说明](docs/RESOURCE_SEARCH.md)；论文来源与证据字段见 [文献来源](docs/LITERATURE_SOURCES.md)。
 
+## 手机号账号服务
+
+`auth-server/` 提供 Spring Boot + MyBatis + MySQL 用户服务，按 Controller、Service、Mapper 分层，支持手机号与密码注册、登录、查询当前用户、修改密码和退出登录。接口、建表与启动方式见 [账号服务说明](auth-server/README.md)，范围与验收条件见 [账号需求](docs/PHONE_AUTH_REQUIREMENTS.md)。
+
+账号服务单独启动。Python 科研任务的用户归属与访问校验在后续业务集成时接入。
+
 ## 从零开始
 
 在包含 `start.py` 的项目根目录运行。Python 3.10+ 即可用标准库完成下面的离线演示。演示把两份合成方法笔记和原始 CSV 分两轮交给普通研究入口，生成可复查的 Markdown 报告并打印路径。

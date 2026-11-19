@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.reproproof.auth.mapper.SessionMapper">
+    <insert id="insert">
+        INSERT INTO auth_session (token_hash, user_id, created_at, expires_at)
+        VALUES (#{tokenHash}, #{userId}, #{createdAt}, #{expiresAt})
+    </insert>
+    <select id="findActiveUser" resultType="com.reproproof.auth.entity.UserAccount">
+        SELECT u.id, u.phone, u.password_hash, u.created_at
+        FROM auth_session s JOIN app_user u ON u.id = s.user_id
+        WHERE s.token_hash = #{tokenHash} AND s.expires_at &gt; #{now}
+    </select>
+    <delete id="deleteByToken">
+        DELETE FROM auth_session WHERE token_hash = #{tokenHash} AND user_id = #{userId}
+    </delete>
+    <delete id="deleteByUser">
+        DELETE FROM auth_session WHERE user_id = #{userId}
+    </delete>
+    <delete id="deleteExpiredByUser">
+        DELETE FROM auth_session WHERE user_id = #{userId} AND expires_at &lt;= #{now}
+    </delete>
+</mapper>

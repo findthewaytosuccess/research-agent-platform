@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.reproproof.auth.mapper.UserMapper">
+    <sql id="userColumns">id, phone, password_hash, created_at</sql>
+    <select id="findByPhone" resultType="com.reproproof.auth.entity.UserAccount">
+        SELECT <include refid="userColumns"/> FROM app_user WHERE phone = #{phone}
+    </select>
+    <select id="findByPhoneForUpdate" resultType="com.reproproof.auth.entity.UserAccount">
+        SELECT <include refid="userColumns"/> FROM app_user WHERE phone = #{phone} FOR UPDATE
+    </select>
+    <select id="findByIdForUpdate" resultType="com.reproproof.auth.entity.UserAccount">
+        SELECT <include refid="userColumns"/> FROM app_user WHERE id = #{id} FOR UPDATE
+    </select>
+    <insert id="insert">
+        INSERT INTO app_user (phone, password_hash, created_at, updated_at)
+        VALUES (#{phone}, #{passwordHash}, #{now}, #{now})
+    </insert>
+    <update id="updatePassword">
+        UPDATE app_user SET password_hash = #{passwordHash}, updated_at = #{now} WHERE id = #{id}
+    </update>
+</mapper>

@@ -1,0 +1,22 @@
+server:
+  port: ${AUTH_PORT:8080}
+spring:
+  config:
+    import: optional:file:./application-local.yml
+  application:
+    name: reproproof-auth
+  datasource:
+    url: ${AUTH_DB_URL:jdbc:mysql://127.0.0.1:3307/reproproof_auth?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true}
+    username: ${AUTH_DB_USERNAME:reproproof_auth}
+    password: ${AUTH_DB_PASSWORD}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  sql:
+    init:
+      mode: never
+mybatis:
+  mapper-locations: classpath:mapper/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
+    arg-name-based-constructor-auto-mapping: true
+auth:
+  token-ttl: ${AUTH_TOKEN_TTL:7d}

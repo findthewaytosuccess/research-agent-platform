@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f8f9f8">
+  <meta name="theme-color" content="#ffffff">
   <title>ReproProof · 科研助手</title>
   <link rel="stylesheet" href="/static/app.css">
   <script defer src="/static/paired_form.js"></script>
@@ -28,71 +28,92 @@
   <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 3h7v7M21 3 10 14M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></symbol>
   <symbol id="i-spark" viewBox="0 0 24 24"><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5L12 3Z"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M12 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7M15 3l6 6M9 15l1-5L19 1l4 4-9 9-5 1Z"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5 5 13 0 18-5-5-5-13 0-18Z"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6ZM14 3v6h6M8 14h8M8 17h5"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M4 16v4h16v-4"/></symbol>
 </svg>
 
+<a class="skip-link" href="#question">跳到研究输入框</a>
 <div id="sidebar-overlay" class="sidebar-overlay" hidden></div>
 <aside id="sidebar" class="sidebar" aria-label="研究对话">
-  <a class="brand" href="/" aria-label="ReproProof 首页"><span class="brand-mark">R<span>·</span></span><span>ReproProof</span><span class="brand-beta">LAB</span></a>
-  <button id="new-chat" class="new-chat"><svg class="icon"><use href="#i-plus"/></svg>新建研究<span class="key-hint">⌘ K</span></button>
-  <div class="history-title">研究记录</div>
-  <nav id="chat-list" class="chat-list" aria-label="历史研究"></nav>
-  <div id="history-empty" class="history-empty">每个问题，都可以从这里继续。</div>
-  <div class="sidebar-bottom">
-    <button id="ideas-button" class="sidebar-action"><svg class="icon"><use href="#i-spark"/></svg><span>Idea 库与写作</span><span id="ideas-count" class="tiny-count">—</span></button>
-    <button id="library-button" class="sidebar-action"><svg class="icon"><use href="#i-book"/></svg><span>文献库</span><span id="library-count" class="tiny-count">—</span></button>
-    <a href="/deep-research" class="sidebar-action"><svg class="icon"><use href="#i-search"/></svg><span>深度研究</span></a>
+  <div class="sidebar-brand"><a class="brand" href="/" aria-label="ReproProof 首页"><span class="brand-mark">R<span>·</span></span><span>ReproProof</span></a><button id="sidebar-close" class="icon-button" aria-label="收起侧栏" title="收起侧栏"><svg class="icon"><use href="#i-panel"/></svg></button></div>
+  <button id="new-chat" class="new-chat" title="新建研究 · Ctrl+Shift+O"><svg class="icon"><use href="#i-edit"/></svg>新建研究</button>
+  <button id="search-chats" class="sidebar-action" aria-haspopup="dialog"><svg class="icon"><use href="#i-search"/></svg><span>搜索研究</span><kbd class="key-hint">Ctrl K</kbd></button>
+  <nav class="sidebar-navigation" aria-label="研究功能">
+    <a href="/deep-research" class="sidebar-action"><svg class="icon"><use href="#i-globe"/></svg><span>深度研究</span><span class="nav-badge">探索</span></a>
+    <button id="ideas-button" class="sidebar-action"><svg class="icon"><use href="#i-spark"/></svg><span>Idea 库与写作</span><span id="ideas-count" class="tiny-count"></span></button>
+    <button id="library-button" class="sidebar-action"><svg class="icon"><use href="#i-book"/></svg><span>文献库</span><span id="library-count" class="tiny-count"></span></button>
     <button id="scientific-tools-button" class="sidebar-action"><svg class="icon"><use href="#i-chart"/></svg><span>绘图与科研工具</span></button>
+  </nav>
+  <div class="history-title">最近的研究</div>
+  <nav id="chat-list" class="chat-list" aria-label="历史研究"></nav>
+  <div id="history-empty" class="history-empty">从第一个问题开始。<br>你的研究记录会保存在这里。</div>
+  <div class="sidebar-bottom">
     <button id="connections-button" class="sidebar-action"><svg class="icon"><use href="#i-tool"/></svg><span>工具与连接</span><span id="connection-count" class="tiny-count">0</span></button>
     <button id="settings-button" class="sidebar-action"><svg class="icon"><use href="#i-sliders"/></svg><span>研究设置</span></button>
-    <div class="workspace-label"><span class="status-dot"></span><span>本地科研工作区</span><span class="version-label">LOCAL</span></div>
+    <div class="workspace-label"><span class="workspace-avatar">R</span><span><strong>科研工作区</strong><small>本地运行 · 数据保存在此设备</small></span><span class="status-dot" title="本地服务"></span></div>
   </div>
 </aside>
 
-<main class="workspace">
+<main class="workspace is-empty" id="workspace">
   <header class="topbar">
-    <div class="topbar-left"><button id="sidebar-toggle" class="icon-button mobile-toggle" aria-label="展开研究记录" aria-expanded="false"><svg class="icon"><use href="#i-panel"/></svg></button><button id="model-button" class="model-button" aria-label="选择研究模型"><span id="provider-display">自动选择模型</span><svg class="icon small"><use href="#i-down"/></svg></button></div>
-    <div class="topbar-right"><span id="chat-title" class="chat-title">新的研究</span><button id="evidence-button" class="quiet-button" aria-label="查看研究证据"><svg class="icon"><use href="#i-book"/></svg><span>证据</span></button></div>
+    <div class="topbar-left"><button id="sidebar-toggle" class="icon-button" aria-label="展开研究记录" aria-controls="sidebar" aria-expanded="true"><svg class="icon"><use href="#i-panel"/></svg></button><div class="model-picker"><button id="model-button" class="model-button" aria-label="选择研究模型" aria-haspopup="menu" aria-controls="model-menu" aria-expanded="false"><span>ReproProof</span><span id="provider-display" class="model-name">自动</span><svg class="icon small"><use href="#i-down"/></svg></button><div id="model-menu" class="popover model-menu" role="menu" aria-label="研究模型" hidden>
+      <p class="menu-caption">选择研究模型</p>
+      <button role="menuitemradio" aria-checked="true" data-provider="auto"><span class="menu-icon"><svg class="icon"><use href="#i-spark"/></svg></span><span><strong>自动选择</strong><small>根据配置与资料权限选择</small></span><svg class="icon menu-check"><use href="#i-check"/></svg></button>
+      <button role="menuitemradio" aria-checked="false" data-provider="deepseek"><span class="menu-icon"><svg class="icon"><use href="#i-globe"/></svg></span><span><strong>DeepSeek</strong><small id="deepseek-menu-status">适合公开资料的研究与推理</small></span><svg class="icon menu-check"><use href="#i-check"/></svg></button>
+      <button role="menuitemradio" aria-checked="false" data-provider="local"><span class="menu-icon"><svg class="icon"><use href="#i-panel"/></svg></span><span><strong>本地模型</strong><small>使用本机兼容模型服务</small></span><svg class="icon menu-check"><use href="#i-check"/></svg></button>
+      <button role="menuitemradio" aria-checked="false" data-provider="offline"><span class="menu-icon"><svg class="icon"><use href="#i-flask"/></svg></span><span><strong>离线基线</strong><small>不调用模型，核算与验证已有资料</small></span><svg class="icon menu-check"><use href="#i-check"/></svg></button>
+      <button class="menu-footer" data-open-panel="settings" role="menuitem"><svg class="icon"><use href="#i-sliders"/></svg>更多研究设置</button>
+    </div></div></div>
+    <div class="topbar-right"><span id="chat-title" class="chat-title">新的研究</span><button id="header-new-chat" class="icon-button" aria-label="新建研究" title="新建研究"><svg class="icon"><use href="#i-edit"/></svg></button><button id="evidence-button" class="quiet-button" aria-label="查看研究证据"><svg class="icon"><use href="#i-book"/></svg><span>证据</span></button></div>
   </header>
 
   <div id="conversation-scroll" class="conversation-scroll">
     <section id="welcome" class="welcome">
-      <div class="welcome-symbol" aria-hidden="true"><svg class="icon"><use href="#i-spark"/></svg></div>
-      <div class="eyebrow">从问题出发，让证据说话</div>
-      <h1>今天想研究什么？</h1>
-      <p class="welcome-description">查找文献，比较证据，设计实验。<br>让每一步思考，都有可以追溯的依据。</p>
-      <div class="starter-grid">
-        <button class="starter" data-starter="literature"><svg class="icon"><use href="#i-book"/></svg><strong>调研一个新主题</strong><span>搜集论文，比较方法与证据</span></button>
-        <button class="starter" data-starter="organize"><svg class="icon"><use href="#i-book"/></svg><strong>整理我的文献</strong><span>主题文库、证据矩阵与引用</span></button>
-        <button class="starter" data-starter="reproduction"><svg class="icon"><use href="#i-flask"/></svg><strong>复现一篇论文</strong><span>先形成方案，再按流程实验</span></button>
-        <button class="starter" data-starter="materials"><svg class="icon"><use href="#i-flask"/></svg><strong>分析一组实验数据</strong><span>核算结果，明确结论边界</span></button>
-        <button class="starter" data-starter="ode"><svg class="icon"><use href="#i-chart"/></svg><strong>验证一个计算方法</strong><span>运行实验，独立检查误差</span></button>
-        <button class="starter" data-starter="filter"><svg class="icon"><use href="#i-search"/></svg><strong>寻找下一步实验</strong><span>梳理缺口，提出可检验假设</span></button>
-      </div>
+      <p class="welcome-kicker"><svg class="icon"><use href="#i-spark"/></svg>你的科研思考伙伴</p>
+      <h1>今天，想探索什么？</h1>
+      <p class="welcome-description">从一个问题，到有据可循的发现。</p>
     </section>
-    <section id="messages" class="messages" role="log" aria-label="研究对话" aria-live="polite"></section>
+    <section id="messages" class="messages" role="log" aria-label="研究对话" aria-live="polite" aria-relevant="additions"></section>
     <div id="scroll-anchor"></div>
   </div>
 
   <section class="composer-zone" aria-label="输入研究问题">
-    <div id="selection-chips" class="selection-chips" hidden></div>
+    <button id="scroll-bottom" class="scroll-bottom icon-button" aria-label="回到最新消息" title="回到最新消息" hidden><svg class="icon"><use href="#i-arrow"/></svg></button>
     <form id="composer" class="composer">
+      <div id="selection-chips" class="selection-chips" hidden></div>
       <label class="sr-only" for="question">研究问题</label>
-      <textarea id="question" rows="1" placeholder="提出一个问题，或描述你想验证的想法…" maxlength="1600"></textarea>
+      <textarea id="question" rows="1" placeholder="向 ReproProof 提问，或拖入你的资料" maxlength="1600" aria-describedby="composer-state" enterkeyhint="send"></textarea>
       <div class="composer-toolbar"><div class="composer-tools">
-        <button id="sources-button" type="button" class="composer-icon" aria-label="选择研究资料" title="选择研究资料"><svg class="icon"><use href="#i-paperclip"/></svg></button>
-        <button id="tools-button" type="button" class="composer-tool"><svg class="icon"><use href="#i-tool"/></svg><span>工具</span><span id="selected-tools-count" hidden></span></button>
+        <button id="sources-button" type="button" class="composer-icon" aria-label="添加附件与资料" title="添加附件与资料" aria-haspopup="menu" aria-controls="attachment-menu" aria-expanded="false"><svg class="icon"><use href="#i-plus"/></svg></button>
+        <button id="tools-button" type="button" class="composer-tool" aria-haspopup="menu" aria-controls="tools-menu" aria-expanded="false"><svg class="icon"><use href="#i-sliders"/></svg><span>工具</span><span id="selected-tools-count" hidden></span></button>
+        <button id="network-toggle" type="button" class="composer-tool network-toggle" aria-pressed="true" title="切换公开文献检索"><svg class="icon"><use href="#i-globe"/></svg><span>联网检索</span></button>
         <button id="options-button" type="button" class="composer-tool"><svg class="icon"><use href="#i-sliders"/></svg><span>研究选项</span></button>
       </div><button id="send" type="submit" class="send-button" aria-label="发送研究问题" disabled><svg class="icon"><use href="#i-arrow"/></svg></button></div>
     </form>
-    <p class="composer-note"><span id="composer-state">根据来源回答，重要结论请核验。</span><span class="keyboard-note">Enter 发送 · Shift + Enter 换行</span></p>
+    <div class="starter-grid" id="starter-prompts" aria-label="试试这些研究方向">
+      <button class="starter" data-starter="literature" title="搜集论文，比较方法与证据"><svg class="icon"><use href="#i-globe"/></svg><span>调研新主题</span></button>
+      <button class="starter" data-starter="organize" title="建立文库、证据矩阵与引用"><svg class="icon"><use href="#i-book"/></svg><span>整理文献</span></button>
+      <button class="starter" data-starter="reproduction" title="制定方案，再按流程实验"><svg class="icon"><use href="#i-flask"/></svg><span>复现论文</span></button>
+      <button class="starter" data-starter="materials" title="核算结果，明确结论边界"><svg class="icon"><use href="#i-chart"/></svg><span>分析数据</span></button>
+      <button class="starter" data-starter="ode" title="运行实验，独立检查误差"><svg class="icon"><use href="#i-check"/></svg><span>验证方法</span></button>
+      <button class="starter" data-starter="filter" title="梳理缺口，提出可检验假设"><svg class="icon"><use href="#i-spark"/></svg><span>寻找灵感</span></button>
+    </div>
+    <p class="composer-note"><span id="composer-state" role="status">根据证据回答，重要结论请核验。</span><span id="character-count" hidden></span><span class="keyboard-note">Enter 发送 · Shift + Enter 换行</span></p>
+    <div id="attachment-menu" class="popover composer-popover" role="menu" aria-label="添加资料" hidden><button id="upload-trigger" role="menuitem"><svg class="icon"><use href="#i-upload"/></svg><span><strong>从电脑上传文件</strong><small>PDF、CSV、Markdown 或文本</small></span></button><button data-open-panel="materials" role="menuitem"><svg class="icon"><use href="#i-book"/></svg><span><strong>选择研究资料</strong><small>已有附件、文稿、模板与实验协议</small></span></button></div>
+    <div id="tools-menu" class="popover composer-popover" role="menu" aria-label="研究工具" hidden><a href="/deep-research" role="menuitem"><svg class="icon"><use href="#i-globe"/></svg><span><strong>深度研究</strong><small>围绕问题检索、比较并形成方案</small></span></a><button data-open-panel="scientific-tools" role="menuitem"><svg class="icon"><use href="#i-chart"/></svg><span><strong>科研绘图</strong><small>从数据与方法生成可编辑图稿</small></span></button><button data-open-panel="ideas" role="menuitem"><svg class="icon"><use href="#i-edit"/></svg><span><strong>论文写作</strong><small>从研究想法与核验记录起草</small></span></button><button data-open-panel="mcp" role="menuitem"><svg class="icon"><use href="#i-tool"/></svg><span><strong>连接工具</strong><small>管理 MCP 与本轮可用工具</small></span></button></div>
   </section>
+  <div id="drop-overlay" class="drop-overlay" hidden><svg class="icon"><use href="#i-upload"/></svg><strong>将资料放到这里</strong><span>PDF、CSV、Markdown、文本 · 每份最大 12 MiB</span></div>
 </main>
+
+<dialog id="search-dialog" class="search-dialog" aria-labelledby="search-title"><header><svg class="icon"><use href="#i-search"/></svg><label class="sr-only" id="search-title" for="history-query">搜索研究记录</label><input id="history-query" type="search" placeholder="搜索研究标题…" autocomplete="off"><button id="search-close" class="icon-button" aria-label="关闭搜索"><svg class="icon"><use href="#i-close"/></svg></button></header><div id="search-results" class="search-results"></div><footer><span>↑ ↓ 选择 · Enter 打开</span><kbd>Esc 关闭</kbd></footer></dialog>
 
 <div id="drawer-overlay" class="drawer-overlay" hidden></div>
 <aside id="drawer" class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" hidden>
   <header class="drawer-header"><div><span class="eyebrow">研究工作区</span><h2 id="drawer-title">研究设置</h2></div><button id="drawer-close" class="icon-button" aria-label="关闭侧栏"><svg class="icon"><use href="#i-close"/></svg></button></header>
   <nav class="drawer-tabs" aria-label="侧栏内容"><button data-panel="settings">设置</button><button data-panel="materials">资料</button><button data-panel="ideas">Idea</button><button data-panel="library">文库</button><button data-panel="scientific-tools">绘图工具</button><button data-panel="mcp">连接</button><button data-panel="evidence">证据</button></nav>
-  <div class="drawer-body">
+  <div class="drawer-body" id="drawer-body">
     <section data-drawer-panel="settings">
       <div class="field"><label for="provider">研究模型</label><select id="provider"><option value="auto">自动 · 有密钥时使用 DeepSeek</option><option value="deepseek">DeepSeek</option><option value="local">本地兼容模型</option><option value="offline">离线基线</option></select><small id="model-status">正在检查模型配置…</small></div>
       <div class="field"><label for="intent-provider">意图识别</label><select id="intent-provider"><option value="model">使用研究模型</option><option value="jev">Jev · TypeSafe</option><option value="auto">自动 · 已配置时使用 Jev</option><option value="offline">离线规则</option></select><small id="jev-status"></small></div>

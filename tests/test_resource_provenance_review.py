@@ -1,10 +1,10 @@
 """Regression checks for selected-copy provenance; all inputs are synthetic."""
 import copy
+from contextlib import closing
 import hashlib
 import json
 from pathlib import Path
 import sqlite3
-from contextlib import closing
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -55,6 +55,7 @@ def legacy_nonfulltext(library, root, level):
     pid = library.ingest([paper])["paper_ids"][0]
     rejected = root / "legacy-rejected.html"
     rejected.write_text("<article>Unverified historical response.</article>", encoding="utf-8")
+    # sqlite3's context manager ends the transaction, but does not close the file.
     with closing(sqlite3.connect(library.path)) as db, db:
         row = db.execute("SELECT data_json FROM papers WHERE id=?", (pid,)).fetchone()
         data = json.loads(row[0])

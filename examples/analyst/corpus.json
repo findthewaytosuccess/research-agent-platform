@@ -1,0 +1,62 @@
+[
+  {
+    "id": "fixture-0",
+    "title": "Teaching example 0",
+    "text": "Synthetic engineering observation of rain gauge precipitation."
+  },
+  {
+    "id": "fixture-1",
+    "title": "Teaching example 1",
+    "text": "Synthetic engineering observation of coastal precipitation gauge calibration."
+  },
+  {
+    "id": "fixture-2",
+    "title": "Teaching example 2",
+    "text": "Synthetic engineering observation of electric grid demand."
+  },
+  {
+    "id": "fixture-3",
+    "title": "Teaching example 3",
+    "text": "Synthetic engineering observation of solar inverter load."
+  },
+  {
+    "id": "fixture-4",
+    "title": "Teaching example 4",
+    "text": "Synthetic engineering observation of tide height station."
+  },
+  {
+    "id": "fixture-5",
+    "title": "Teaching example 5",
+    "text": "Synthetic engineering observation of cell capacity voltage."
+  },
+  {
+    "id": "fixture-6",
+    "title": "Teaching example 6",
+    "text": "Synthetic engineering observation of river flood discharge."
+  },
+  {
+    "id": "fixture-7",
+    "title": "Teaching example 7",
+    "text": "Synthetic engineering observation of wind speed calibration."
+  },
+  {
+    "id": "fixture-8",
+    "title": "Teaching example 8",
+    "text": "Synthetic engineering observation of industrial pump bearing."
+  },
+  {
+    "id": "fixture-9",
+    "title": "Teaching example 9",
+    "text": "Synthetic engineering observation of rolling demand horizon."
+  },
+  {
+    "id": "fixture-10",
+    "title": "Teaching example 10",
+    "text": "Synthetic engineering observation of forecast rainfall accumulation."
+  },
+  {
+    "id": "fixture-11",
+    "title": "Teaching example 11",
+    "text": "Synthetic engineering observation of routing vehicle capacity."
+  }
+]

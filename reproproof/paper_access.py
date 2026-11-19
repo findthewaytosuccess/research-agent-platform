@@ -391,8 +391,14 @@ def _check_pdf_content(paper, text, pages, mapping):
                     {"doi": doi.group(1).rstrip(".,;")} if doi else None)
         if observed:
             check_primary_identifier(observed, positive=True)
-        elif not re.fullmatch(r"preprint|author manuscript|accepted manuscript|submitted manuscript|"
-                              r"published as a conference paper at ICLR (?:19|20)\d{2}\.?", line, re.I):
+        elif not title_lines and re.fullmatch(
+                r"Published as a conference paper at ICLR (?:19|20)\d{2}\.?", line, re.I):
+            # The official ICLR running header precedes the actual title in
+            # extracted arXiv PDFs. It supplies no positive identity evidence.
+            # Skip only this exact leading boilerplate; all title/ID conflicts
+            # below remain mandatory checks.
+            continue
+        elif not re.fullmatch(r"(?:preprint|author manuscript|accepted manuscript|submitted manuscript)", line, re.I):
             title_lines.append(line)
     # The arXiv page-margin stamp may be extracted after the main body. Only
     # its strict standalone ID/category shape can add a conflict check there;

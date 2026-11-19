@@ -1,7 +1,7 @@
 'use strict';
 
 const $ = id => document.getElementById(id);
-const state = { uploads: [], selectedUploads: new Set(), chatId: null, chats: [], messages: [], catalog: null, servers: [], selectedServers: new Set(), busy: false, pollToken: 0, evidence: null, drawerFocus: null, tool: null, libraryPapers: [], librarySeq: 0, ideas: [], ideasSeq: 0, selectedIdeaId: null, selectedIdea: null, editingIdea: null, ideaReferenceSeq: 0, citationOptions: [], evidenceOptions: [], manuscripts: [], selectedManuscript: null };
+const state = { uploads: [], selectedUploads: new Set(), chatId: null, chats: [], messages: [], catalog: null, servers: [], selectedServers: new Set(), busy: false, uploadBusy: false, chatSeq: 0, followTail: true, pollToken: 0, evidence: null, drawerFocus: null, tool: null, libraryPapers: [], librarySeq: 0, ideas: [], ideasSeq: 0, selectedIdeaId: null, selectedIdea: null, editingIdea: null, ideaReferenceSeq: 0, citationOptions: [], evidenceOptions: [], manuscripts: [], selectedManuscript: null };
 const starters = {
   literature: { question: '帮我调研 polymer composites thermal conductivity 的相关文献，比较研究方法、证据及仍需验证的问题。', sources: [], cases: [] },
   organize: { question: '请整理 Adam 与 AMSGrad 的相关文献，按优化与收敛性主题建立文库，输出证据矩阵和 BibTeX 引用。', sources: [], cases: [], refs: ['https://arxiv.org/abs/1412.6980', 'https://arxiv.org/abs/1904.09237'], collection: '优化算法与收敛性', planOnly: true },
@@ -77,9 +77,10 @@ function renderMarkdown(container, content) {
     if (!line.trim()) { index++; continue; }
     if (/^```/.test(line)) {
       const wrapper = el('div', 'code-block');
-      wrapper.append(el('div', 'code-label', line.slice(3).trim() || '文本'));
+      const label = el('div', 'code-label', line.slice(3).trim() || '文本'); wrapper.append(label);
       const code = []; index++;
       while (index < lines.length && !/^```/.test(lines[index])) code.push(lines[index++]);
+      const copy = el('button', 'code-copy'); copy.type = 'button'; copy.append(icon('copy'), document.createTextNode('复制代码')); copy.onclick = () => copyText(code.join('\n'), copy, '复制代码'); label.append(copy);
       const pre = el('pre'); pre.append(el('code', '', code.join('\n'))); wrapper.append(pre); container.append(wrapper); index++; continue;
     }
     if (/^#{1,4}\s/.test(line)) { const level = line.match(/^#+/)[0].length; const heading = el('h' + level); inline(heading, line.slice(level).trim()); container.append(heading); index++; continue; }
@@ -105,20 +106,64 @@ function renderMarkdown(container, content) {
 
 function scrollToBottom(force = false) {
   const scroller = $('conversation-scroll');
-  if (force || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 180) requestAnimationFrame(() => { scroller.scrollTop = scroller.scrollHeight; });
+  if (force) state.followTail = true;
+  if (state.followTail) requestAnimationFrame(() => { scroller.scrollTop = scroller.scrollHeight; updateScrollButton(); });
+  else updateScrollButton();
 }
-function resizeComposer() { const node = $('question'); node.style.height = 'auto'; node.style.height = Math.min(node.scrollHeight, 190) + 'px'; $('send').disabled = state.busy || !node.value.trim(); }
-function closeSidebar() { $('sidebar').classList.remove('open'); $('sidebar-overlay').hidden = true; $('sidebar-toggle').setAttribute('aria-expanded', 'false'); }
+function updateScrollButton() { const scroller = $('conversation-scroll'); $('scroll-bottom').hidden = !state.messages.length || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120; }
+function syncConversationLayout() { $('workspace').classList.toggle('is-empty', !state.messages.length); updateScrollButton(); }
+function resizeComposer() {
+  const node = $('question'); node.style.height = 'auto'; node.style.height = Math.min(node.scrollHeight, 200) + 'px';
+  $('send').disabled = state.busy || state.uploadBusy || !node.value.trim(); $('send').classList.toggle('busy', state.busy);
+  $('send').setAttribute('aria-label', state.busy ? '研究进行中' : '发送研究问题');
+  $('character-count').textContent = node.value.length + ' / ' + node.maxLength; $('character-count').hidden = node.value.length < 1300;
+  syncConversationLayout();
+}
+function saveDraft() { try { const key = 'reproproof-draft-' + (state.chatId || 'new'); if ($('question').value) sessionStorage.setItem(key, $('question').value); else sessionStorage.removeItem(key); } catch (_) {} }
+function restoreDraft() { try { $('question').value = sessionStorage.getItem('reproproof-draft-' + (state.chatId || 'new')) || ''; } catch (_) { $('question').value = ''; } resizeComposer(); }
+function closeSidebar() { const restore = matchMedia('(max-width: 760px)').matches && $('sidebar').contains(document.activeElement); $('sidebar').classList.remove('open'); $('sidebar-overlay').hidden = true; syncSidebar(); if (restore) $('sidebar-toggle').focus(); }
+function syncSidebar() {
+  const mobile = matchMedia('(max-width: 760px)').matches;
+  const expanded = mobile ? $('sidebar').classList.contains('open') : !document.body.classList.contains('sidebar-collapsed');
+  $('sidebar').inert = !expanded || !$('drawer').hidden; $('sidebar-toggle').setAttribute('aria-expanded', String(expanded));
+  $('sidebar-toggle').setAttribute('aria-label', expanded ? '收起研究记录' : '展开研究记录');
+}
+function toggleSidebar() {
+  if (matchMedia('(max-width: 760px)').matches) { const open = $('sidebar').classList.toggle('open'); $('sidebar-overlay').hidden = !open; syncSidebar(); if (open) $('sidebar-close').focus(); }
+  else { document.body.classList.toggle('sidebar-collapsed'); try { localStorage.setItem('reproproof-sidebar-collapsed', String(document.body.classList.contains('sidebar-collapsed'))); } catch (_) {} syncSidebar(); }
+}
+let popoverTrigger = null;
+function closePopovers(restoreFocus = false) {
+  document.querySelectorAll('.popover').forEach(node => { node.hidden = true; });
+  document.querySelectorAll('[aria-haspopup="menu"]').forEach(node => node.setAttribute('aria-expanded', 'false'));
+  if (restoreFocus) popoverTrigger?.focus(); popoverTrigger = null;
+}
+function togglePopover(id, trigger) {
+  const opening = $(id).hidden; closePopovers(); if (!opening) return;
+  $(id).hidden = false; trigger.setAttribute('aria-expanded', 'true'); popoverTrigger = trigger;
+  const rect = trigger.getBoundingClientRect(); const menu = $(id);
+  menu.style.left = Math.max(8, Math.min(rect.left, innerWidth - menu.offsetWidth - 8)) + 'px';
+  if (id === 'model-menu') { menu.style.top = rect.bottom + 8 + 'px'; menu.style.bottom = 'auto'; }
+  else { menu.style.bottom = innerHeight - rect.top + 8 + 'px'; menu.style.top = 'auto'; }
+  menu.querySelector('[role^="menuitem"]')?.focus();
+}
+function syncNetwork() { $('network-toggle').setAttribute('aria-pressed', String($('network').checked)); $('network-toggle').title = $('network').checked ? '联网检索已开启，点击关闭' : '联网检索已关闭，点击开启'; }
+async function copyText(text, button, label = '复制') {
+  try { await navigator.clipboard.writeText(text); if (button) { button.replaceChildren(icon('check'), document.createTextNode('已复制')); clearTimeout(button.copyTimer); button.copyTimer = setTimeout(() => button.replaceChildren(icon('copy'), document.createTextNode(label)), 2000); } toast('已复制到剪贴板'); }
+  catch (_) { toast('无法访问剪贴板，请选择文本复制。', true); }
+}
 function openDrawer(panel = 'settings') {
-  state.drawerFocus = document.activeElement;
+  const alreadyOpen = !$('drawer').hidden; if (!alreadyOpen) state.drawerFocus = popoverTrigger || document.activeElement;
+  closePopovers();
   $('drawer').hidden = false; $('drawer-overlay').hidden = false;
-  switchPanel(panel); $('drawer-close').focus(); closeSidebar();
+  switchPanel(panel); $('drawer-close').focus(); closeSidebar(); $('workspace').inert = true; $('sidebar').inert = true;
 }
 function switchPanel(panel) {
   const names = { settings: '研究设置', materials: '研究资料', mcp: '工具与连接', library: '文献库', evidence: '研究证据', ideas: 'Idea 库与论文写作', 'scientific-tools': '绘图与科研工具' };
   $('drawer-title').textContent = names[panel] || '研究工作区';
   document.querySelectorAll('[data-drawer-panel]').forEach(node => { node.hidden = node.dataset.drawerPanel !== panel; });
-  document.querySelectorAll('[data-panel]').forEach(node => node.classList.toggle('active', node.dataset.panel === panel));
+  document.querySelectorAll('[data-panel]').forEach(node => { node.classList.toggle('active', node.dataset.panel === panel); node.setAttribute('aria-pressed', String(node.dataset.panel === panel)); });
+  $('drawer-body')?.scrollTo(0, 0);
   if (panel === 'mcp') loadMCP().catch(error => toast(error.message, true));
   if (panel === 'evidence') renderEvidence();
   if (panel === 'library') loadLibrary().catch(error => toast(error.message, true));
@@ -126,13 +171,14 @@ function switchPanel(panel) {
   if (panel === 'materials') loadManuscripts().catch(error => toast(error.message, true));
   if (panel === 'scientific-tools') loadScientificTools().catch(error => toast(error.message, true));
 }
-function closeDrawer() { $('drawer').hidden = true; $('drawer-overlay').hidden = true; if (state.drawerFocus && document.contains(state.drawerFocus)) state.drawerFocus.focus(); }
+function closeDrawer() { if ($('drawer').hidden) return; $('drawer').hidden = true; $('drawer-overlay').hidden = true; $('workspace').inert = false; syncSidebar(); if (state.drawerFocus && document.contains(state.drawerFocus) && !state.drawerFocus.closest('[inert]')) state.drawerFocus.focus(); else $('question').focus(); }
 
 function renderHistory() {
   $('chat-list').replaceChildren(); $('history-empty').hidden = state.chats.length > 0;
   for (const chat of state.chats) {
     const button = el('button', chat.id === state.chatId ? 'active' : '');
-    button.append(icon('chat'), el('span', '', chat.title || '未命名研究')); button.title = chat.title || '未命名研究';
+    button.append(el('span', '', chat.title || '未命名研究')); button.title = chat.title || '未命名研究';
+    if (chat.id === state.chatId) button.setAttribute('aria-current', 'page');
     button.onclick = () => loadChat(chat.id).catch(error => toast(error.message, true));
     $('chat-list').append(button);
   }
@@ -156,36 +202,49 @@ async function encodedAttachment(file) {
     reader.readAsDataURL(file);
   });
 }
-async function uploadFiles() {
-  const input=$('file-upload'), files=Array.from(input.files||[]); input.value='';
+async function uploadFiles(providedFiles) {
+  const input=$('file-upload'), files=Array.from(providedFiles || input.files || []); input.value='';
   if(!files.length)return;
-  if(!state.chatId){let chat=await api('/api/chats',{title:'新研究'});state.chatId=chat.id;try{localStorage.setItem('reproproof-current-chat',chat.id);}catch(_){}await loadHistory();}
-  const chatId=state.chatId;
+  if (state.uploadBusy || state.busy) throw new Error('请等待当前任务完成后再添加附件。');
+  for (const file of files) { if (file.size > 12*1024*1024) throw new Error('“' + file.name + '”超过 12 MiB，请选择更小的文件。'); if (!/\.(pdf|csv|md|txt)$/i.test(file.name)) throw new Error('支持 PDF、CSV、Markdown 和 TXT 文件。'); }
+  state.uploadBusy = true; resizeComposer(); $('composer-state').textContent = '正在添加 ' + files.length + ' 份附件…';
+  const sequence = state.chatSeq;
+  let chatId = state.chatId;
+  try {
+  if(!chatId){let chat=await api('/api/chats',{title:'新研究'}); if (sequence !== state.chatSeq) return; chatId=chat.id; saveDraft(); state.chatId=chatId; saveDraft(); try{sessionStorage.removeItem('reproproof-draft-new');localStorage.setItem('reproproof-current-chat',chatId);}catch(_){} await loadHistory();}
   for(const file of files){
     const encoded=await encodedAttachment(file);
     const record=await api('/api/uploads',{chat_id:chatId,name:file.name,content:encoded});
-    if(state.chatId===chatId){state.uploads.push(record);state.selectedUploads.add(record.id);renderUploads();updateSelections();}
+    if(state.chatId===chatId && sequence===state.chatSeq){state.uploads.push(record);state.selectedUploads.add(record.id);renderUploads();updateSelections();}
   }
+  if (sequence === state.chatSeq) { toast('已添加 ' + files.length + ' 份附件'); $('composer-state').textContent = '附件已保存在本机，本轮使用本地或离线处理。'; }
+  } catch (error) { if(sequence===state.chatSeq)$('composer-state').textContent='附件未全部添加：'+error.message;throw error;
+  } finally { state.uploadBusy = false; resizeComposer(); }
 }
 $('file-upload').onchange=()=>uploadFiles().catch(e=>toast(e.message,true));
 async function loadChat(id) {
+  saveDraft(); closePopovers(); const sequence = ++state.chatSeq;
   const [chat, attachments] = await Promise.all([api('/api/chats/' + encodeURIComponent(id)),api('/api/uploads?chat_id='+encodeURIComponent(id))]);
+  if (sequence !== state.chatSeq) return;
+  saveDraft();
+  selectFiles('sources', []); selectFiles('cases', []); $('paper-refs').value=''; $('plan-only').checked=false;
   state.uploads=attachments.uploads || [];state.selectedUploads.clear();renderUploads();window.pairedForm.reset();
   state.pollToken++; state.chatId = chat.id; state.messages = chat.messages || []; state.busy = false; state.evidence = null;
   state.selectedIdeaId = null; state.selectedIdea = null; renderIdeaSelector();
   state.selectedManuscript = null; renderManuscriptSelector(); updateSelections();
-  $('chat-title').textContent = chat.title || '研究记录'; closeSidebar(); renderMessages(); renderHistory(); resizeComposer();
+  $('chat-title').textContent = chat.title || '研究记录'; closeSidebar(); renderMessages(); renderHistory(); restoreDraft(); $('composer-state').textContent = '根据证据回答，重要结论请核验。';
   try { localStorage.setItem('reproproof-current-chat', state.chatId); } catch (_) {}
   const pending = [...state.messages].reverse().find(m => m.role === 'assistant' && m.job_id && !m.result && (!m.content || ['pending', 'running', 'queued'].includes(m.status)));
   if (pending) { state.busy = true; resizeComposer(); const target = $('messages').querySelector('[data-message-id="' + CSS.escape(pending.id || pending.job_id) + '"]'); pollJob(pending.job_id, pending, target, ++state.pollToken); }
   scrollToBottom(true);
 }
 function newChat() {
+  saveDraft(); state.chatSeq++; if($('search-dialog').open)$('search-dialog').close(); closePopovers(); closeDrawer();
   state.uploads=[];state.selectedUploads.clear();renderUploads();window.pairedForm.reset();
   state.pollToken++; state.chatId = null; state.messages = []; state.busy = false; state.evidence = null;
   state.selectedIdeaId = null; state.selectedIdea = null; renderIdeaSelector();
   state.selectedManuscript = null; renderManuscriptSelector();
-  $('chat-title').textContent = '新的研究'; $('question').value = ''; $('paper-refs').value = ''; updateSelections(); renderMessages(); renderHistory(); resizeComposer(); closeSidebar();
+  $('chat-title').textContent = '新的研究'; $('paper-refs').value = ''; selectFiles('sources', []); selectFiles('cases', []); $('plan-only').checked = false; updateSelections(); renderMessages(); renderHistory(); restoreDraft(); closeSidebar(); $('composer-state').textContent = '根据证据回答，重要结论请核验。';
   try { localStorage.removeItem('reproproof-current-chat'); } catch (_) {}
   $('question').focus();
 }
@@ -198,16 +257,19 @@ function renderMessage(message) {
   const content = el('div', 'assistant-content'); article.append(content);
   if (message.content) renderMarkdown(content, message.content);
   else content.hidden = true;
-  if (message.result || message.artifacts || message.report_url) addMessageActions(article, message);
+  if (message.content) addMessageActions(article, message);
+  if (message.status === 'failed' || message.status === 'cancelled') article.classList.add('error');
   if (!message.content && message.job_id && !message.result) showProgress(article, { status: 'running', message: '正在恢复研究状态…' });
   return article;
 }
 function addMessageActions(article, message) {
   article.querySelector('.message-actions')?.remove();
   const row = el('div', 'message-actions');
-  const copy = el('button'); copy.type = 'button'; copy.append(icon('copy'), el('span', '', '复制')); copy.onclick = async () => { try { await navigator.clipboard.writeText(message.content || message.result?.answer || ''); toast('已复制回答'); } catch (_) { toast('无法访问剪贴板，请选择文本复制。', true); } };
+  const copy = el('button'); copy.type = 'button'; copy.append(icon('copy'), el('span', '', '复制')); copy.onclick = () => copyText(message.content || message.result?.answer || '', copy);
   const evidence = el('button'); evidence.type = 'button'; evidence.append(icon('book'), el('span', '', '查看证据')); evidence.onclick = () => { state.evidence = message; openDrawer('evidence'); };
-  row.append(copy, evidence);
+  row.append(copy); if (message.result || message.artifacts?.length || message.report_url) row.append(evidence);
+  if (message.connectionLost && message.job_id) { const reconnect = el('button', '', '重新连接任务'); reconnect.type = 'button'; reconnect.onclick=()=>{message.connectionLost=false;message.content='';const updated=renderMessage(message);article.replaceWith(updated);state.busy=true;resizeComposer();pollJob(message.job_id,message,updated,++state.pollToken);};row.append(reconnect); }
+  if (message.status === 'failed') { const restore = el('button', '', '取回问题'); restore.type = 'button'; restore.onclick = () => { const index = state.messages.indexOf(message); const previous = state.messages.slice(0,index).reverse().find(item=>item.role==='user'); if (previous) { if ($('question').value.trim()) { toast('输入框中已有草稿，请先保存或发送。'); return; } $('question').value = previous.content; saveDraft(); resizeComposer(); $('question').focus(); } }; row.append(restore); }
   const href = safeLink(message.report_url);
   if (href) { const report = el('a'); report.href = href; report.target = '_blank'; report.rel = 'noopener'; report.append(icon('external'), el('span', '', '完整报告')); row.append(report); }
   const plan = (message.artifacts || []).find(item => typeof item.name === 'string' && item.name.split('/').pop() === 'plan.html');
@@ -239,7 +301,7 @@ function addMessageActions(article, message) {
 function renderMessages() {
   $('messages').replaceChildren(); $('welcome').hidden = state.messages.length > 0;
   for (const message of state.messages) { $('messages').append(renderMessage(message)); if (message.role === 'assistant' && (message.result || message.artifacts)) state.evidence = message; }
-  renderEvidence();
+  renderEvidence(); syncConversationLayout();
 }
 Object.assign(stageNames, { paper_reproduction:'推进论文复现', reproduce_paper:'推进论文复现', organize_library:'整理文献与导出', acquire_explicit:'获取指定论文', repro_acquire:'获取论文与冻结来源', repro_make_plan:'提取条件与制定方案', repro_check_environment:'检查环境与冻结方案', repro_execute:'运行基线、方法与消融', repro_verify:'独立重算与核验', repro_report:'生成复现报告' });
 Object.assign(stageNames,{paper_writing:'生成论文文稿',write_manuscript:'生成论文文稿',writing_idea:'冻结idea版本',writing_evidence:'核查文献与实验依据',writing_draft:'撰写并检查主张',writing_figures:'生成数据图与流程图',writing_export:'导出论文格式',writing_render:'渲染与检查排版'});
@@ -271,10 +333,12 @@ async function reportText(job) {
   return job.result?.stop_reason || job.message || '已生成研究记录，请在证据侧栏查看产物。';
 }
 async function pollJob(id, message, article, token) {
+  let failures = 0;
   while (token === state.pollToken) {
     try {
       const job = await api('/api/jobs/' + encodeURIComponent(id));
       if (token !== state.pollToken) return;
+      failures = 0;
       if (job.status === 'completed' || job.status === 'failed' || job.status === 'cancelled') {
         message.result = job.result; message.artifacts = job.artifacts || []; message.report_url = job.report_url; message.status = job.status;
         message.content = job.status === 'completed' ? await reportText(job) : (job.message || '研究没有完成，请检查服务状态或参数后重试。');
@@ -291,7 +355,10 @@ async function pollJob(id, message, article, token) {
       showProgress(article, job); scrollToBottom();
     } catch (error) {
       if (token !== state.pollToken) return;
-      state.busy = false; resizeComposer(); message.content = '暂时无法读取研究进度：' + error.message + '\n任务可能仍在后端运行，重新打开此研究记录可继续查看。';
+      failures++;
+      if (failures <= 3) { showProgress(article, {status:'running',message:'连接暂时中断，正在重新连接（'+failures+'/3）…'});await new Promise(resolve=>setTimeout(resolve,Math.min(1000*2**failures,5000)));continue; }
+      message.connectionLost = true; resizeComposer(); message.content = '暂时无法读取研究进度：' + error.message + '\n任务可能仍在后端运行，可重新连接以继续查看。';
+      $('composer-state').textContent='连接中断，请重新连接当前任务，或稍后重新打开研究记录。';
       if (article?.isConnected) { const updated = renderMessage(message); updated.classList.add('error'); article.replaceWith(updated); }
       return;
     }
@@ -328,26 +395,33 @@ async function continueReproduction(studyDir, button) {
   }
 }
 async function sendQuestion(event) {
-  event.preventDefault(); const question = $('question').value.trim(); if (!question || state.busy) return;
+  event.preventDefault(); const question = $('question').value.trim(); if (!question || state.busy || state.uploadBusy) return;
   let pairedSpec;
   try { pairedSpec = window.pairedForm.read(); } catch (error) { toast(error.message,true); return; }
+  const payload = { question, chat_id: state.chatId, sources: selectedFiles('sources'), cases: selectedFiles('cases'), max_actions: Number($('actions').value), max_experiments: Number($('experiments').value), mode: 'agent', provider: $('provider').value, intent_provider: $('intent-provider').value, network: $('network').checked, embedding: $('embedding').value, paper_limit: Number($('papers').value), mcp_servers: [...state.selectedServers], paper_refs: paperReferences(), collection: $('collection').value.trim() || '默认文库', reproduction_execute: !$('plan-only').checked, upload_ids: [...state.selectedUploads], source_scope: $('source-scope').value };
+  if (pairedSpec) payload.paired_spec = pairedSpec;
+  if (state.selectedIdeaId) payload.idea_id = state.selectedIdeaId;
+  Object.assign(payload,templateSelection('paper'));
+  if (state.selectedManuscript) payload.manuscript_run = state.selectedManuscript.id;
+  const token = ++state.pollToken, sequence = state.chatSeq;
   state.busy = true; resizeComposer(); $('composer-state').textContent = '正在准备研究…';
   try {
-    if (!state.chatId) { const chat = await api('/api/chats', { title: question.slice(0, 35) }); state.chatId = chat.id; $('chat-title').textContent = chat.title || question.slice(0, 35); try { localStorage.setItem('reproproof-current-chat', state.chatId); } catch (_) {} }
+    if (!payload.chat_id) {
+      const chat = await api('/api/chats', { title: question.slice(0, 35) });
+      if (sequence !== state.chatSeq || token !== state.pollToken) { loadHistory().catch(()=>{}); return; }
+      payload.chat_id = chat.id; state.chatId = chat.id; $('chat-title').textContent = chat.title || question.slice(0, 35);
+      try { localStorage.setItem('reproproof-current-chat', chat.id); sessionStorage.removeItem('reproproof-draft-new'); } catch (_) {}
+    }
     const user = { id: 'local-user-' + Date.now(), role: 'user', content: question };
-    state.messages.push(user); $('welcome').hidden = true; $('messages').append(renderMessage(user)); $('question').value = ''; resizeComposer();
+    state.messages.push(user); $('welcome').hidden = true; $('messages').append(renderMessage(user)); $('question').value = ''; saveDraft(); resizeComposer();
     const message = { id: 'local-assistant-' + Date.now(), role: 'assistant', content: '' };
     const article = renderMessage(message); showProgress(article, { status: 'queued', message: '正在建立本轮研究记录…' }); $('messages').append(article); state.messages.push(message); scrollToBottom(true);
-    const payload = { question, chat_id: state.chatId, sources: selectedFiles('sources'), cases: selectedFiles('cases'), max_actions: Number($('actions').value), max_experiments: Number($('experiments').value), mode: 'agent', provider: $('provider').value, intent_provider: $('intent-provider').value, network: $('network').checked, embedding: $('embedding').value, paper_limit: Number($('papers').value), mcp_servers: [...state.selectedServers], paper_refs: paperReferences(), collection: $('collection').value.trim() || '默认文库', reproduction_execute: !$('plan-only').checked };
-    payload.upload_ids=[...state.selectedUploads];payload.source_scope=$('source-scope').value;
-    if (pairedSpec) payload.paired_spec = pairedSpec;
-    if (state.selectedIdeaId) payload.idea_id = state.selectedIdeaId;
-    Object.assign(payload,templateSelection('paper'));
-    if (state.selectedManuscript) payload.manuscript_run = state.selectedManuscript.id;
     try {
-      const job = await api('/api/jobs', payload); message.job_id = job.id; message.status = job.status; loadHistory().catch(error => toast('研究已提交，但历史列表暂未刷新：' + error.message, true)); pollJob(job.id, message, article, ++state.pollToken);
-    } catch (error) { state.busy = false; message.content = '本次研究未提交：' + error.message; article.replaceWith(renderMessage(message)); resizeComposer(); toast(error.message, true); }
-  } catch (error) { state.busy = false; resizeComposer(); toast(error.message, true); }
+      const job = await api('/api/jobs', payload); message.job_id = job.id; message.status = job.status; loadHistory().catch(error => toast('研究已提交，但历史列表暂未刷新：' + error.message, true));
+      if (sequence !== state.chatSeq || token !== state.pollToken) return;
+      pollJob(job.id, message, article, token); $('question').focus();
+    } catch (error) { if (sequence !== state.chatSeq || token !== state.pollToken) return; state.busy = false; message.status = 'failed'; message.content = '本次研究未提交：' + error.message; article.replaceWith(renderMessage(message)); resizeComposer(); $('composer-state').textContent = '发送未完成，可点击“取回问题”修改后重试。'; toast(error.message, true); }
+  } catch (error) { if (sequence !== state.chatSeq || token !== state.pollToken) return; state.busy = false; resizeComposer(); toast(error.message, true); }
 }
 
 function fillFiles(kind, values) {
@@ -365,8 +439,8 @@ function updateSelections() {
   if (state.selectedIdeaId) { const chip = el('span', 'selection-chip', 'Idea · ' + (state.selectedIdea?.title || '已选择')); const remove = el('button'); remove.type = 'button'; remove.setAttribute('aria-label', '移除本轮 idea'); remove.append(icon('close')); remove.onclick = () => { state.selectedIdeaId = null; state.selectedIdea = null; renderIdeaSelector(); updateSelections(); }; chip.append(remove); container.append(chip); }
   for (const kind of ['sources', 'cases']) for (const path of selectedFiles(kind)) { const chip = el('span', 'selection-chip'); chip.append(document.createTextNode(path.split('/').pop())); const close = el('button'); close.type = 'button'; close.setAttribute('aria-label', '移除 ' + path); close.append(icon('close')); close.onclick = () => { [...$(kind).querySelectorAll('input')].find(n => n.value === path).checked = false; updateSelections(); }; chip.append(close); container.append(chip); }
   for (const reference of paperReferences()) { const chip = el('span', 'selection-chip'); chip.append(document.createTextNode('论文 · ' + reference)); const remove = el('button'); remove.type = 'button'; remove.setAttribute('aria-label', '移除论文 ' + reference); remove.append(icon('close')); remove.onclick = () => { $('paper-refs').value = paperReferences().filter(value => value !== reference).join('\n'); updateSelections(); }; chip.append(remove); container.append(chip); }
-  if ($('plan-only').checked) container.append(el('span', 'selection-chip', '复现 · 仅制定方案'));
-  for (const server of state.selectedServers) { const chip = el('span', 'selection-chip', '工具 · ' + server); container.append(chip); }
+  if ($('plan-only').checked) { const chip = el('span', 'selection-chip', '复现 · 仅制定方案'); const remove = el('button'); remove.type = 'button'; remove.setAttribute('aria-label','移除仅制定方案'); remove.append(icon('close')); remove.onclick=()=>{$('plan-only').checked=false;updateSelections();};chip.append(remove);container.append(chip); }
+  for (const server of state.selectedServers) { const chip = el('span', 'selection-chip', '工具 · ' + server); const remove = el('button'); remove.type='button'; remove.setAttribute('aria-label','移除工具 '+server); remove.append(icon('close')); remove.onclick=()=>{state.selectedServers.delete(server);updateSelections();};chip.append(remove);container.append(chip); }
   container.hidden = container.children.length === 0;
   $('selected-tools-count').textContent = state.selectedServers.size; $('selected-tools-count').hidden = !state.selectedServers.size;
 }
@@ -406,8 +480,9 @@ async function loadCatalog() {
   $('jev-status').textContent = state.catalog.jev_available ? 'Jev 服务端密钥已配置。' : 'Jev 尚未配置单独的 TypeSafe 密钥。';
   const resources = state.catalog.resource_search || {};
   $('resource-search-status').textContent = '学术来源：' + (resources.academic_providers || []).join('、') + '。' + (resources.web_search_configured ? '网页检索已配置。' : '网页检索服务尚未配置，学术检索仍可使用。') + ' 学校订阅通过浏览器访问，再导入论文。';
+  $('deepseek-menu-status').textContent = state.catalog.deepseek_available ? '已配置 · 适合公开资料的研究与推理' : '需要先在服务端配置密钥';
 }
-function updateModel() { const names = { auto: '自动选择模型', deepseek: 'DeepSeek', local: '本地模型', offline: '离线研究' }; $('provider-display').textContent = names[$('provider').value]; }
+function updateModel() { const names = { auto: '自动', deepseek: 'DeepSeek', local: '本地', offline: '离线' }; $('provider-display').textContent = names[$('provider').value]; document.querySelectorAll('[data-provider]').forEach(button=>button.setAttribute('aria-checked',String(button.dataset.provider===$('provider').value))); }
 function renderEvidence() {
   $('evidence-links').replaceChildren(); $('evidence-summary').replaceChildren();
   const data = state.evidence;
@@ -812,17 +887,82 @@ function prepareTool(server, tool) {
   $('mcp-arguments').value = JSON.stringify(schemaExample(tool.inputSchema), null, 2); $('mcp-call-result').hidden = true; $('mcp-arguments').focus();
 }
 
+let searchFocus = null;
+function renderSearch() {
+  const query = $('history-query').value.trim().toLocaleLowerCase();
+  const matches = state.chats.filter(chat => (chat.title || '').toLocaleLowerCase().includes(query));
+  const box = $('search-results'); box.replaceChildren();
+  if (!matches.length) { box.append(el('div','search-empty',query ? '没有找到相关研究，试试其他关键词。' : '还没有研究记录，从一个新问题开始吧。')); return; }
+  for (const [index,chat] of matches.entries()) {
+    const button = el('button','search-result' + (index===0 ? ' selected' : '')); button.type='button';
+    button.append(icon('chat'),el('span','',chat.title || '未命名研究')); button.title=chat.title || '未命名研究';
+    const date = new Date(chat.updated_at); if (!Number.isNaN(date.valueOf())) button.append(el('small','',new Intl.DateTimeFormat('zh-CN',{month:'short',day:'numeric'}).format(date)));
+    button.onclick=()=>{ $('search-dialog').close(); loadChat(chat.id).catch(error=>toast(error.message,true)); };
+    box.append(button);
+  }
+}
+function openSearch() {
+  closeDrawer(); closePopovers(); searchFocus=document.activeElement; closeSidebar();
+  $('history-query').value=''; renderSearch(); if (!$('search-dialog').open) $('search-dialog').showModal(); $('history-query').focus();
+  loadHistory().then(()=>{if($('search-dialog').open)renderSearch();}).catch(error=>toast(error.message,true));
+}
+$('search-chats').onclick = openSearch;
+$('search-close').onclick = ()=>$('search-dialog').close();
+$('history-query').oninput = renderSearch;
+$('search-dialog').addEventListener('close',()=>{if(searchFocus && document.contains(searchFocus) && !searchFocus.closest('[inert]'))searchFocus.focus();else $('question').focus();});
+$('search-dialog').addEventListener('click',event=>{const rect=$('search-dialog').getBoundingClientRect();if(event.target===$('search-dialog') && (event.clientX<rect.left || event.clientX>rect.right || event.clientY<rect.top || event.clientY>rect.bottom))$('search-dialog').close();});
+$('search-dialog').addEventListener('keydown',event=>{
+  if(event.key==='Escape'){event.preventDefault();event.stopPropagation();$('search-dialog').close();return;}
+  const buttons=[...$('search-results').querySelectorAll('button')]; if(!buttons.length)return;
+  let current=buttons.findIndex(button=>button.classList.contains('selected'));
+  if(event.key==='ArrowDown' || event.key==='ArrowUp') { event.preventDefault(); current=(current+(event.key==='ArrowDown'?1:-1)+buttons.length)%buttons.length; buttons.forEach((button,index)=>button.classList.toggle('selected',index===current));buttons[current].focus(); }
+  else if(event.key==='Enter' && event.target===$('history-query')) {event.preventDefault();buttons[Math.max(0,current)].click();}
+});
+
+$('model-button').onclick=()=>togglePopover('model-menu',$('model-button'));
+$('sources-button').onclick=()=>togglePopover('attachment-menu',$('sources-button'));
+$('tools-button').onclick=()=>togglePopover('tools-menu',$('tools-button'));
+document.querySelectorAll('[data-provider]').forEach(button=>{button.onclick=()=>{$('provider').value=button.dataset.provider;updateModel();closePopovers(true);};});
+document.querySelectorAll('[data-open-panel]').forEach(button=>{button.onclick=()=>openDrawer(button.dataset.openPanel);});
+$('upload-trigger').onclick=()=>{closePopovers(true);$('file-upload').click();};
+$('network-toggle').onclick=()=>{$('network').checked=!$('network').checked;syncNetwork();};
+$('network').addEventListener('change',syncNetwork);
+document.addEventListener('click',event=>{if(!event.target.closest('.popover,[aria-haspopup="menu"]'))closePopovers();});
+document.querySelectorAll('.popover').forEach(menu=>menu.addEventListener('keydown',event=>{
+  const items=[...menu.querySelectorAll('[role^="menuitem"]:not(:disabled)')];const current=items.indexOf(document.activeElement);
+  if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)){event.preventDefault();let index=event.key==='Home'?0:event.key==='End'?items.length-1:(current+(event.key==='ArrowDown'?1:-1)+items.length)%items.length;items[index]?.focus();}
+  if(event.key==='Tab')closePopovers(true);
+}));
+$('scroll-bottom').onclick=()=>scrollToBottom(true);
+$('conversation-scroll').addEventListener('scroll',()=>{const node=$('conversation-scroll');state.followTail=node.scrollHeight-node.scrollTop-node.clientHeight<100;updateScrollButton();closePopovers();},{passive:true});
+window.addEventListener('resize',()=>{closePopovers();closeSidebar();resizeComposer();});
+// The composer can change width after a sidebar transition or mobile viewport change.
+let measuredComposerWidth = 0;
+if (typeof ResizeObserver === 'function') new ResizeObserver(([entry])=>{const width=Math.round(entry.contentRect.width);if(width!==measuredComposerWidth){measuredComposerWidth=width;requestAnimationFrame(resizeComposer);}}).observe($('composer'));
+let dragDepth=0;
+const isFileDrag=event=>Array.from(event.dataTransfer?.types || []).includes('Files');
+document.addEventListener('dragenter',event=>{if(!isFileDrag(event))return;event.preventDefault();dragDepth++;if($('drawer').hidden && !$('search-dialog').open)$('drop-overlay').hidden=false;});
+document.addEventListener('dragover',event=>{if(isFileDrag(event)){event.preventDefault();event.dataTransfer.dropEffect='copy';}});
+document.addEventListener('dragleave',event=>{if(!isFileDrag(event))return;dragDepth=Math.max(0,dragDepth-1);if(!dragDepth)$('drop-overlay').hidden=true;});
+document.addEventListener('drop',event=>{if(!isFileDrag(event))return;event.preventDefault();dragDepth=0;$('drop-overlay').hidden=true;if(!$('drawer').hidden || $('search-dialog').open){toast('请关闭弹窗后，将文件拖入对话区。');return;}uploadFiles(event.dataTransfer.files).catch(error=>toast(error.message,true));});
+window.addEventListener('blur',()=>{dragDepth=0;$('drop-overlay').hidden=true;});
+window.addEventListener('pagehide',saveDraft);
+
 $('composer').addEventListener('submit', sendQuestion);
-$('question').addEventListener('input', resizeComposer);
+$('question').addEventListener('input', ()=>{resizeComposer();saveDraft();});
 $('question').addEventListener('keydown', event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); $('composer').requestSubmit(); } });
 $('new-chat').onclick = newChat;
-$('sidebar-toggle').onclick = () => { const isOpen = $('sidebar').classList.toggle('open'); $('sidebar-overlay').hidden = !isOpen; $('sidebar-toggle').setAttribute('aria-expanded', String(isOpen)); };
+document.querySelector('.brand').addEventListener('click',event=>{if(event.button===0 && !event.ctrlKey && !event.metaKey && !event.shiftKey){event.preventDefault();newChat();}});
+$('header-new-chat').onclick = newChat;
+$('sidebar-toggle').onclick = toggleSidebar;
+$('sidebar-close').onclick = ()=>{if(matchMedia('(max-width: 760px)').matches)closeSidebar();else toggleSidebar();$('sidebar-toggle').focus();};
 $('sidebar-overlay').onclick = closeSidebar;
 $('drawer-overlay').onclick = closeDrawer; $('drawer-close').onclick = closeDrawer;
 document.querySelectorAll('[data-panel]').forEach(button => { button.onclick = () => switchPanel(button.dataset.panel); });
-[['ideas-button', 'ideas'], ['scientific-tools-button', 'scientific-tools'], ['library-button', 'library'], ['settings-button', 'settings'], ['model-button', 'settings'], ['options-button', 'settings'], ['sources-button', 'materials'], ['connections-button', 'mcp'], ['tools-button', 'mcp'], ['evidence-button', 'evidence']].forEach(([id, panel]) => { $(id).onclick = () => openDrawer(panel); });
+[['ideas-button', 'ideas'], ['scientific-tools-button', 'scientific-tools'], ['library-button', 'library'], ['settings-button', 'settings'], ['options-button', 'settings'], ['connections-button', 'mcp'], ['evidence-button', 'evidence']].forEach(([id, panel]) => { $(id).onclick = () => openDrawer(panel); });
 document.querySelectorAll('[data-starter]').forEach(button => { button.onclick = () => { const sample = starters[button.dataset.starter]; $('question').value = sample.question; selectFiles('sources', sample.sources); selectFiles('cases', sample.cases); $('paper-refs').value = (sample.refs || []).join('\n'); if (sample.collection) $('collection').value = sample.collection; if (sample.planOnly !== undefined) $('plan-only').checked = sample.planOnly; updateSelections(); resizeComposer(); $('question').focus(); }; });
 $('provider').onchange = updateModel;
+document.querySelectorAll('[data-starter]').forEach(button=>button.addEventListener('click',saveDraft));
 $('paper-refs').addEventListener('input', updateSelections);
 $('plan-only').addEventListener('change', updateSelections);
 $('library-search-form').addEventListener('submit', event => { event.preventDefault(); loadLibrary().catch(error => toast(error.message, true)); });
@@ -873,8 +1013,9 @@ $('mcp-demo').onclick = async () => { $('mcp-demo').disabled = true; try { await
 $('mcp-save').onclick = async () => { try { const config = JSON.parse($('mcp-config').value); await api('/api/mcp/config', { config }); delete $('mcp-config').dataset.dirty; await loadMCP(); $('mcp-config-status').textContent = '服务器配置已保存。'; } catch (error) { $('mcp-config-status').textContent = '未保存：' + error.message; } };
 $('mcp-call').onclick = async () => { if (!state.tool) return; $('mcp-call').disabled = true; $('mcp-call-result').hidden = false; $('mcp-call-result').textContent = '正在调用工具…'; try { const args = JSON.parse($('mcp-arguments').value); const value = await api('/api/mcp/call', { ...state.tool, arguments: args }); $('mcp-call-result').textContent = JSON.stringify(value, null, 2); } catch (error) { $('mcp-call-result').textContent = '调用未完成：' + error.message; } finally { $('mcp-call').disabled = false; } };
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape') { closeDrawer(); closeSidebar(); }
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); newChat(); }
+  if (event.key === 'Escape') { if($('search-dialog').open)return;if(document.querySelector('.popover:not([hidden])'))closePopovers(true);else if(!$('drawer').hidden)closeDrawer();else{closeSidebar();$('drop-overlay').hidden=true;} }
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); openSearch(); }
+  if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'o') { event.preventDefault(); newChat(); }
   if (event.key === 'Tab' && !$('drawer').hidden) {
     const focusable = [...$('drawer').querySelectorAll('button:not(:disabled), input:not(:disabled), select, textarea, a[href], summary')].filter(node => node.getClientRects().length);
     if (!focusable.length) return; const first = focusable[0], last = focusable[focusable.length - 1];
@@ -884,7 +1025,8 @@ document.addEventListener('keydown', event => {
 });
 
 async function initialize() {
-  updateModel(); resizeComposer();
+  try {document.body.classList.toggle('sidebar-collapsed',localStorage.getItem('reproproof-sidebar-collapsed')==='true');}catch(_){}
+  syncSidebar(); updateModel(); syncNetwork(); restoreDraft();
   const results = await Promise.allSettled([loadCatalog(), loadHistory(), loadMCP(), loadTemplates()]);
   for (const result of results) if (result.status === 'rejected') toast(result.reason.message, true);
   let previous; try { previous = localStorage.getItem('reproproof-current-chat'); } catch (_) {}

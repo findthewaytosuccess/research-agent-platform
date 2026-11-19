@@ -1,0 +1,1 @@
+{"schema_version":1,"id":"chronology.reference","name":"Annual series comparison","version":"1.0.0","description":"Compare persistence and three-observation rolling median on a chronologically ordered numeric CSV.","entry_point":"plugin:register","requires_capabilities":["artifacts.read","artifacts.write"],"python_requires":">=3.10"}

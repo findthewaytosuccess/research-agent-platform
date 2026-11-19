@@ -36,6 +36,20 @@ def demo(output):
 def arguments():
     parser = argparse.ArgumentParser(description="ReproProof 通用计算科研工作台")
     cmds = parser.add_subparsers(dest="command", required=True)
+    from reproproof.analyst.entry import arguments as analyst_arguments
+    analyst_arguments(cmds)
+    capabilities = cmds.add_parser("research-capabilities", help="管理研究技能、数据和实验插件")
+    capabilities.add_argument("--out", type=Path, default=Path("runs"))
+    capabilities.add_argument("--request", type=Path, help="JSON management request; omit to list")
+    from reproproof.research_runtime.cli import add_commands
+    add_commands(cmds)
+    plan = cmds.add_parser("plan-task", help="生成待审核的研究任务依赖图",
+                           description="将研究目标保存为任务依赖图，仅生成计划。", allow_abbrev=False)
+    plan.add_argument("--question", required=True, help="当前研究目标（最多 1600 字符）")
+    plan.add_argument("--out", type=Path, required=True, help="用于保存计划的新目录")
+    plan.add_argument("--provider", choices=("offline", "local", "deepseek"), default="offline",
+                      help="默认使用离线规则，也可选择规划模型")
+    plan.add_argument("--allow-remote", action="store_true", help="允许将当前问题文本发送给 DeepSeek")
     demo_cmd = cmds.add_parser("demo", help="离线运行开放问题和三种实验适配器")
     demo_cmd.add_argument("--out", type=Path, default=Path("runs"))
     branch_cmd = cmds.add_parser("demo-branches", help="实跑缺数据、齐备、执行失败及跨学科分支")
@@ -183,7 +197,21 @@ def arguments():
 def main():
     args = arguments()
     try:
-        if args.command=='templates':
+        from reproproof.research_runtime.cli import OPTIONS, execute as workflow_command
+        if args.command == "research-capabilities":
+            from reproproof.harness.manage import manage
+            print(json.dumps(manage(args.out,json.loads(args.request.read_bytes()) if args.request else {}),ensure_ascii=False,indent=2))
+            return 0
+        if args.command in ("research-deep","research-followup","research-result"):
+            from reproproof.analyst.entry import command
+            result,rc=command(args)
+        elif args.command in OPTIONS:
+            result, rc = workflow_command(args)
+        elif args.command == "plan-task":
+            from reproproof.task_plan import plan_task
+            result = plan_task(args.question, args.out, provider=args.provider, allow_remote=args.allow_remote)
+            rc = 0
+        elif args.command=='templates':
             from reproproof.template_registry import list_templates
             result={'templates':list_templates()};rc=0
         elif args.command=='skills':

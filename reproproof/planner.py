@@ -265,6 +265,12 @@ def _live_client(provider, *, max_tokens=1200, thinking=None, timeout_seconds=35
         if temperature is not None:
             body["temperature"]=temperature
         if provider=='deepseek' and thinking is not None:body['thinking']={'type':'enabled' if thinking else 'disabled'}
+        from .chat_stream import reply_preview, read_completion
+        preview = reply_preview.get()
+        if preview:
+            body["stream"] = True
+            if provider == "deepseek":
+                body["stream_options"] = {"include_usage": True}
         encoded=json.dumps(body,ensure_ascii=False).encode('utf-8')
         with lock:
             record={'call_id':len(respond.calls)+1,'model':model,'status':'calling',
@@ -273,7 +279,12 @@ def _live_client(provider, *, max_tokens=1200, thinking=None, timeout_seconds=35
         try:
             req=request.Request(url,data=encoded,headers=headers,method='POST')
             try:
-                with opener.open(req,timeout=timeout_seconds) as response:payload=response.read(MAX_RESPONSE_BYTES+1)
+                decoded = None
+                with opener.open(req,timeout=timeout_seconds) as response:
+                    if preview and "text/event-stream" in response.headers.get("Content-Type", ""):
+                        decoded = read_completion(response, *preview, MAX_RESPONSE_BYTES)
+                    else:
+                        payload = response.read(MAX_RESPONSE_BYTES + 1)
             except error.HTTPError as exc:
                 record['http_status']=exc.code
                 if exc.code in (400,413):
@@ -284,10 +295,12 @@ def _live_client(provider, *, max_tokens=1200, thinking=None, timeout_seconds=35
                     'rate_limit' if exc.code==429 else 'authentication' if exc.code in (401,403) else 'provider_http') from None
             except (error.URLError, OSError, http.client.IncompleteRead):
                 raise ModelCallError('provider connection failed or returned a partial HTTP body','transport') from None
-            if len(payload)>MAX_RESPONSE_BYTES:raise ModelCallError('provider response exceeded the byte limit','response_limit')
+            if decoded is None and len(payload)>MAX_RESPONSE_BYTES:raise ModelCallError('provider response exceeded the byte limit','response_limit')
             try:
-                decoded=json.loads(payload);choice=decoded['choices'][0];content=choice['message']['content']
-                record.update(model=decoded.get('model',model),finish_reason=choice.get('finish_reason'),usage=decoded.get('usage'))
+                if decoded is None:
+                    decoded = json.loads(payload)
+                choice=decoded['choices'][0];content=choice['message']['content']
+                record.update(model=decoded.get('model') or model,finish_reason=choice.get('finish_reason'),usage=decoded.get('usage'))
                 if choice.get('finish_reason')=='length':raise ModelCallError('provider completion truncated by token limit','output_truncated')
                 if not isinstance(content,str):raise ValueError()
                 result=json.loads(content)

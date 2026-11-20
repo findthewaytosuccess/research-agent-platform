@@ -42,6 +42,20 @@ STATUS_LABELS = {
 
 
 class WindowMeter(Meter):
+    def _once(self, role, task, context, maximum):
+        from .chat_stream import bound, reply_preview, turn_events
+
+        emit = turn_events.get()
+        base_role = role.partition("/")[0]
+        if emit is None or base_role not in {"turn.decide", "turn.explain"}:
+            return super()._once(role, task, context, maximum)
+        needs_action = base_role == "turn.decide"
+        if needs_action:
+            task += " Write the top-level action first, then reply, then other fields."
+        emit("reset")
+        with bound(reply_preview, (emit, needs_action)):
+            return super()._once(role, task, context, maximum)
+
     def __init__(self, *a, window=64000, **kw):
         super().__init__(*a, **kw)
         self.window = window
@@ -223,6 +237,10 @@ class Conversation:
                 signature["sources"] = [str(x) for x in opts.get("sources", [])]
                 signature["cases"] = [str(x) for x in opts.get("cases", [])]
                 t, new = self.mem.begin(chat, rid, q, signature)
+                from .chat_stream import turn_events
+                emit = turn_events.get()
+                if emit:
+                    emit("accepted", user_id=t["user_id"], assistant_id=t["assistant_id"])
                 if not new:
                     return json.loads(t["receipt"]) or dict(
                         status=t["status"], message_id=t["assistant_id"], chat_id=chat
@@ -290,6 +308,7 @@ class Conversation:
 
     def decide(self, t, q, profile, opts):
         from .conversation_commands import compute_resource_edit, metric_edit
+        from .harness.study import ordinal_selection
         original_question = q
         chat = t["chat"]
         rid = t["request"]
@@ -380,6 +399,8 @@ class Conversation:
         elif (resource_change := compute_resource_edit(q, before["items"])):
             decision = dict(action="respond", changes=[resource_change],
                             reply="已更新本会话后续研究的计算资源条件：" + resource_change["quote"] + "。")
+        elif tasks and ordinal_selection(q) is not None:
+            decision = dict(action="research", operation="continue", changes=[], target=opts.get("target"))
         elif self.explicit_table_read(q,opts):
             decision=dict(action="research",operation="continue" if len({x["sid"] for x in tasks})==1 else "start",changes=[],target=None)
         elif profile == "offline":

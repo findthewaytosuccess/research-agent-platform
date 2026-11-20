@@ -1,0 +1,258 @@
+{
+  "baseline": "34fa18c",
+  "scenario": "nested literature study followed by one hypothesis test and a pinned feedback read",
+  "controlled": {
+    "before": {
+      "parent_papers": 0,
+      "child_papers": 3,
+      "parent_quotes": 0,
+      "parent_relations": 0,
+      "parent_retained": 0,
+      "child_retained": 2,
+      "parent_protocol": null,
+      "status": "completed"
+    },
+    "after": {
+      "parent_papers": 3,
+      "child_papers": 3,
+      "parent_quotes": 3,
+      "parent_relations": 1,
+      "parent_retained": 2,
+      "child_retained": 2,
+      "parent_protocol": "H0",
+      "status": "completed"
+    }
+  },
+  "public_run": {
+    "model": "deepseek-flash",
+    "papers": [
+      {
+        "title": "Query2doc: Query Expansion with Large Language Models",
+        "url": "https://arxiv.org/abs/2303.07678",
+        "sha256": "f9a75d5d46e1b2e35dfee09119137c5955ce6ccfb3cbc1290b8f6352c0382df2",
+        "access_level": "fulltext",
+        "facts": 10
+      },
+      {
+        "title": "Precise Zero-Shot Dense Retrieval without Relevance Labels",
+        "url": "https://arxiv.org/abs/2212.10496",
+        "sha256": "6a0cb8257af4217000a40bb48004002949868ad5bea1230c3858cb4c2fbe1070",
+        "access_level": "fulltext",
+        "facts": 11
+      },
+      {
+        "title": "Is ChatGPT Good at Search? Investigating Large Language Models as Re-Ranking Agents",
+        "url": "https://aclanthology.org/2023.emnlp-main.923/",
+        "sha256": "4d1a3036f48054fafee2673357ab16d2c507af0872b68dbad2e6393344ef970f",
+        "access_level": "fulltext",
+        "facts": 12
+      }
+    ],
+    "stages": {
+      "first": {
+        "status": "completed",
+        "revision": "rev-f250afa4024a",
+        "calls": 14,
+        "provider_tokens": 57870,
+        "estimated_tokens": 0,
+        "seconds": 156.406,
+        "actions": [
+          [
+            "research.study",
+            "observed"
+          ]
+        ]
+      },
+      "second": {
+        "status": "completed",
+        "revision": "rev-6ecc25cff0f4",
+        "calls": 9,
+        "provider_tokens": 30089,
+        "estimated_tokens": 0,
+        "seconds": 65.954,
+        "actions": [
+          [
+            "study.select",
+            "observed"
+          ],
+          [
+            "research.retrieval",
+            "observed"
+          ]
+        ]
+      },
+      "third": {
+        "status": "completed",
+        "revision": "rev-43015e4527f9",
+        "calls": 4,
+        "provider_tokens": 19722,
+        "estimated_tokens": 0,
+        "seconds": 25.656,
+        "actions": [
+          [
+            "study.read",
+            "observed"
+          ]
+        ]
+      }
+    },
+    "parent": "19e76c069b684596b042d61f72819524",
+    "child": "00b0ac20b5174cf88d1f46fa5613fcc1",
+    "child_revision": "rev-44f51c03ff67",
+    "retained": [
+      "H1",
+      "H2",
+      "H4"
+    ],
+    "selected": "H1",
+    "hypothesis_identifier": "00b0ac20b5174cf88d1f46fa5613fcc1/rev-44f51c03ff67/H1",
+    "protocol_ref": "c8cac8ec-3696-486f-8fb4-0fb5cc4095f5@1",
+    "metrics_ref": "e6c4d382-8eb6-42f3-923c-d08083f9d420@1",
+    "corpus_documents": 5183,
+    "frozen_query_ids": [
+      "1266",
+      "1086",
+      "312",
+      "239"
+    ],
+    "relations": 3,
+    "macro": {
+      "V0": {
+        "mrr10": 0.425,
+        "ndcg10": 0.5044456402014998,
+        "recall10": 0.75
+      },
+      "V1": {
+        "mrr10": 0.425,
+        "ndcg10": 0.5044456402014998,
+        "recall10": 0.75
+      },
+      "V2": {
+        "mrr10": 0.5,
+        "ndcg10": 0.5,
+        "recall10": 0.5
+      }
+    },
+    "denominator": 4,
+    "paired_deltas": [
+      0.36907024642854247,
+      0.0,
+      -0.38685280723454163,
+      0.0
+    ],
+    "recomputed_delta": -0.00444564020149979,
+    "reported_delta": -0.004445640201499845,
+    "interpretation": "削弱",
+    "third_report_cites_metrics": true,
+    "extra_experiments_in_third": 0
+  },
+  "earlier_live_attempts": [
+    {
+      "receipt": "first.json",
+      "stages": {
+        "first": {
+          "status": "partial",
+          "revision": "rev-74f0b82a6e6d",
+          "calls": 0,
+          "provider_tokens": 0,
+          "estimated_tokens": 0,
+          "seconds": 0.235,
+          "actions": [
+            [
+              "study.select",
+              "failed"
+            ]
+          ]
+        }
+      },
+      "delta": null
+    },
+    {
+      "receipt": "accepted.json",
+      "stages": {
+        "first": {
+          "status": "completed",
+          "revision": "rev-62f8cb1d9614",
+          "calls": 15,
+          "provider_tokens": 60421,
+          "estimated_tokens": 0,
+          "seconds": 159.813,
+          "actions": [
+            [
+              "research.study",
+              "observed"
+            ]
+          ]
+        },
+        "second": {
+          "status": "partial",
+          "revision": "rev-5ff421247b6b",
+          "calls": 0,
+          "provider_tokens": 0,
+          "estimated_tokens": 0,
+          "seconds": 0.046,
+          "actions": [
+            [
+              "study.select",
+              "observed"
+            ]
+          ]
+        }
+      },
+      "delta": null
+    },
+    {
+      "receipt": "evidence-aware.json",
+      "stages": {
+        "first": {
+          "status": "completed",
+          "revision": "rev-29b6163b47ae",
+          "calls": 15,
+          "provider_tokens": 54843,
+          "estimated_tokens": 0,
+          "seconds": 169.843,
+          "actions": [
+            [
+              "research.study",
+              "observed"
+            ]
+          ]
+        },
+        "second": {
+          "status": "completed",
+          "revision": "rev-cbf128251a1f",
+          "calls": 9,
+          "provider_tokens": 28936,
+          "estimated_tokens": 0,
+          "seconds": 28.125,
+          "actions": [
+            [
+              "study.select",
+              "observed"
+            ],
+            [
+              "research.retrieval",
+              "observed"
+            ]
+          ]
+        },
+        "third": {
+          "status": "completed",
+          "revision": "rev-f62af548fb6b",
+          "calls": 4,
+          "provider_tokens": 17813,
+          "estimated_tokens": 0,
+          "seconds": 7.531,
+          "actions": [
+            [
+              "study.read",
+              "observed"
+            ]
+          ]
+        }
+      },
+      "delta": 0.0820819840265623
+    }
+  ],
+  "scope": "Engineering acceptance. Four fixed public SciFact queries. No task-general accuracy or significance estimate."
+}

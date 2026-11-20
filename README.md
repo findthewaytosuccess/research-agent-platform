@@ -1,5 +1,7 @@
 # ReproProof 科研工作台
 
+深度文献研究现在可以把带出处的比较、保留假设和实验协议交给父研究，并在后续版本读取实际检索实验回执。[工作流、复演命令与评测方案](docs/STRUCTURED_RESEARCH_PLAN.md)
+
 工作台可查看当前研究的模型用量、条件版本、工具观察和工件引用。长会话对照及故障复演入口见[Harness 能力对账](HARNESS_MATURITY_AUDIT.md)和[复演手册](docs/HARNESS_REPLAY.md)。
 
 首页现在支持普通对话和持续科研协作。可在「当前研究与记忆」查看、修正或撤销研究条件，查询研究进度，恢复原会话并定位指定版本的观察。[操作说明](docs/conversation-memory/README.md)

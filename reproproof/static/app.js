@@ -230,7 +230,7 @@ async function loadChat(id) {
   saveDraft();
   selectFiles('sources', []); selectFiles('cases', []); $('paper-refs').value=''; $('plan-only').checked=false;
   state.uploads=attachments.uploads || [];state.selectedUploads.clear();renderUploads();window.pairedForm.reset();
-  state.pollToken++; state.chatId = chat.id; state.messages = chat.messages || []; state.busy = false; state.evidence = null;
+  state.pollToken++; state.chatId = chat.id; state.messages = turnMessages(chat.messages || [], chat.id); state.busy = false; state.evidence = null;
   state.selectedIdeaId = null; state.selectedIdea = null; renderIdeaSelector();
   state.selectedManuscript = null; renderManuscriptSelector(); updateSelections();
   $('chat-title').textContent = chat.title || '研究记录'; closeSidebar(); renderMessages(); renderHistory(); restoreDraft(); $('composer-state').textContent = '根据证据回答，重要结论请核验。';
@@ -257,9 +257,12 @@ function renderMessage(message) {
   if (message.role === 'user') { article.append(el('div', 'user-bubble', message.content || '')); return article; }
   const heading = el('div', 'assistant-heading'); heading.append(el('span', 'assistant-avatar', 'R'), el('span', '', 'ReproProof')); article.append(heading);
   const content = el('div', 'assistant-content'); article.append(content);
-  if (message.content) renderMarkdown(content, message.content);
+  if (message.streaming) {
+    content.classList.add('live-reply');
+    content.textContent = message.content || '正在回复…';
+  } else if (message.content) renderMarkdown(content, message.content);
   else content.hidden = true;
-  if (message.content) addMessageActions(article, message);
+  if (message.content && !message.streaming) addMessageActions(article, message);
   if (message.status === 'failed' || message.status === 'cancelled') article.classList.add('error');
   if (!message.content && message.job_id && !message.result) showProgress(article, { status: 'running', message: '正在恢复研究状态…' });
   return article;
@@ -396,6 +399,46 @@ async function continueReproduction(studyDir, button) {
     resizeComposer(); $('composer-state').textContent = '执行请求未提交，原方案保持不变。'; toast(error.message, true);
   }
 }
+// One authenticated POST carries both live preview events and the committed receipt.
+async function streamTurn(payload, receive) {
+  const response = await fetch('/api/turns', {
+    method: 'POST', headers: {'Content-Type':'application/json', Accept:'application/x-ndjson'},
+    body: JSON.stringify(payload)
+  });
+  if (!response.ok || !response.headers.get('Content-Type')?.includes('application/x-ndjson')) {
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || '请求未完成。');
+    return result;
+  }
+  const reader = response.body.getReader(), decoder = new TextDecoder();
+  let buffer = '';
+  try {
+    while (true) {
+      const {value, done} = await reader.read();
+      buffer += decoder.decode(value, {stream: !done});
+      let end;
+      while ((end = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, end);
+        buffer = buffer.slice(end + 1);
+        if (!line.trim()) continue;
+        const event = JSON.parse(line);
+        if (event.event === 'done') return event.receipt;
+        if (event.event === 'error') throw new Error(event.error);
+        receive(event);
+      }
+      if (done) throw new Error('答复连接已中断，可以重试同一条消息。');
+    }
+  } finally { reader.releaseLock(); }
+}
+
+let activeTurn = null;
+function turnMessages(messages, chat) {
+  const turn = activeTurn;
+  if (!turn || turn.chat !== chat) return messages;
+  return messages.filter(m => m !== turn.user && m !== turn.assistant &&
+    m.id !== turn.user.id && m.id !== turn.assistant.id).concat(turn.user, turn.assistant);
+}
+
 async function sendQuestion(event) {
   event.preventDefault(); const question = $('question').value.trim(); if (!question || state.sending || state.uploadBusy) return;
   let pairedSpec;
@@ -405,43 +448,92 @@ async function sendQuestion(event) {
   if (state.selectedIdeaId) payload.idea_id = state.selectedIdeaId;
   Object.assign(payload,templateSelection('paper'));
   if (state.selectedManuscript) payload.manuscript_run = state.selectedManuscript.id;
-  const sequence=state.chatSeq;
-  if(state.sending)return;state.sending=true;resizeComposer();
-  let submitted=false;
-  try{
-    if(!payload.chat_id){
-      const chat=await api('/api/chats',{title:question.slice(0,35)});
-      if(sequence!==state.chatSeq)return;
-      state.chatId=chat.id;payload.chat_id=chat.id;$('chat-title').textContent=chat.title;
-      localStorage.setItem('reproproof-current-chat',chat.id);
+  const sequence = state.chatSeq;
+  const id = crypto.randomUUID().replaceAll('-', '');
+  const turn = {chat:payload.chat_id, user:{id:'local-user-'+id, role:'user', content:question},
+    assistant:{id:'local-assistant-'+id, role:'assistant', content:'', streaming:true}};
+  // Restore/replace a transient pair when the same failed submission is retried.
+  if (state.messages.at(-1)?.retryQuestion === question) state.messages.splice(-2);
+  activeTurn = turn;
+  state.sending = true;
+  state.messages.push(turn.user, turn.assistant);
+  $('question').value = '';
+  saveDraft(); resizeComposer(); renderMessages(); scrollToBottom(true);
+  $('composer-state').textContent = '正在发送…';
+  const selectedTable = $('conversation-table').value, review = $('conversation-review').checked;
+  const visible = () => state.chatId === turn.chat && (turn.chat !== null || sequence === state.chatSeq);
+  try {
+    if (!payload.chat_id) {
+      const chat = await api('/api/chats',{title:question.slice(0,35)});
+      turn.chat = payload.chat_id = chat.id;
+      if (sequence === state.chatSeq) {
+        state.chatId = chat.id; $('chat-title').textContent = chat.title;
+        localStorage.setItem('reproproof-current-chat',chat.id);
+        sessionStorage.removeItem('reproproof-draft-new'); saveDraft();
+      }
     }
-    const signature=JSON.stringify([payload,$('conversation-table').value,$('conversation-review').checked]);
-    const pendingStorageName='reproproof-pending-turn-'+payload.chat_id;
-    let saved;try{saved=JSON.parse(sessionStorage.getItem(pendingStorageName)||'null')}catch{}
-    state.retryTurn=saved?.key===signature?saved:{key:signature,id:crypto.randomUUID().replaceAll('-','')};
-    sessionStorage.setItem(pendingStorageName,JSON.stringify(state.retryTurn));
-    payload.request_id=state.retryTurn.id;payload.dataset=$('conversation-table').value||null;payload.project_review=$('conversation-review').checked;
-    $('composer-state').textContent='已提交消息，等待答复…';
-    const r=await api('/api/turns',payload);submitted=true;state.retryTurn=null;sessionStorage.removeItem(pendingStorageName);
-    if(sequence!==state.chatSeq||payload.chat_id!==state.chatId)return;
-    if($('question').value.trim()===question)$('question').value='';
-    saveDraft();await refreshTurnChat(payload.chat_id);$('composer-state').textContent=r.reply||'消息已登记。';
-    if(r.job_id)watchTurn(payload.chat_id,r.job_id);
-    loadHistory().catch(()=>{});$('question').focus();
-  }catch(err){if(sequence===state.chatSeq)toast(err.message,true)}
-  finally{state.sending=false;resizeComposer();if(!submitted&&sequence===state.chatSeq)$('composer-state').textContent='可重试本条消息。';}
+    const signature=JSON.stringify([payload,selectedTable,review]);
+    const key='reproproof-pending-turn-'+turn.chat;
+    let saved;
+    try { saved=JSON.parse(sessionStorage.getItem(key)||'null'); } catch {}
+    payload.request_id=saved?.key===signature?saved.id:id;
+    sessionStorage.setItem(key,JSON.stringify({key:signature,id:payload.request_id}));
+    payload.dataset=selectedTable||null; payload.project_review=review;
+    const receipt = await streamTurn(payload, event => {
+      if (event.event === 'accepted') {
+        turn.user.id=event.user_id; turn.assistant.id=event.assistant_id;
+        if (visible()) { state.messages=turnMessages(state.messages,turn.chat); renderMessages(); }
+      } else if (event.event === 'delta' || event.event === 'reset') {
+        turn.assistant.content = event.event === 'reset' ? '' : turn.assistant.content + event.text;
+        if (visible()) {
+          const content = $('messages').querySelector('[data-message-id="'+turn.assistant.id+'"] .assistant-content');
+          if (content) content.textContent = turn.assistant.content || '正在回复…';
+          scrollToBottom();
+        }
+      }
+    });
+    sessionStorage.removeItem(key);
+    activeTurn = null;
+    Object.assign(turn.assistant, {streaming:false, content:receipt.reply, job_id:receipt.job_id,
+      status:receipt.action === 'error' ? 'failed' : 'completed'});
+    if (visible()) {
+      renderMessages(); scrollToBottom();
+      $('composer-state').textContent = receipt.job_id ? '研究已提交，可继续交流。' : '答复已保存。';
+      await refreshTurnChat(turn.chat).catch(() => {});
+      if (visible() && receipt.job_id) watchTurn(turn.chat,receipt.job_id);
+    }
+    loadHistory().catch(()=>{});
+  } catch (err) {
+    Object.assign(turn.assistant, {streaming:false, status:'failed', content:err.message, retryQuestion:question});
+    if (visible()) {
+      if (!$('question').value) $('question').value = question;
+      saveDraft(); renderMessages(); scrollToBottom();
+      $('composer-state').textContent='连接未完成，可重试本条消息。';
+    }
+  } finally {
+    activeTurn=null; state.sending=false; resizeComposer();
+    if (visible() && !$('question').value) $('question').focus();
+  }
 }
 
 const watchingTurns=new Set();
+let refreshSequence=0;
 async function refreshTurnChat(id){
-  const c=await api('/api/chats/'+id);if(id!==state.chatId)return;
-  state.messages=c.messages;renderMessages();await showConversationState();scrollToBottom();
+  if (id!==state.chatId) return;
+  const sequence=++refreshSequence;
+  const c=await api('/api/chats/'+id);
+  if(sequence!==refreshSequence || id!==state.chatId)return;
+  state.messages=turnMessages(c.messages,id);renderMessages();await showConversationState();scrollToBottom();
 }
 async function watchTurn(chat,id){
   if(watchingTurns.has(id))return;watchingTurns.add(id);
   try{while(chat===state.chatId){const j=await api('/api/jobs/'+id);if(chat!==state.chatId)break;
     if(!['running','queued'].includes(j.status)){await refreshTurnChat(chat);break;}
-    $('composer-state').textContent=j.message||'研究进行中，可继续交流。';await new Promise(r=>setTimeout(r,900));}}
+    const message = state.messages.find(m => m.job_id === id && m.role === 'assistant');
+    const article = message && $('messages').querySelector('[data-message-id="'+message.id+'"]');
+    if (article) { showProgress(article, j); scrollToBottom(); }
+    if (!activeTurn) $('composer-state').textContent='研究进行中，可继续交流。';
+    await new Promise(r=>setTimeout(r,900));}}
   catch(e){if(chat===state.chatId)$('composer-state').textContent=e.message}finally{watchingTurns.delete(id);}
 }
 async function showConversationState(){

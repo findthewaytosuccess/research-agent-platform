@@ -463,6 +463,37 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def stream_turn(self, value):
+        from .chat_stream import bound, turn_events
+
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        connected = True
+
+        def emit(kind, **fields):
+            nonlocal connected
+            if connected:
+                try:
+                    self.wfile.write((json.dumps(dict(event=kind, **fields)) + "\n").encode())
+                    self.wfile.flush()
+                except OSError:
+                    connected = False
+
+        emit("start", request_id=value["request_id"])
+        try:
+            with bound(turn_events, emit):
+                receipt = self.server.conversation.turn(value)
+            emit("done", receipt=receipt)
+        except ValueError as exc:
+            emit("error", error=str(exc)[:240])
+        except Exception:
+            emit("error", error="本轮未能完成，请重试。")
+
     def valid_host(self):
         port = self.server.server_address[1]
         return self.headers.get("Host") in {f"127.0.0.1:{port}", f"localhost:{port}"}
@@ -943,6 +974,8 @@ class Handler(BaseHTTPRequestHandler):
                     if not meta:raise ValueError("未登记此实验表")
                     private=private or not meta["public"]
                 if private:self.server.mark_private_chat(chat_id)
+                if "application/x-ndjson" in self.headers.get("Accept", ""):
+                    return self.stream_turn(value)
                 result=self.server.conversation.turn(value)
                 return self.send_content(200,result)
             with self.server.lock:

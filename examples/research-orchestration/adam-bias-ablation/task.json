@@ -1,0 +1,26 @@
+{
+  "name": "adam_bias_ablation",
+  "description": "Fit the same standardized univariate model with two finite-step first-order optimizers.",
+  "purpose": "Isolate the finite-step effect of Adam's two moment-initialization corrections on the same one-parameter least-squares objective.",
+  "methods": {
+    "adam_corrected": "On the fitting rows compute x and y means and population standard deviations (use 1 for a zero deviation). Standardize x to z and y to u. Minimize sum((w*z-u)^2)/(2*n). Start w=m=v=0. At t=1..32 use the full-batch gradient g=mean(z^2)*w-mean(z*u), m=0.9*m+0.1*g, v=0.999*v+0.001*g^2. Update w -= 0.02*(m/(1-0.9^t))/(sqrt(v/(1-0.999^t))+1e-8). Return mean_y+sd_y*w*((x-mean_x)/sd_x).",
+    "adam_uncorrected": "Use exactly the same training-only standardization, fixed centered intercept, one-parameter objective, initialization, 32 steps, full-batch gradient, moment recurrences and inverse response transformation as adam_corrected. Only remove both bias-correction divisions. Update w -= 0.02*m/(sqrt(v)+1e-8) at each step."
+  },
+  "sources": [
+    {
+      "title": "Kingma and Ba, Adam, ICLR 2015, arXiv v9, Algorithm 1, p. 2",
+      "url": "https://arxiv.org/pdf/1412.6980v9",
+      "quote": "Compute bias-corrected second raw moment estimate"
+    }
+  ],
+  "seed": {
+    "main.js": "main.js"
+  },
+  "simplifications": [
+    "The paper derives the optimizer. This package selects scalar full-batch regression, a fixed 32-step budget and learning rate 0.02 as a controlled small experiment."
+  ],
+  "notes": [
+    "All centering and scaling use the fitting block only. A constant feature or target yields the training response mean for both methods.",
+    "This comparison measures the trained models after the fixed budget. It does not establish convergence or a general ordering of optimizers."
+  ]
+}

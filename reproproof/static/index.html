@@ -81,10 +81,11 @@
 
   <section class="composer-zone" aria-label="输入研究问题">
     <button id="scroll-bottom" class="scroll-bottom icon-button" aria-label="回到最新消息" title="回到最新消息" hidden><svg class="icon"><use href="#i-arrow"/></svg></button>
+    <details id="conversation-memory" class="study-options"><summary>当前研究与记忆</summary><p id="memory-state">新会话尚无研究条件。</p><div id="memory-tasks"></div><label>用于研究的数据表<select id="conversation-table"><option value="">无</option></select></label><label><input type="checkbox" id="conversation-review">项目独立审查</label><label>找回本会话原话<input id="conversation-query" placeholder="关键词或消息 ID"></label><button id="conversation-find" type="button">查找原文</button><div id="memory-matches"></div></details>
     <form id="composer" class="composer">
       <div id="selection-chips" class="selection-chips" hidden></div>
       <label class="sr-only" for="question">研究问题</label>
-      <textarea id="question" rows="1" placeholder="向 ReproProof 提问，或拖入你的资料" maxlength="1600" aria-describedby="composer-state" enterkeyhint="send"></textarea>
+      <textarea id="question" rows="1" placeholder="向 ReproProof 提问，或拖入你的资料" maxlength="16000" aria-describedby="composer-state" enterkeyhint="send"></textarea>
       <div class="composer-toolbar"><div class="composer-tools">
         <button id="sources-button" type="button" class="composer-icon" aria-label="添加附件与资料" title="添加附件与资料" aria-haspopup="menu" aria-controls="attachment-menu" aria-expanded="false"><svg class="icon"><use href="#i-plus"/></svg></button>
         <button id="tools-button" type="button" class="composer-tool" aria-haspopup="menu" aria-controls="tools-menu" aria-expanded="false"><svg class="icon"><use href="#i-sliders"/></svg><span>工具</span><span id="selected-tools-count" hidden></span></button>

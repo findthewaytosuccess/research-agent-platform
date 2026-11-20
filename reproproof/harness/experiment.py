@@ -151,7 +151,8 @@ def chart(work, metrics, x, y):
         fig.savefig(work / ("comparison." + suffix), dpi=130)
 
 
-def assess(predictions, rows, params, work):
+def assess(predictions, rows, params, work, primary='MAE'):
+    if primary not in ('RMSE','MAE'):raise ValueError('Unknown primary metric')
     values, start = split(rows, params)
     if not isinstance(predictions, list) or [
         p.get("index") for p in predictions
@@ -190,12 +191,12 @@ def assess(predictions, rows, params, work):
         )
     table(work, "predictions.csv", observed)
     table(work, "metrics.csv", metrics)
-    chart(work, metrics, "method", "MAE")
+    chart(work, metrics, "method", primary)
     return {
         "metrics": metrics,
         "test_rows": len(predictions),
         "history_rows": start,
-        "metric": "MAE",
+        "metric": primary,
         "direction": "lower",
         "first_test_time": observed[0]["time"],
         "verified": "independently scored every chronological forecast",

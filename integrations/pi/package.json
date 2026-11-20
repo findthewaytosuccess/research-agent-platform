@@ -1,0 +1,6 @@
+{
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "1.5.2",
+    "quickjs-wasi": "3.6.2"
+  }
+}

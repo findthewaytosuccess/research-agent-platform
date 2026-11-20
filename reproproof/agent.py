@@ -66,7 +66,7 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
               intent_provider="model", conversation=(), mcp_config=None, mcp_servers=(),
               paper_refs=(), collection="默认文库", reproduction_execute=True,
               idea_id=None, writing_formats=('latex','docx'), diagram_engine='svg',manuscript_run=None,
-              project_id=None, source_scope='auto', paired_spec=None,template_id=None,template_stage='default',submission_id='',plot_request=None):
+              project_id=None, source_scope='auto', paired_spec=None,template_id=None,template_stage='default',submission_id='',plot_request=None,research_state=None):
     if resume:
         dest = Path(resume).resolve()
         request_data = json.loads((dest / "request.json").read_text(encoding="utf-8"))
@@ -105,7 +105,7 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
         if paired_spec is None and prior.get("experiment_pending"):
             paired_spec = prior.get("paired_spec")
     from .planner import short_text
-    question = short_text(question, 1600, "question")
+    question = short_text(question, 16000, "question")
     selected_manuscript=None
     selected_idea=None
     if manuscript_run:
@@ -163,10 +163,10 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
         raise ValueError("reproduction_execute must be boolean")
     if intent_provider not in {"model", "jev", "auto", "offline"}:
         raise ValueError("unknown intent provider")
-    if not isinstance(conversation, (tuple, list)) or len(conversation) > 6:
-        raise ValueError("conversation supports at most six previous messages")
+    if not isinstance(conversation, (tuple, list)) or len(conversation) > 100:
+        raise ValueError("conversation context exceeds the supported record count")
     if any(not isinstance(m, dict) or set(m) != {"role", "content"} or m["role"] not in {"user", "assistant"}
-           or not isinstance(m["content"], str) for m in conversation) or sum(len(m["content"]) for m in conversation) > 12000:
+           or not isinstance(m["content"], str) for m in conversation) or len(json.dumps(conversation,ensure_ascii=False).encode()) > 64000:
         raise ValueError("invalid conversation context")
     if not isinstance(mcp_servers, (tuple, list)) or len(mcp_servers) > 4 or any(not isinstance(s, str) for s in mcp_servers):
         raise ValueError("select at most four MCP servers")
@@ -198,6 +198,7 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
                         "mcp_servers": list(mcp_servers), "paper_refs": list(paper_refs),
                         "collection": collection, "reproduction_execute": reproduction_execute,
                         'idea_id':idea_id,'writing_formats':list(writing_formats),'diagram_engine':diagram_engine,'manuscript_run':manuscript_run,'template_id':template_id,'template_stage':template_stage,'submission_id':submission_id}
+        if research_state:request_data["research_state"]=research_state
         save(dest / "request.json", request_data)
     trace = json.loads((dest / "graph-trace.json").read_text(encoding="utf-8")) if resume and (dest / "graph-trace.json").exists() else []
     started = time.perf_counter()
@@ -225,7 +226,9 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
         return wrapped
 
     def task_question(state):
-        return state.get("resolved_question") or question
+        derived=state.get("resolved_question")
+        if not research_state:return derived or question
+        return question+("\n指代说明："+derived if derived and derived!=question else "")+"\n本轮有效条件："+json.dumps(research_state["items"],ensure_ascii=False)
 
     def resolve_context(state):
         if provider == "offline":
@@ -245,7 +248,7 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
     def classify(state):
         from .intent import route_intent
         paper_drawing=bool(re.search(r'(?:统计图|实验数据.*(?:绘图|画图)|方法章节.*(?:架构图|方法图)|(?:plot|chart).*(?:csv|experiment)|method section.*diagram)',question,re.I))
-        intent = {'intent':'figure_design','query':question,'reason':'Paper-figure request','confidence':1.0} if plot_request is not None or paper_drawing else route_intent(task_question(state), provider, intent_provider)
+        intent = {'intent':'figure_design','query':question,'reason':'Paper-figure request','confidence':1.0} if plot_request is not None or paper_drawing else route_intent((state.get('resolved_question') or question)[:1600], provider, intent_provider)
         # Only explicit user requests can authorize a second (computational) task.
         current_compute=project_tasks.requests_compute(question)
         continuing=bool(prior.get("experiment_pending") and project_tasks.can_compute(question))

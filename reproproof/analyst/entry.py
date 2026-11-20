@@ -90,24 +90,34 @@ def get(handler, route):
             ]
             dataset = s.out / "benchmarks/scifact"
             return handler.send_content(200, dict(papers=refs, has_pilot=(dataset / "qrels.json").is_file()))
-        artifact = re.fullmatch(r"/api/deep/([a-f0-9]{32})/experiment/(step-\d{2,3})/(comparison\.pdf|comparison\.png|comparison\.svg|predictions\.csv|observations\.csv|metrics\.csv|predict\.py|observation\.json|protocol\.json|verification\.json)",route)
+        artifact = re.fullmatch(r"/api/deep/([a-f0-9]{32})/experiment/(step-\d{2,3})/(method-spec\.json|code-submission\.json|review-findings\.json|run-spec\.json|project\.zip|task-result\.json|comparison\.pdf|comparison\.png|comparison\.svg|predictions\.csv|observations\.csv|metrics\.csv|predict\.py|observation\.json|protocol\.json|verification\.json)",route)
         if artifact:
             sid,step,name=artifact.groups()
             state=service.get_research(s.out,sid)
+            from urllib.parse import parse_qs,urlsplit
+            rev=parse_qs(urlsplit(handler.path).query).get('revision',[None])[0]
+            if rev:
+                if not re.fullmatch('rev-[a-f0-9]{12}',rev):raise ValueError('Invalid revision')
+                state=service.load(service._root(s.out,sid)/rev/'research_summary.json')
             if not any(a.get("folder")==step and a.get("status")=="observed" for a in state.get("harness",{}).get("actions",[])):
                 raise ValueError("Unknown experiment step")
             base=Path(state["report"]).parent/"experiment"/step
             path=(base/"runtime"/name if name=="verification.json" else base/name).resolve(strict=True)
             if not path.is_relative_to(base.resolve()):raise ValueError("Invalid experiment artifact")
-            kinds={".pdf":"application/pdf",".png":"image/png",".svg":"image/svg+xml",".csv":"text/csv; charset=utf-8",".py":"text/plain; charset=utf-8",".json":"application/json; charset=utf-8"}
+            kinds={".zip":"application/zip",".pdf":"application/pdf",".png":"image/png",".svg":"image/svg+xml",".csv":"text/csv; charset=utf-8",".py":"text/plain; charset=utf-8",".json":"application/json; charset=utf-8"}
             return handler.send_content(200,path.read_bytes(),kinds[path.suffix])
         match = re.fullmatch(r"/api/deep/([a-f0-9]{32})/(state|export|figure)", route)
         if not match:
             raise ValueError("Unknown session URL")
         sid, what = match.groups()
         state = service.get_research(s.out, sid)
+        from urllib.parse import urlsplit,parse_qs
+        revision=parse_qs(urlsplit(handler.path).query).get("revision",[None])[0]
+        if revision is not None:
+            if not re.fullmatch("rev-[0-9a-f]{12}",revision):raise ValueError("Invalid revision")
+            state=service.load(service._root(s.out,sid)/revision/"research_summary.json")
         if what == "export":
-            return handler.send_content(200, service.export_research(s.out, sid), "application/zip")
+            return handler.send_content(200, service.export_research(s.out, sid, revision), "application/zip")
         if what == "figure":
             path = Path(state["pilot"]["figure"]).resolve()
             if not path.is_relative_to(service._root(s.out, sid)):
@@ -140,6 +150,7 @@ def post(handler, value):
         refs = value.get("material", [])
     else:
         req = dict(value["request"])
+        if "conversation_state" in req:raise ValueError("对话状态由绑定会话生成")
         if "pilot_dataset" in req:
             raise ValueError("界面只使用已登记实验数据")
         if req.get("mode") in {"research_and_pilot","harness"} and (s.out / "benchmarks/scifact/qrels.json").exists():
@@ -160,7 +171,7 @@ def post(handler, value):
         import time
 
         s.jobs[jid] = dict(
-            id=jid, status="queued", started=time.monotonic(), message="等待研究", session_id=sid
+            id=jid, status="queued", started=time.monotonic(), message="等待研究", session_id=sid, cancel_requested=False
         )
 
     def update(**data):
@@ -172,7 +183,11 @@ def post(handler, value):
             update(message=str(a["subquestion"]) + " · " + str(a["expected"]), progress=a)
 
         try:
-            update(status="running", message="分解研究问题与资料范围")
+            with s.lock:
+                if s.jobs[jid].get("cancel_requested"):
+                    s.jobs[jid].update(status="failed",message="已在启动前取消",finished=time.monotonic())
+                    return
+                s.jobs[jid].update(status="running",message="分解研究问题与资料范围")
             if continuing:
                 r = service.continue_research(
                     s.out,

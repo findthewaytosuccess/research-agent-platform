@@ -27,7 +27,7 @@ def resolve(ref, root, profile):
             raise ValueError("Library snapshot changed")
         return {
             k: row.get(k)
-            for k in ("id", "title", "doi", "arxiv_id", "year", "url", "public", "access_level", "provider")
+            for k in ("id", "title", "doi", "arxiv_id", "year", "url", "public", "access_level", "provider","version")
         } | {"text": text, "ref": ref}
     if profile != "local":
         raise ValueError("Local files require the local model profile")

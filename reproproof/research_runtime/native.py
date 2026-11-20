@@ -91,6 +91,9 @@ def execute(work, request):
     h = request["handler"]
     p = request["parameters"]
     refs = request["refs"]
+    if h == "numerical_project.v1":
+        from ..orchestration.pi_rpc import compute
+        return {"predictions":compute(parse((work/"code.json").read_bytes()),parse((work/"data.json").read_bytes()),work/"compute-usage.json")}
     if h == "forecast_score.v1":
         from ..harness.runtime import replay
         return {"metrics":replay((work/"table.csv").read_bytes(),parse((work/"protocol.json").read_bytes()),parse((work/"forecasts.json").read_bytes()))}

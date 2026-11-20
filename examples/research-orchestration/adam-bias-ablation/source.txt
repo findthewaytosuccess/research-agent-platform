@@ -1,0 +1,17 @@
+Primary source snapshot
+
+Diederik P. Kingma and Jimmy Ba. Adam: A Method for Stochastic Optimization. ICLR 2015. arXiv:1412.6980v9, 30 January 2017, PDF page 2, Algorithm 1.
+https://arxiv.org/pdf/1412.6980v9
+
+Two verbatim annotations in Algorithm 1:
+Compute bias-corrected first moment estimate
+Compute bias-corrected second raw moment estimate
+
+Mathematical transcription (ASCII notation):
+  m[t] = beta1 * m[t-1] + (1 - beta1) * g[t]
+  v[t] = beta2 * v[t-1] + (1 - beta2) * g[t]^2
+  m_hat = m[t] / (1 - beta1^t)
+  v_hat = v[t] / (1 - beta2^t)
+  theta[t] = theta[t-1] - alpha * m_hat / (sqrt(v_hat) + epsilon)
+
+Algorithm text and attribution belong to the paper's authors. The local implementation and example are independently written. See README.md for the package-specific objective, step size and ablation.

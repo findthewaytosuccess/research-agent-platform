@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import http.client
 import ipaddress
 import json
 import os
@@ -222,6 +223,10 @@ def local_chat_url(base):
 
 
 def live_client(provider, *, max_tokens=1200, thinking=None, timeout_seconds=35, audit_path=None, temperature=None):
+    from .conversation_meter import client
+    return client(_live_client,provider,dict(max_tokens=max_tokens,thinking=thinking,timeout_seconds=timeout_seconds,audit_path=audit_path,temperature=temperature))
+
+def _live_client(provider, *, max_tokens=1200, thinking=None, timeout_seconds=35, audit_path=None, temperature=None):
     if type(timeout_seconds) not in (int,float) or not 1<=timeout_seconds<=240:
         raise PlanError('model timeout must be in [1, 240] seconds')
     if type(max_tokens) is not int or not 128 <= max_tokens <= 8192:
@@ -271,9 +276,14 @@ def live_client(provider, *, max_tokens=1200, thinking=None, timeout_seconds=35,
                 with opener.open(req,timeout=timeout_seconds) as response:payload=response.read(MAX_RESPONSE_BYTES+1)
             except error.HTTPError as exc:
                 record['http_status']=exc.code
+                if exc.code in (400,413):
+                    detail=exc.read(8192).decode("utf8",errors="replace").lower()
+                    if exc.code==413 or any(t in detail for t in ("context_length_exceeded","maximum context length","context window")):
+                        raise ModelCallError("provider context limit reached","context_overflow") from None
                 raise ModelCallError(f'provider returned HTTP {exc.code}; no offline fallback ran',
                     'rate_limit' if exc.code==429 else 'authentication' if exc.code in (401,403) else 'provider_http') from None
-            except (error.URLError,OSError):raise ModelCallError('provider connection failed; no offline fallback ran','transport') from None
+            except (error.URLError, OSError, http.client.IncompleteRead):
+                raise ModelCallError('provider connection failed or returned a partial HTTP body','transport') from None
             if len(payload)>MAX_RESPONSE_BYTES:raise ModelCallError('provider response exceeded the byte limit','response_limit')
             try:
                 decoded=json.loads(payload);choice=decoded['choices'][0];content=choice['message']['content']

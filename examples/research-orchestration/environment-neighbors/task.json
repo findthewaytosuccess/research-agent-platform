@@ -1,0 +1,26 @@
+{
+  "name": "environment_neighbors",
+  "description": "Estimate a continuous response from nearby past observations in one feature dimension.",
+  "purpose": "Compare a single historical analog to averaging five historical analogs under time-ordered transfer using a measured covariate available at prediction time.",
+  "methods": {
+    "knn_1": "For each query feature x, find the fitting row with smallest |x_i-x|; break equal distances by earliest original training row. Return its observed response.",
+    "knn_5": "Sort fitting rows by (|x_i-x|,original training row index). Return the arithmetic mean of the responses of the first min(5, number of fitting rows) neighbors. Each row has equal weight; no feature scaling is required in one dimension."
+  },
+  "sources": [
+    {
+      "title": "Charles J. Stone, Consistent Nonparametric Regression, Annals of Statistics 5 (1977), abstract",
+      "url": "https://doi.org/10.1214/aos/1176343886",
+      "quote": "Consistent sequences of probability weight functions defined in terms of nearest neighbors are constructed."
+    }
+  ],
+  "seed": {
+    "main.js": "main.js"
+  },
+  "notes": [
+    "Supply chronologically ordered observations for temporal transfer. Select a feature known at forecast issue time. Build lagged features causally before registration if needed.",
+    "When x is increasing time alone, all future queries select the last one or five observed rows. An informative physical covariate gives a different transfer experiment."
+  ],
+  "simplifications": [
+    "Fixed k values and deterministic ties are package design choices. Stone's consistency theorem does not establish consistency for these fixed choices."
+  ]
+}

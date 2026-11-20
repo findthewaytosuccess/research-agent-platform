@@ -264,16 +264,21 @@ class WorkbenchServer(ThreadingHTTPServer):
         self.mcp_config = self.out / "mcp.servers.json"
         self.jobs, self.lock = {}, threading.Lock()
         self.paper_cancel={}
-        # A restart must not silently repeat a possibly side-effecting tool call.
-        for chat in self.chat_store.list():
-            for message in self.chat_store.get(chat["id"])["messages"]:
-                if message["role"] == "assistant" and message.get("status") in {"pending", "running"}:
-                    self.chat_store.set_message(message["id"], "服务已重启，上次研究未取得最终回复。已保存的证据仍保留，可重新发送请求。", status="failed", chat_id=chat["id"])
+        self.closing=threading.Event()
+        from .conversation import Conversation
+        self.conversation=Conversation(self)
+        with self.conversation.mem.db() as db:
+            pending=list(db.execute("""SELECT m.id,m.chat_id FROM messages m WHERE role='assistant'
+                AND json_extract(metadata_json,'$.status') IN ('pending','running')
+                AND NOT EXISTS(SELECT 1 FROM cm_turn t WHERE t.assistant_id=m.id)"""))
+        for message in pending:
+            self.chat_store.set_message(message["id"],"服务已重启，上次研究未取得最终回复。已保存的证据仍保留，可重新发送请求。",status="failed",chat_id=message["chat_id"])
         self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="research")
         super().__init__(("127.0.0.1", port), Handler)
 
     def server_close(self):
         super().server_close()
+        self.closing.set()
         self.executor.shutdown(wait=True)
 
     def mark_private_chat(self,chat_id):
@@ -359,7 +364,7 @@ class WorkbenchServer(ThreadingHTTPServer):
                                    embedding=arguments.get("embedding", "fastembed"),
                                    max_actions=arguments["max_actions"], max_experiments=arguments["max_experiments"],
                                    progress=update_progress, intent_provider=arguments.get("intent_provider", "model"),
-                                   conversation=arguments.get("conversation", []), project_id=arguments.get("chat_id"),
+                                   research_state=arguments.get("research_state"), conversation=arguments.get("conversation", []), project_id=arguments.get("chat_id"),
                                    source_scope=arguments.get("source_scope","auto"),paired_spec=arguments.get("paired_spec"),
                                    mcp_config=self.mcp_config, mcp_servers=arguments.get("mcp_servers", []),
                                    paper_refs=arguments.get("paper_refs",[]), collection=arguments.get("collection","默认文库"),
@@ -428,6 +433,11 @@ class WorkbenchServer(ThreadingHTTPServer):
             job["elapsed_seconds"] = (job.get("finished") or time.monotonic()) - job["started"]
             job.pop("started", None)
             job.pop("finished", None)
+        else:
+            with self.conversation.mem.db() as db:r=db.execute("SELECT id,chat,sid,status,progress FROM cm_task WHERE id=?",(job_id,)).fetchone()
+            if r:
+                status={"paused":"running","pause_requested":"running","cancel_requested":"running","partial":"completed","interrupted":"failed","cancelled":"failed"}.get(r["status"],r["status"])
+                return dict(id=r["id"],chat_id=r["chat"],session_id=r["sid"],status=status,task_status=r["status"],message=r["progress"])
         return job
 
 
@@ -461,6 +471,14 @@ class Handler(BaseHTTPRequestHandler):
         if not self.valid_host():
             return self.send_content(403, {"error": "仅允许本机工作台地址。"})
         route = urlsplit(self.path).path
+        if route.startswith("/api/conversations/"):
+            parts=route.strip("/").split("/")
+            if len(parts)!=4 or not re.fullmatch("[a-f0-9]{32}",parts[2]) or not self.server.chat_store.get(parts[2]):return self.send_content(404,{"error":"会话不存在"})
+            chat=parts[2];query=parse_qs(urlsplit(self.path).query)
+            if parts[3]=="state":return self.send_content(200,self.server.conversation.state(chat))
+            if parts[3]=="trace":return self.send_content(200,{"events":self.server.conversation.mem.events(chat,owner=query.get("run",[None])[0])})
+            if parts[3]=="recall":return self.send_content(200,{"matches":self.server.conversation.mem.recall(chat,query.get("q",[""])[0],mid=query.get("message",[None])[0],since=query.get("since",[None])[0],until=query.get("until",[None])[0],task=query.get("task",[None])[0])})
+            return self.send_content(404,{"error":"未知会话端点"})
         if route == "/research-capabilities":
             return self.send_content(200,(Path(__file__).parent/"static/capabilities.html").read_text(encoding="utf8"),"text/html; charset=utf-8")
         if route == "/api/research-capabilities":
@@ -604,9 +622,18 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/api/research-capabilities":
             from .harness.manage import manage
             try:
+                if isinstance(value,dict) and value.get("op")=="pause":
+                    with self.server.lock:
+                        for job in self.server.jobs.values():
+                            if job.get("session_id")==value.get("session") and job.get("status")=="queued":
+                                job.update(cancel_requested=True,message="等待取消")
+                                return self.send_content(200,{"status":"cancel_requested"})
                 return self.send_content(200,manage(self.server.out,value))
             except (ValueError,OSError,TypeError,KeyError,subprocess.TimeoutExpired) as exc:
                 return self.send_content(400,{"error":str(exc)[:300]})
+        if route=="/api/conversation-study":
+            from .conversation_binding import submit
+            return self.send_content(202,submit(self.server.conversation,value))
         if route == "/api/deep/jobs":
             from .analyst.entry import post
             return post(self,value)
@@ -805,17 +832,21 @@ class Handler(BaseHTTPRequestHandler):
         supported = {"/api/uploads","/api/jobs", "/api/chats", "/api/mcp/config", "/api/mcp/demo", "/api/mcp/inspect", "/api/mcp/call", "/api/mcp/resource", "/api/mcp/prompt", "/api/library/update", "/api/library/export", "/api/library/attach-pdf", "/api/library/save-research", "/api/reproduction/continue",
                      '/api/ideas/create','/api/ideas/update','/api/writing/jobs','/api/formatting/jobs','/api/figures/plot','/api/figures/diagram','/api/figures/jobs','/api/figures/cancel'}
         supported.update({"/api/deep/jobs","/api/research-capabilities"})
+        supported.update({"/api/turns","/api/conversation-study"})
         if route not in supported:
             return self.send_content(404, {"error": "页面不存在。"})
         try:
             value = json.loads(request_body.decode("utf-8"))
-            if route != "/api/jobs":
+            if route not in ("/api/jobs","/api/turns"):
                 return self.management_post(route, value)
             required = {"question", "sources", "cases", "max_actions", "max_experiments"}
             optional = {'plot_request',"upload_ids","source_scope","paired_spec","mode", "provider", "network", "embedding", "paper_limit", "intent_provider", "chat_id", "mcp_servers", "paper_refs", "collection", "reproduction_execute",'idea_id','manuscript_run','template_id','template_stage','submission_id'}
+            if route=="/api/turns":
+                optional.update({"request_id","dataset","project_review","command","target","edit"})
+                if not isinstance(value,dict) or not re.fullmatch("[0-9a-f]{32}",str(value.get("request_id",""))) or not re.fullmatch("[0-9a-f]{32}",str(value.get("chat_id",""))):return self.send_content(400,{"error":"无效的会话或回合标识"})
             if not isinstance(value, dict) or not required <= set(value) or set(value) - required - optional:
                 raise ValueError("请求参数不完整或包含未支持字段。")
-            if not isinstance(value["question"], str) or not 1 <= len(value["question"].strip()) <= 1600:
+            if not isinstance(value["question"], str) or not 1 <= len(value["question"].strip()) <= (16000 if route=="/api/turns" else 1600):
                 raise ValueError("请输入 1–1600 字符的科研问题。")
             for key, maximum in [("sources", 12), ("cases", 5)]:
                 names = value[key]
@@ -849,7 +880,7 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(refs,list) or len(refs)>4 or any(not isinstance(r,str) or not 1<=len(r)<=1000 for r in refs):
                 raise ValueError("论文标识无效。")
             # Browser requests use public identifiers or records already in this local library.
-            import re
+
             if any(not (r.startswith(("arxiv:","doi:","library:","https://arxiv.org/","https://doi.org/")) or re.fullmatch(r"(?:\d{4}\.\d{4,5}(?:v\d+)?|10\.\d{4,9}/[-A-Za-z0-9._;()/:+]+)",r)) for r in refs):
                 raise ValueError("网页请使用公开论文标识或已入库记录；本地路径由CLI显式提供。")
             from .paper_input import extract_references
@@ -875,7 +906,7 @@ class Handler(BaseHTTPRequestHandler):
                 if any(n not in known for n in mcp_servers):
                     raise ValueError("请选择已配置且启用的MCP服务器。")
             chat_id = value.get("chat_id")
-            if chat_id and not self.server.chat_store.get(chat_id):
+            if chat_id and not self.server.chat_store.exists(chat_id):
                 raise ValueError("会话不存在。")
             uploads=self.server.uploads.resolve(chat_id,value.get("upload_ids",[]))
             if len(value["sources"])+len(uploads)>12:raise ValueError("每轮最多选择 12 份材料。")
@@ -904,6 +935,16 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(value['plot_request'],dict) or not chat_id:raise ValueError('请在本会话提交绘图规格。')
                 from .paper_figures.web_api import scoped_request
                 value['plot_request']=scoped_request(self.server,value['plot_request'],chat_id,value.get('upload_ids',[]))
+            if route=="/api/turns":
+                private=library_private or uploads or value.get("provider")=="local" or selected_idea and not selected_idea["allow_remote"] or selected_manuscript and selected_manuscript.get("private_input",True)
+                if value.get("dataset"):
+                    from .harness.catalog import Catalog
+                    meta=Catalog(self.server.out).datasets().get(value["dataset"])
+                    if not meta:raise ValueError("未登记此实验表")
+                    private=private or not meta["public"]
+                if private:self.server.mark_private_chat(chat_id)
+                result=self.server.conversation.turn(value)
+                return self.send_content(200,result)
             with self.server.lock:
                 active = sum(j["status"] in {"queued", "running"} for j in self.server.jobs.values())
                 if active >= 2 or len(self.server.jobs) >= 100:

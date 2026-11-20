@@ -139,8 +139,9 @@ class Catalog:
                     size += p.stat().st_size
                     if size > MAX_BYTES or len(rel.parts) > 8:
                         raise ValueError("Package exceeds limit")
-                    if p.suffix.lower() not in {
+                    if not p.name.lower().startswith(("license","notice","copying")) and p.suffix.lower() not in {
                         ".py",
+                        ".js",
                         ".md",
                         ".json",
                         ".txt",
@@ -196,7 +197,8 @@ class Catalog:
                         requires=meta.get("metadata", {}).get("requires", []),
                     )
                 )
-            spec = dict(manifest=m, tools=tools, skills=skills)
+            from ..orchestration.tasks import declarations
+            spec = dict(manifest=m, tools=tools, skills=skills, research_tasks=declarations(stage,m))
             with self.db() as db:
                 db.execute("BEGIN IMMEDIATE")
                 immutable = self.base / digest
@@ -275,6 +277,9 @@ class Catalog:
         for pkg in self.packages():
             if not pkg["enabled"]:
                 continue
+            for task in pkg.get("research_tasks",[]):
+                from ..orchestration.tasks import capability
+                result[pkg["id"]+"."+task["name"]]=capability(task,pkg["digest"],self.base/pkg["digest"])
             for tool in pkg["tools"]:
                 result[pkg["id"] + "." + tool["name"]] = dict(
                     **tool,

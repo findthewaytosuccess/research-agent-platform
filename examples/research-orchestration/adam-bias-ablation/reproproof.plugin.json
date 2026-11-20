@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "adam-bias-ablation",
+  "name": "Adam bias correction ablation",
+  "version": "1.0.0",
+  "description": "Fit the same standardized univariate model with two finite-step first-order optimizers.",
+  "research_tasks": [
+    "task.json"
+  ]
+}

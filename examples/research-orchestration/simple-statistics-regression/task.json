@@ -1,0 +1,27 @@
+{
+  "name": "repo_line_fit",
+  "description": "Adapt the pinned Simple Statistics 7.8.9 least-squares solver to a univariate prediction task.",
+  "purpose": "Measure how constraining the intercept to zero changes univariate prediction under the same training block.",
+  "methods": {
+    "ols_intercept": "Use the bundled simple-statistics 7.8.9 linearRegression (least squares with intercept). Subtract the first training feature from every training and query feature before calling it. If all training features are equal, predict the training response mean for every query. Otherwise predict m*(x-first_x)+b using the returned m,b.",
+    "ols_origin": "Use the same original units and rows. Fit y=a*x with a=sum(x_i*y_i)/sum(x_i^2), predicting a*x. To compute it, scale all features by the maximum absolute training feature and work in those units. If every training feature is zero set a=0. Keep the intercept exactly zero."
+  },
+  "sources": [
+    {
+      "title": "Tom MacWright and contributors, simple-statistics 7.8.9, src/linear_regression.js",
+      "url": "https://raw.githubusercontent.com/simple-statistics/simple-statistics/91a309a32e5cd132fdfce4062df32f1ba60b6a2a/src/linear_regression.js",
+      "quote": "linearRegression([[0, 0], [1, 1]]); // => { m: 1, b: 0 }"
+    }
+  ],
+  "seed": {
+    "main.js": "main.js",
+    "linear_regression.js": "linear_regression.js"
+  },
+  "notes": [
+    "Use a physically meaningful zero feature value when interpreting the through-origin constraint.",
+    "Origin-constrained fit and constant-feature handling are package choices. Upstream supplies the intercept solver."
+  ],
+  "simplifications": [
+    "One feature, equal row weights and ordinary squared loss."
+  ]
+}

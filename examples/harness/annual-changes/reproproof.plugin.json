@@ -1,0 +1,1 @@
+{"schema_version":1,"id":"hydrology.change","name":"Annual absolute changes","version":"1.0.0","description":"Measure the magnitude of changes between consecutive annual observations.","entry_point":"plugin:register","skills":["method"],"requires_capabilities":["artifacts.read","artifacts.write"]}

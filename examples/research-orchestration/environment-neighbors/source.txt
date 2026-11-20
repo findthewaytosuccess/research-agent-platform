@@ -1,0 +1,13 @@
+Primary source snapshot
+
+Charles J. Stone. Consistent Nonparametric Regression. Annals of Statistics, volume 5, number 4, pages 595–620, 1977. Abstract. DOI 10.1214/aos/1176343886.
+https://doi.org/10.1214/aos/1176343886
+
+Consistent sequences of probability weight functions defined in terms of nearest neighbors are constructed.
+
+Additional algorithm reference from the scikit-learn authors, User Guide, Nearest Neighbors Regression, section 1.6.3.
+https://scikit-learn.org/stable/modules/neighbors.html#nearest-neighbors-regression
+
+The label assigned to a query point is computed based on the mean of the labels of its nearest neighbors.
+
+The package uses its own one-dimensional implementation. Neighborhood sizes and the chronological design are choices made for this transfer experiment.

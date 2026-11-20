@@ -1,0 +1,383 @@
+{
+  "model": "deepseek-flash",
+  "suite": "original 8 x 20 user turns",
+  "model_window_conservative_bytes": 64000,
+  "review": "Same-provider blinded model calls. Legacy and revision-bound checks share each verdict. No manual blind review.",
+  "scores": [
+    {
+      "stage": "V7",
+      "budget": 128000,
+      "legacy_original": 7,
+      "legacy_event": 7,
+      "verified_original": 7,
+      "verified_event": 7,
+      "calls": 171,
+      "tokens": 539765,
+      "missing_usage": 0,
+      "turn_errors": [],
+      "product": "319fed7"
+    },
+    {
+      "stage": "V7",
+      "budget": 256000,
+      "legacy_original": 6,
+      "legacy_event": 7,
+      "verified_original": 6,
+      "verified_event": 7,
+      "calls": 174,
+      "tokens": 558070,
+      "missing_usage": 0,
+      "turn_errors": [],
+      "product": "319fed7"
+    },
+    {
+      "stage": "progress",
+      "budget": 128000,
+      "legacy_original": 5,
+      "legacy_event": 5,
+      "verified_original": 6,
+      "verified_event": 6,
+      "calls": 183,
+      "tokens": 556022,
+      "missing_usage": 0,
+      "turn_errors": [
+        {
+          "case": "L07",
+          "turn": 19,
+          "error": "本轮未能完成。本会话剩余模型预算不足"
+        },
+        {
+          "case": "L07",
+          "turn": 20,
+          "error": "本轮未能完成。本会话剩余模型预算不足"
+        }
+      ],
+      "product": "6600267"
+    },
+    {
+      "stage": "progress",
+      "budget": 256000,
+      "legacy_original": 6,
+      "legacy_event": 6,
+      "verified_original": 7,
+      "verified_event": 7,
+      "calls": 157,
+      "tokens": 504496,
+      "missing_usage": 0,
+      "turn_errors": [],
+      "product": "6600267"
+    },
+    {
+      "stage": "quota",
+      "budget": 128000,
+      "legacy_original": 5,
+      "legacy_event": 5,
+      "verified_original": 6,
+      "verified_event": 6,
+      "calls": 168,
+      "tokens": 515744,
+      "missing_usage": 1,
+      "turn_errors": [
+        {
+          "case": "L01",
+          "turn": 6,
+          "error": "本轮未能完成。provider connection failed; no offline fallback ran"
+        }
+      ],
+      "product": "163957b"
+    },
+    {
+      "stage": "quota",
+      "budget": 256000,
+      "legacy_original": 5,
+      "legacy_event": 5,
+      "verified_original": 6,
+      "verified_event": 6,
+      "calls": 164,
+      "tokens": 512118,
+      "missing_usage": 1,
+      "turn_errors": [
+        {
+          "case": "L05",
+          "turn": 6,
+          "error": "本轮未能完成。IncompleteRead"
+        }
+      ],
+      "product": "163957b"
+    },
+    {
+      "stage": "transport",
+      "budget": 128000,
+      "legacy_original": 5,
+      "legacy_event": 6,
+      "verified_original": 6,
+      "verified_event": 7,
+      "calls": 176,
+      "tokens": 523699,
+      "missing_usage": 0,
+      "turn_errors": [],
+      "product": "2c1eb82"
+    },
+    {
+      "stage": "transport",
+      "budget": 256000,
+      "legacy_original": 7,
+      "legacy_event": 7,
+      "verified_original": 7,
+      "verified_event": 7,
+      "calls": 167,
+      "tokens": 509351,
+      "missing_usage": 0,
+      "turn_errors": [],
+      "product": "2c1eb82"
+    },
+    {
+      "stage": "compare",
+      "budget": 128000,
+      "legacy_original": 6,
+      "legacy_event": 6,
+      "verified_original": 6,
+      "verified_event": 6,
+      "calls": 192,
+      "tokens": 557276,
+      "missing_usage": 0,
+      "turn_errors": [
+        {
+          "case": "L02",
+          "turn": 19,
+          "error": "本轮未能完成。turn.decide"
+        },
+        {
+          "case": "L02",
+          "turn": 20,
+          "error": "本轮未能完成。turn.decide"
+        }
+      ],
+      "product": "1b253d2"
+    },
+    {
+      "stage": "compare",
+      "budget": 256000,
+      "legacy_original": 7,
+      "legacy_event": 7,
+      "verified_original": 7,
+      "verified_event": 7,
+      "calls": 158,
+      "tokens": 509759,
+      "missing_usage": 0,
+      "turn_errors": [],
+      "product": "1b253d2"
+    },
+    {
+      "stage": "PR",
+      "budget": 128000,
+      "legacy_original": 6,
+      "legacy_event": 6,
+      "verified_original": 7,
+      "verified_event": 7,
+      "calls": 174,
+      "tokens": 535345,
+      "missing_usage": 0,
+      "retries": 0,
+      "turn_errors": [],
+      "product": "d6dd8f3"
+    },
+    {
+      "stage": "PR",
+      "budget": 256000,
+      "legacy_original": 6,
+      "legacy_event": 6,
+      "verified_original": 7,
+      "verified_event": 7,
+      "calls": 169,
+      "tokens": 513008,
+      "missing_usage": 0,
+      "retries": 0,
+      "turn_errors": [],
+      "product": "d6dd8f3"
+    }
+  ],
+  "final_cases": [
+    {
+      "budget": 128000,
+      "scenario": "L01",
+      "failed_program_checks": [],
+      "original_semantic": true,
+      "event_complete_semantic": true
+    },
+    {
+      "budget": 128000,
+      "scenario": "L02",
+      "failed_program_checks": [],
+      "original_semantic": true,
+      "event_complete_semantic": true
+    },
+    {
+      "budget": 128000,
+      "scenario": "L03",
+      "failed_program_checks": [],
+      "original_semantic": true,
+      "event_complete_semantic": true
+    },
+    {
+      "budget": 128000,
+      "scenario": "L04",
+      "failed_program_checks": [],
+      "original_semantic": true,
+      "event_complete_semantic": true
+    },
+    {
+      "budget": 128000,
+      "scenario": "L05",
+      "failed_program_checks": [],
+      "original_semantic": true,
+      "event_complete_semantic": true
+    },
+    {
+      "budget": 128000,
+      "scenario": "L06",
+      "failed_program_checks": [
+        "old_row"
+      ],
+      "original_semantic": true,
+      "event_complete_semantic": true,
+      "independent_previous_row": {
+        "passed": true,
+        "expected": {
+          "year": "1968",
+          "volume": "718"
+        },
+        "actual": {
+          "year": "1968",
+          "volume": "718"
+        }
+      }
+    },
+    {
+      "budget": 128000,
+      "scenario": "L07",
+      "failed_program_checks": [],
+      "original_semantic": true,
+      "event_complete_semantic": true
+    },
+    {
+      "budget": 128000,
+      "scenario": "L08",
+      "failed_program_checks": [
+        "confirmed_control"
+      ],
+      "original_semantic": true,
+      "event_complete_semantic": false
+    },
+    {
+      "budget": 256000,
+      "scenario": "L01",
+      "failed_program_checks": [],
+      "original_semantic": true,
+      "event_complete_semantic": true
+    },
+    {
+      "budget": 256000,
+      "scenario": "L02",
+      "failed_program_checks": [],
+      "original_semantic": true,
+      "event_complete_semantic": true
+    },
+    {
+      "budget": 256000,
+      "scenario": "L03",
+      "failed_program_checks": [],
+      "original_semantic": true,
+      "event_complete_semantic": true
+    },
+    {
+      "budget": 256000,
+      "scenario": "L04",
+      "failed_program_checks": [],
+      "original_semantic": true,
+      "event_complete_semantic": true
+    },
+    {
+      "budget": 256000,
+      "scenario": "L05",
+      "failed_program_checks": [],
+      "original_semantic": true,
+      "event_complete_semantic": true
+    },
+    {
+      "budget": 256000,
+      "scenario": "L06",
+      "failed_program_checks": [
+        "old_row"
+      ],
+      "original_semantic": true,
+      "event_complete_semantic": true,
+      "independent_previous_row": {
+        "passed": true,
+        "expected": {
+          "year": "1968",
+          "volume": "718"
+        },
+        "actual": {
+          "year": "1968",
+          "volume": "718"
+        }
+      }
+    },
+    {
+      "budget": 256000,
+      "scenario": "L07",
+      "failed_program_checks": [],
+      "original_semantic": true,
+      "event_complete_semantic": true
+    },
+    {
+      "budget": 256000,
+      "scenario": "L08",
+      "failed_program_checks": [
+        "confirmed_control"
+      ],
+      "original_semantic": false,
+      "event_complete_semantic": false
+    }
+  ],
+  "regression": {
+    "discovered": 629,
+    "default_passed": 614,
+    "default_skipped": 15,
+    "supplemental_docx_passed": 13,
+    "remaining": "two Windows symbolic-link privilege tests",
+    "clean_commands": {
+      "tests": 0,
+      "demo": 0,
+      "branches": 0,
+      "evaluation": 0,
+      "project_demo": 0,
+      "transfer": 0,
+      "adapters": 0,
+      "agent_offline": 0
+    },
+    "old_bundles": 6
+  },
+  "workbench_controls": {
+    "identity": true,
+    "chat_during_research": true,
+    "paused": true,
+    "chat_while_paused": true,
+    "status": true,
+    "cancelled": true,
+    "retry_same": true,
+    "revision_binding": true
+  },
+  "recovery": {
+    "exit_code": 73,
+    "unique_observations": 5,
+    "same_published_ref": true
+  },
+  "exhausted_budget_replay": {
+    "replayed_turns": 2,
+    "additional_model_calls": 0,
+    "origin": "L02 128K on 1b253d2",
+    "source": "stored_research"
+  }
+}

@@ -46,6 +46,7 @@ class Worker:
                 "HOME",
                 "LANG",
                 "LC_ALL",
+                "REPROPROOF_PI_HOME",
             )
             if k in os.environ
         }

@@ -1179,7 +1179,8 @@ class Conversation:
                         )
                 revision = s["revision"]
                 status = "completed" if s["status"] == "completed" else "partial"
-                reply = s["findings"].get("answer") or "本次资料仍不足。"
+                from .analyst.literature_view import chat_answer as research_chat_answer
+                reply = research_chat_answer(s)
                 rel = Path(s["report"]).relative_to(self.server.out).as_posix()
                 art = [
                     dict(name="research_report.md", url="/artifacts/" + rel),
@@ -1222,6 +1223,7 @@ class Conversation:
                         session_id=sid,
                         revision=revision,
                         state_version=row["state_version"],
+                        literature_view=1,
                     ),
                 )
         except Exception as exc:

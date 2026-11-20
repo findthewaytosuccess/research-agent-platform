@@ -215,3 +215,7 @@ body.tool-page{height:auto;min-height:100dvh;overflow:auto;background:#fff;color
 #chat-manage .button-row{justify-content:flex-end;margin:16px 0 0}
 #chat-project-back{max-width:25vw;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 @media(max-width:760px){.project-page-inner{margin-top:24px}.project-chat-row{gap:4px}#chat-project-back{font-size:11px;max-width:32vw}.history-row .chat-more{width:36px}}
+
+.assistant-avatar::before{content:'R';user-select:none}
+.assistant-content h3 a{color:inherit;text-decoration:underline;text-decoration-color:#aaa;text-underline-offset:3px}
+.assistant-content h3 a:hover{text-decoration-color:currentColor}

@@ -347,9 +347,16 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                         for c in s["papers"].values()
                         for v in c["facts"].values()
                     ]
+                    from ..analyst.literature_view import is_collection
+                    presentation = (
+                        " For a literature collection, give a short synthesis and coverage gaps in separate paragraphs. "
+                        "The host renders each paper with its recorded link and access level; do not repeat the bibliography "
+                        "or print internal evidence IDs in the synthesis."
+                        if is_collection(req) and not s.get("pilot") else ""
+                    )
                     audit = meter.call(
                         "verify_conclusion",
-                        'Independently check whether the actual observations or source quotations answer ALL parts of the goal. For questions about what papers did, judge the reported methods against their source passages. Project constraints govern new experiments; use them to grade a paper only when the question asks for that comparison. Discard distractor papers; check numerical value, method variant, order, denominator and forecast metric direction. Do not treat plans as execution. If unsupported set complete false and name the missing evidence. Return {"complete":boolean,"answer":"concise answer in the language of the goal; values in requested order first, attach source IDs where available","gap":"concrete missing element"}. Never claim verification beyond the receipts.',
+                        'Independently check whether the actual observations or source quotations answer ALL parts of the goal. For questions about what papers did, judge the reported methods against their source passages. Project constraints govern new experiments; use them to grade a paper only when the question asks for that comparison. Discard distractor papers; check numerical value, method variant, order, denominator and forecast metric direction. Do not treat plans as execution. If unsupported set complete false and name the missing evidence. Return {"complete":boolean,"answer":"concise answer in the language of the goal; values in requested order first, attach source IDs where available","gap":"concrete missing element"}. Never claim verification beyond the receipts.' + presentation,
                         dict(
                             goal=instruction or goal,
                             active_requirements=[v["body"] for v in snapshot.get("items",[]) if v["kind"] in ("constraint","decision")],

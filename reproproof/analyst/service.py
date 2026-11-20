@@ -208,11 +208,18 @@ def _render(state):
             return {k: prose(x) for k, x in v.items()}
         return v
 
+    from .literature_view import collection_answer, is_collection
+    answer = state["findings"].get("answer", "资料不足。")
+    if state.get("papers") and is_collection(state["request"]) and not state.get("pilot"):
+        rendered_answer = collection_answer(answer, state["papers"], prose=prose,
+                                           escape_html=lambda text: escape(text, quote=False))
+    else:
+        rendered_answer = prose(answer)
     state = prose(state)
     lines = [
         "# " + state["request"]["question"],
         "",
-        state["findings"].get("answer", "资料不足。"),
+        rendered_answer,
         "",
         "## 方法与适用条件",
         "",

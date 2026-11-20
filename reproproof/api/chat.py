@@ -32,7 +32,11 @@ def uploads(server: Workspace, chat_id: str = ""):
 @router.get("/api/chats/{chat_id}")
 def chat(server: Workspace, chat_id: str):
     try:
+        from ..analyst.literature_view import present_history
+
         chat = server.chat_store.get(chat_id)
+        if chat:
+            present_history(server, chat)
         for message in (chat or {}).get("messages", []):
             if message.get("role") == "assistant" and message.get("result"):
                 manuscript = server.manuscript_for_message(message)

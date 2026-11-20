@@ -52,18 +52,20 @@ function safeLink(raw) {
 
 // Source text is untrusted: render a small Markdown subset through DOM nodes.
 function inline(parent, text) {
-  const pattern = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\([^\s)]+\))/g;
+  const pattern = /(\\[\\\[\]*`]|`[^`\n]+`|\*\*[^*\n]+\*\*|\[(?:\\.|[^\]\\\n])+\]\([^\s)]+\))/g;
   let last = 0;
   for (const match of text.matchAll(pattern)) {
     parent.append(document.createTextNode(text.slice(last, match.index)));
     const part = match[0];
-    if (part.startsWith('`')) parent.append(el('code', '', part.slice(1, -1)));
+    if (part.startsWith('\\')) parent.append(document.createTextNode(part.slice(1)));
+    else if (part.startsWith('`')) parent.append(el('code', '', part.slice(1, -1)));
     else if (part.startsWith('**')) parent.append(el('strong', '', part.slice(2, -2)));
     else {
-      const split = part.indexOf('](');
+      const split = part.lastIndexOf('](');
+      const label = part.slice(1,split).replace(/\\([\\\[\]*`])/g, '$1');
       const href = safeLink(part.slice(split + 2, -1));
-      if (href) { const a = el('a', '', part.slice(1, split)); a.href = href; a.target = '_blank'; a.rel = 'noopener noreferrer'; parent.append(a); }
-      else parent.append(document.createTextNode(part.slice(1, split)));
+      if (href) { const a = el('a', '', label); a.href = href; a.target = '_blank'; a.rel = 'noopener noreferrer'; parent.append(a); }
+      else parent.append(document.createTextNode(label));
     }
     last = match.index + part.length;
   }
@@ -261,7 +263,9 @@ function renderMessage(message) {
   const article = el('article', 'message ' + (message.role === 'user' ? 'user' : 'assistant'));
   article.dataset.messageId = message.id || message.job_id || '';
   if (message.role === 'user') { article.append(el('div', 'user-bubble', message.content || '')); return article; }
-  const heading = el('div', 'assistant-heading'); heading.append(el('span', 'assistant-avatar', 'R'), el('span', '', 'ReproProof')); article.append(heading);
+  const heading = el('div', 'assistant-heading');
+  const avatar = el('span', 'assistant-avatar'); avatar.setAttribute('aria-hidden', 'true');
+  heading.append(avatar, el('span', '', 'ReproProof')); article.append(heading);
   const content = el('div', 'assistant-content'); article.append(content);
   if (message.streaming) {
     content.classList.add('live-reply');

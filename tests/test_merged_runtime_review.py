@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 from urllib.request import ProxyHandler, Request, build_opener
@@ -108,6 +109,115 @@ class ReviewTests(unittest.TestCase):
         self.assertIn("正在核验", paused["reply"])
         self.assertEqual(c.mem.tasks(chat)[0]["status"], "pause_requested")
         self.assertEqual(c.mem.tasks(chat)[0]["state_version"], 1)
+
+    def running_research(self):
+        server, chat, post = self.http()
+        first = post("仅使用CPU，主指标使用RMSE", edit=[
+            dict(op="add", kind="constraint", quote="仅使用CPU"),
+            dict(op="add", kind="decision", quote="主指标使用RMSE"),
+        ])
+        self.assertEqual(first["state_version"], 1)
+        started, release = threading.Event(), threading.Event()
+
+        def study(request, base, session_id, progress, meter):
+            started.set()
+            while not release.wait(0.02):
+                meter.boundary()
+            return dict(revision="rev-000000000001", status="completed",
+                        findings={"answer": "完成"}, report=str(Path(base) / "report.md"))
+
+        mock = patch("reproproof.analyst.service.start_research", side_effect=study)
+        mock.start()
+        self.addCleanup(mock.stop)
+        job = server.conversation.turn(dict(chat_id=chat, request_id=uuid.uuid4().hex,
+            question="开始研究", provider="local",
+            _explicit_study={"mode":"harness", "materials":[], "corpus_mode":"provided"}))["job_id"]
+
+        def stop():
+            post("取消", command="cancel", target=job)
+            release.set()
+            self.wait_task(server.conversation, chat, {"cancelled", "completed"})
+        self.addCleanup(stop)
+        self.assertTrue(started.wait(5))
+        return server.conversation, chat, post, first
+
+    def wait_task(self, conversation, chat, statuses):
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            task = conversation.mem.tasks(chat)[0]
+            if task["status"] in statuses:
+                return task
+            time.sleep(0.02)
+        self.fail(f"Expected task state in {statuses}, got {task}")
+
+    def test_constraints_then_edit_http(self):
+        c, chat, post, _ = self.running_research()
+        q = "请列出当前有效的约束，再把主指标改为 MAE。"
+        rid = uuid.uuid4().hex
+        result = post(q, request_id=rid, provider="offline")
+        self.assertEqual(c.mem.state(chat)["version"], 2, result)
+        self.assertEqual({v["body"] for v in c.mem.state(chat)["items"]}, {"仅使用CPU", "把主指标改为 MAE"})
+        self.assertEqual({v["body"] for v in c.mem.state(chat, 1)["items"]}, {"仅使用CPU", "主指标使用RMSE"})
+        for text in ("仅使用CPU", "RMSE", "MAE"):
+            self.assertIn(text, result["reply"])
+        self.assertEqual(result, post(q, request_id=rid, provider="offline"))
+        self.assertEqual(c.mem.state(chat)["version"], 2)
+        task = self.wait_task(c, chat, {"running"})
+        self.assertEqual(task["state_version"], 1)
+
+    def test_status_constraints_pause_http(self):
+        c, chat, post, _ = self.running_research()
+        q = "先查当前进度，列出当前有效约束，最后暂停这个任务。"
+        rid = uuid.uuid4().hex
+        result = post(q, request_id=rid, provider="offline")
+        self.assertEqual(result.get("task_status"), "pause_requested", result)
+        self.assertEqual(self.wait_task(c, chat, {"paused"})["state_version"], 1)
+        self.assertIn("正在执行", result["reply"])
+        self.assertIn("仅使用CPU", result["reply"])
+        self.assertIn("RMSE", result["reply"])
+        self.assertIn("暂停", result["reply"])
+        self.assertEqual(result, post(q, request_id=rid, provider="offline"))
+        self.assertEqual(c.mem.state(chat)["version"], 1)
+        self.assertEqual({v["body"] for v in c.mem.state(chat)["items"]}, {"仅使用CPU", "主指标使用RMSE"})
+
+    def test_unresolved_lookup_reports_pending_action(self):
+        c, chat, post, _ = self.running_research()
+        result = post("查阅上一版第1步观察，再取消这个任务。", provider="offline")
+        self.assertEqual(result["action"], "clarify")
+        self.assertIn("取消这个任务", result["pending_request"])
+        self.assertIn(result["pending_request"], result["reply"])
+        self.assertEqual(self.wait_task(c, chat, {"running"})["state_version"], 1)
+
+    def test_recall_then_edit_http(self):
+        c, chat, post, first = self.running_research()
+        result = post("查回最初记录仅使用CPU时的原话，然后把主指标改为MAE。", provider="offline")
+        self.assertIn(first["user_id"], result["reply"])
+        self.assertEqual(c.mem.state(chat)["version"], 2, result)
+
+    def test_previous_observation_then_edit_http(self):
+        server, chat, post = self.http()
+        source = self.root / "observations.csv"
+        source.write_text("x,y\n1,2\n3,4\n", encoding="utf8")
+        dataset = Catalog(self.root).dataset(source)
+        post("主指标使用RMSE", edit=[dict(op="add", kind="decision", quote="主指标使用RMSE")])
+        for question in ("读取最初一行", "继续原研究，读取最后一行并生成新版本"):
+            job = post(question, dataset=dataset)
+            self.assertIn("job_id", job, job)
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                task = next(row for row in server.conversation.mem.tasks(chat) if row["id"] == job["job_id"])
+                if task["status"] == "completed":
+                    break
+                time.sleep(.02)
+            self.assertEqual(task["status"], "completed")
+        before = server.conversation.mem.tasks(chat)
+        result = post("查阅上一版第1步观察，不要重新运行，然后把主指标改为MAE。", provider="offline")
+        self.assertIn(before[0]["revision"], result["reply"])
+        self.assertEqual(server.conversation.mem.state(chat)["version"], 2, result)
+        self.assertEqual(server.conversation.mem.tasks(chat), before)
+        evidence = result["query_results"][0]["result"]["evidence"]
+        self.assertEqual(evidence["value"]["selected"], [{"x":"1","y":"2"}])
+        self.assertIn(evidence["artifact_ref"], result["reply"])
 
     def long_input(self, history, window):
         server, chat, post = self.http()

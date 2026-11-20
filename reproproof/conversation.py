@@ -245,10 +245,14 @@ class Conversation:
             self.slots.release()
 
     def finish(self, t, kind, reply, extra):
-        if "progress_check" in t:
-            message, progress = t["progress_check"]
-            reply = message + "\n" + reply
-            extra = {**extra, "progress_check": progress}
+        queries = t.get("query_results", [])
+        if queries:
+            reply = "\n".join([*(item["reply"] for item in queries), reply])
+            extra = {**extra, "query_results": queries}
+            for item in queries:
+                if item["query"] == "status":
+                    extra["progress_check"] = item["result"]
+                    break
         res = dict(
             chat_id=t["chat"],
             request_id=t["request"],
@@ -299,16 +303,18 @@ class Conversation:
                 {},
             )
         if not any(opts.get(k) for k in ("command","edit","_explicit_study")):
-            from .conversation_commands import exact_reply, status_tail
-            tail = status_tail(q)
-            if tail is not None:
-                kind, message, progress = self.status_result(chat, tasks, opts.get("target"))
+            from .conversation_commands import exact_reply, first_query
+            while query := first_query(q):
+                name, clause, tail = query
+                result = exact_reply(self, t, name, clause, before, tasks, opts.get("target"))
+                kind, message, fields = result
                 if not tail:
-                    return self.finish(t, kind, message, progress)
-                t["progress_check"] = message, progress
+                    return self.finish(t, kind, message, fields)
+                if kind == "clarify":
+                    return self.finish(t, kind, message + "\n尚待处理：" + tail,
+                                       {**fields, "pending_request": tail})
+                t.setdefault("query_results", []).append(dict(query=name, reply=message, result=fields))
                 q = tail
-            answer=exact_reply(self,t,q,before,tasks)
-            if answer is not None:return answer
         manual = opts.get("command")
         if not manual:
             if re.fullmatch(
@@ -453,25 +459,6 @@ class Conversation:
                             else "start",
                             target=None,
                         )
-                if (
-                    re.search(
-                        r"(?:上一版|旧版|上个版本).{0,36}(?:第.{0,5}[行步]|字段|MAE|RMSE|数值)",
-                        q,
-                        re.I,
-                    )
-                    and decision.get("action") != "read"
-                ):
-                    decision.update(
-                        action="read",
-                        read={
-                            "revision": "previous",
-                            "step": 1,
-                            "field": "selected",
-                            "row": 1,
-                        }
-                        if re.search(r"selected.{0,6}第一行", q, re.I)
-                        else {"revision": "previous"},
-                    )
                 if decision.get("action") == "read":
                     if "上一版" in q or "previous revision" in q.lower():
                         decision.setdefault("read", {})["revision"] = "previous"
@@ -945,8 +932,8 @@ class Conversation:
                     with self.mem.db() as db:finished=db.execute("SELECT status,revision FROM cm_task WHERE id=? AND chat=?",(jid,chat)).fetchone()
                     if finished and finished["status"] in ("completed","partial"):
                         with self.mem.db() as db:answer=db.execute("SELECT content FROM messages WHERE chat_id=? AND id=?",(chat,t["assistant_id"])).fetchone()[0]
-                        if "progress_check" in t:
-                            answer = t["progress_check"][0] + "\n" + answer
+                        if "query_results" in t:
+                            answer = "\n".join([*(item["reply"] for item in t["query_results"]), answer])
                         res.update(reply=answer,task_status=finished["status"],revision=finished["revision"])
                         with self.mem.db(True) as db:db.execute("UPDATE cm_turn SET receipt=? WHERE chat=? AND request=?",(dump(res),chat,t["request"]))
             finally:

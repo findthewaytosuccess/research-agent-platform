@@ -42,6 +42,20 @@ STATUS_LABELS = {
 
 
 class WindowMeter(Meter):
+    def _once(self, role, task, context, maximum):
+        from .chat_stream import bound, reply_preview, turn_events
+
+        emit = turn_events.get()
+        base_role = role.partition("/")[0]
+        if emit is None or base_role not in {"turn.decide", "turn.explain"}:
+            return super()._once(role, task, context, maximum)
+        needs_action = base_role == "turn.decide"
+        if needs_action:
+            task += " Write the top-level action first, then reply, then other fields."
+        emit("reset")
+        with bound(reply_preview, (emit, needs_action)):
+            return super()._once(role, task, context, maximum)
+
     def __init__(self, *a, window=64000, **kw):
         super().__init__(*a, **kw)
         self.window = window
@@ -223,6 +237,10 @@ class Conversation:
                 signature["sources"] = [str(x) for x in opts.get("sources", [])]
                 signature["cases"] = [str(x) for x in opts.get("cases", [])]
                 t, new = self.mem.begin(chat, rid, q, signature)
+                from .chat_stream import turn_events
+                emit = turn_events.get()
+                if emit:
+                    emit("accepted", user_id=t["user_id"], assistant_id=t["assistant_id"])
                 if not new:
                     return json.loads(t["receipt"]) or dict(
                         status=t["status"], message_id=t["assistant_id"], chat_id=chat

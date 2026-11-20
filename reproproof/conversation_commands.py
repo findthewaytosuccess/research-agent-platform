@@ -29,25 +29,6 @@ def compute_resource_edit(text, items):
     return dict(op="replace", target=target["id"], kind=target["kind"], quote=change["quote"])
 
 
-def observation_query(text):
-    if not re.search(r"上一版|上个版本|previous revision", text, re.I):
-        return None
-    step = re.search(r"第\s*([0-9]+|[一二三四五六七八九])\s*步", text)
-    if not step:
-        return None
-
-    def integer(v):
-        return int(v) if v.isdigit() else "一二三四五六七八九".index(v) + 1
-
-    row = re.search(r"第\s*([0-9]+|[一二三四五六七八九])\s*行", text)
-    field = re.search(r"([\w./-]*[a-zA-Z][a-zA-Z0-9_./-]*)\s*字段", text, re.ASCII)
-    return dict(
-        revision="previous",
-        step=integer(step[1]),
-        row=integer(row[1]) if row else None,
-        field=field[1] if field else None,
-    )
-
 
 def recorded_answer(c, turn, question):
     """When synthesis has no quota, deliver recorded findings for a read-only recap."""
@@ -95,22 +76,63 @@ def recorded_answer(c, turn, question):
 
 
 STATUS_CLAUSE = re.compile(
-    r"(?:请)?(?:先)?(?:查看|看一下|看看|查询)?(?:一下)?(?:当前|目前|现在)?"
+    r"(?:请)?(?:先)?(?:查看|看一下|看看|查询|查)?(?:一下)?(?:当前|目前|现在)?"
     r"(?:这个|这项)?(?:研究|实验|任务)?(?:的)?(?:进度|进展)"
     r"(?:如何|怎么样|到哪(?:一?步|了)|到什么阶段)?"
 )
 
 
-def status_tail(question):
-    """Return the rest of a leading status request, or None for general routing."""
-    match = STATUS_CLAUSE.match(question.strip())
+# These grammars cover complete read-only clauses. Unrecognised wording belongs
+# to the normal decision path, including requests that merely mention a query.
+_QUERY_SEPARATOR = re.compile(
+    r"\s*(?:[，,；;。！？?!、+＋\n]+\s*(?:(?:然后再|然后|接着|随后|顺便|最后|同时|并且|并|再)\s*)?"
+    r"|然后|接着|随后|顺便|最后|并且|再(?=把|将|改|列|查|看|暂停|取消|恢复)|并(?=把|将|改|列|查|暂停|取消|恢复))\s*"
+)
+_QUERY_VERB = r"(?:请)?(?:先)?(?:列出|列|查看|看看|查询|查|显示|告诉我)?(?:一下)?"
+_CONDITIONS = re.compile(
+    _QUERY_VERB + r"(?:目前|当前|现在|如今)?的?(?:仍然|仍)?(?:有效|生效|适用)?的?"
+    r"(?:(?:资源|指标|研究|实验)(?:和(?:指标|资源))?)?(?:约束|条件|限制|指标)"
+    r"(?:有哪些|是什么|是什么内容|有哪[几些]项)?"
+)
+_RECALL = re.compile(
+    r"(?:请)?(?:先)?(?:查回|找回|回忆|回查)(?:[^“”‘’「」『』\"'，,。；;！？?!\n]{0,120}?)"
+    r"(?:原话(?:与理由|和理由)?|最初(?:的)?(?:原因|理由))"
+)
+_NUMBER = r"[0-9]+|[一二三四五六七八九]"
+_OBSERVATION = re.compile(
+    r"(?:请)?(?:先)?(?:查阅|查看|查询|回查|读取|查)?(?:上一版|上个版本|previous revision)\s*"
+    rf"第\s*(?P<step>{_NUMBER})\s*步(?:的)?(?:实验)?(?:观察|结果|记录)?"
+    r"(?:中的?\s*)?(?:(?P<field>[a-zA-Z][a-zA-Z0-9_./-]*)\s*字段\s*)?"
+    rf"(?:第\s*(?P<row>{_NUMBER})\s*行(?:的)?(?:测量值|数值|值)?)?", re.I
+)
+
+
+def first_query(question):
+    """Split off one complete ledger query; leave the remaining instruction intact."""
+    clause, tail = split_clause(question)
+    for name, grammar in (("status", STATUS_CLAUSE), ("conditions", _CONDITIONS),
+                          ("recall", _RECALL), ("observation", _OBSERVATION)):
+        if not grammar.fullmatch(clause):
+            continue
+        while tail:
+            qualifier, rest = split_clause(tail)
+            if name == "observation" and qualifier in {"不要重新运行", "不要重跑", "给出版本和出处", "给出出处"}:
+                tail = rest
+            elif name == "conditions" and qualifier in {"包括已撤销的条件", "列出已撤销的条件", "包括已撤销的约束"}:
+                clause += "，" + qualifier
+                tail = rest
+            else:
+                break
+        return name, clause, tail
+    return None
+
+
+def split_clause(text):
+    text = text.strip()
+    match = _QUERY_SEPARATOR.search(text)
     if not match:
-        return None
-    rest = question.strip()[match.end():].strip()
-    if not rest.strip("？?。！! "):
-        return ""
-    separator = re.match(r"(?:[，,；;？?。]\s*(?:然后|再|顺便|并且|并)?|然后|再|顺便|并且)\s*", rest)
-    return rest[separator.end():].strip() if separator else None
+        return text, ""
+    return text[:match.start()].strip(), text[match.end():].strip()
 
 
 def metric_edit(question, items):
@@ -127,12 +149,19 @@ def metric_edit(question, items):
     return dict(op="add", kind="decision", quote=quote)
 
 
-def exact_reply(c, t, q, before, tasks):
-    read = observation_query(q)
-    if read:
-        value, why = c.lookup(tasks, {"read": read})
+def exact_reply(c, t, name, q, before, tasks, target):
+    """Return one query result. The caller decides when the turn is finished."""
+    if name == "status":
+        return c.status_result(t["chat"], tasks, target)
+    if name == "observation":
+        spec = _OBSERVATION.fullmatch(q)
+        def number(value):
+            return int(value) if value.isdigit() else "一二三四五六七八九".index(value) + 1
+        read = dict(revision="previous", step=number(spec["step"]), field=spec["field"],
+                    row=number(spec["row"]) if spec["row"] else None)
+        value, why = c.lookup(tasks, {"target": target, "read": read})
         if why:
-            return c.finish(t, "clarify", why, {})
+            return "clarify", why, {}
         reply = f"研究版本 {value['revision']} 第 {value['step']} 步"
         if read["row"]:
             reply += f"第 {read['row']} 行"
@@ -142,12 +171,8 @@ def exact_reply(c, t, q, before, tasks):
             + "。来源 "
             + value["artifact_ref"]
         )
-        return c.finish(
-            t, "respond", reply, dict(evidence=value, state_version=before["version"])
-        )
-    if re.search(r"查回|找回|回忆|回查", q) and re.search(
-        r"原话|最初.{0,20}(?:原因|理由)", q
-    ):
+        return "respond", reply, dict(evidence=value, state_version=before["version"])
+    if name == "recall":
         candidates = c.mem.recall(t["chat"], q, 20)
         candidates = [
             r
@@ -159,8 +184,7 @@ def exact_reply(c, t, q, before, tasks):
         if candidates:
             hit = max(candidates, key=lambda r: len(terms(q) & terms(r["text"])))
             if len(terms(q) & terms(hit["text"])) >= 2:
-                return c.finish(
-                    t,
+                return (
                     "respond",
                     "你当时说：“"
                     + hit["text"]
@@ -169,7 +193,8 @@ def exact_reply(c, t, q, before, tasks):
                     + ("。该条要求后来已变更。" if hit["historical"] else ""),
                     dict(message_ref=hit["message_id"]),
                 )
-    if re.search(r"(?:目前|当前|如今).{0,14}(?:有效|适用).{0,15}(?:条件|指标|约束)", q):
+        return "clarify", "没有找到可核对的原话，请给出原消息中的关键词。", {}
+    if name == "conditions":
         active = [
             v["body"]
             for v in before["items"]
@@ -191,8 +216,8 @@ def exact_reply(c, t, q, before, tasks):
                     )
                 ]
             reply += "。已撤销：" + ("；".join(gone) or "无")
-        return c.finish(t, "respond", reply, dict(state_version=before["version"]))
-    return None
+        return "respond", reply, dict(state_version=before["version"])
+    raise ValueError("Unknown ledger query")
 
 
 def requested_reads(question, columns):

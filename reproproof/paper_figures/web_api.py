@@ -5,8 +5,8 @@ from pathlib import Path
 import threading
 import time
 import uuid
-from .contracts import enforce_policy,FigureFailure
-from .runner import ROOT,load_request
+from .contracts import enforce_policy
+from .runner import ROOT
 
 
 def scoped_request(server,request,chat_id,upload_ids=()):
@@ -32,16 +32,20 @@ def scoped_request(server,request,chat_id,upload_ids=()):
     return request
 
 
-def post(handler,route,value):
-    server=handler.server
-    if route=='/api/figures/cancel':
-        if set(value)!={'job_id'}:raise ValueError('需要本次绘图任务编号。')
-        with server.lock:
-            event=server.paper_cancel.get(value['job_id'])
-            job=server.jobs.get(value['job_id'])
-            if event is None or job is None:raise ValueError('找不到可取消的绘图任务。')
-            if job['status'] in {'queued','running'}:event.set()
-        return handler.send_content(200,{'status':'cancel_requested','job_id':value['job_id']})
+def cancel_figure(server,value):
+    from ..api.common import reply
+
+    if set(value)!={'job_id'}:raise ValueError('需要本次绘图任务编号。')
+    with server.lock:
+        event=server.paper_cancel.get(value['job_id'])
+        job=server.jobs.get(value['job_id'])
+        if event is None or job is None:raise ValueError('找不到可取消的绘图任务。')
+        if job['status'] in {'queued','running'}:event.set()
+    return reply(200,{'status':'cancel_requested','job_id':value['job_id']})
+
+
+def submit_figure(server,value):
+    from ..api.common import reply
     if set(value)-{'spec','chat_id','upload_ids','resume','patch'}:raise ValueError('绘图任务字段无效。')
     chat_id=value.get('chat_id')
     if chat_id and not server.chat_store.get(chat_id):raise ValueError('会话不存在。')
@@ -59,8 +63,8 @@ def post(handler,route,value):
         if not isinstance(spec,dict):raise ValueError('需要绘图规格。')
         spec=scoped_request(server,spec,chat_id,value.get('upload_ids',[]))
     with server.lock:
-        if sum(j['status'] in {'queued','running'} for j in server.jobs.values())>=8:return handler.send_content(429,{'error':'任务队列已满。'})
-        if resume and any(j.get('figure_task')==resume and j['status'] in {'queued','running'} for j in server.jobs.values()):return handler.send_content(409,{'error':'此绘图任务正在运行。'})
+        if sum(j['status'] in {'queued','running'} for j in server.jobs.values())>=8:return reply(429,{'error':'任务队列已满。'})
+        if resume and any(j.get('figure_task')==resume and j['status'] in {'queued','running'} for j in server.jobs.values()):return reply(409,{'error':'此绘图任务正在运行。'})
         job_id=uuid.uuid4().hex
         server.chat_store.append(chat_id,'user','恢复并核验论文图' if resume else '根据所选数据与规格生成并核验论文图')
         message=server.chat_store.append(chat_id,'assistant','',job_id=job_id,status='pending')
@@ -68,7 +72,7 @@ def post(handler,route,value):
         server.paper_cancel[job_id]=threading.Event()
     arguments={'paper_figure_job':True,'spec':spec,'resume':resume,'patch':value.get('patch'),'chat_id':chat_id,'assistant_message_id':message['id']}
     server.executor.submit(server.execute_job,job_id,arguments)
-    return handler.send_content(202,{'id':job_id,'status':'queued','chat_id':chat_id})
+    return reply(202,{'id':job_id,'status':'queued','chat_id':chat_id})
 
 
 def execute(server,job_id,args):

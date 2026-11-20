@@ -15,6 +15,8 @@ def bind(c, sid, chat):
                 (sid,),
             ).fetchone()
         if prior:
+            if not s.chat_store.exists(prior[0]):
+                raise ValueError("该研究所属对话已移入回收站，请先恢复。")
             if chat and prior[0] != chat:
                 raise ValueError("研究已关联其他会话")
             return prior

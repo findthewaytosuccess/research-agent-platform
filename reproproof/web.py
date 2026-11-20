@@ -2,20 +2,15 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import copy
-import asyncio
-import base64
 import html
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import socket
 import json
-import os
 import re
 import sqlite3
-import subprocess
 from pathlib import Path
 import threading
 import time
-from urllib.parse import quote, unquote, urlsplit, parse_qs
-import uuid
+from urllib.parse import quote, unquote, urlsplit
 
 
 SOURCE_SUFFIXES = {".md", ".txt", ".csv"}
@@ -228,10 +223,10 @@ def artifact_body_html(body: str, current: Path, out: Path) -> str:
     return ''.join(parts)
 
 
-class WorkbenchServer(ThreadingHTTPServer):
-    daemon_threads = True
+class Workbench:
+    """Persistent application services shared by all FastAPI routers."""
 
-    def __init__(self, root, out, port=8765):
+    def __init__(self, root, out):
         self.root, self.out = Path(root).resolve(), Path(out).resolve()
         self.sources, self.cases = {}, {}
         examples = self.root / "examples"
@@ -274,10 +269,8 @@ class WorkbenchServer(ThreadingHTTPServer):
         for message in pending:
             self.chat_store.set_message(message["id"],"服务已重启，上次研究未取得最终回复。已保存的证据仍保留，可重新发送请求。",status="failed",chat_id=message["chat_id"])
         self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="research")
-        super().__init__(("127.0.0.1", port), Handler)
 
-    def server_close(self):
-        super().server_close()
+    def close(self):
         self.closing.set()
         self.executor.shutdown(wait=True)
 
@@ -368,6 +361,7 @@ class WorkbenchServer(ThreadingHTTPServer):
                                    source_scope=arguments.get("source_scope","auto"),paired_spec=arguments.get("paired_spec"),
                                    mcp_config=self.mcp_config, mcp_servers=arguments.get("mcp_servers", []),
                                    paper_refs=arguments.get("paper_refs",[]), collection=arguments.get("collection","默认文库"),
+                                   folder_id=arguments.get("folder_id"),
                                    reproduction_execute=arguments.get("reproduction_execute",True),idea_id=arguments.get('idea_id'),manuscript_run=arguments.get('manuscript_run'),plot_request=arguments.get('plot_request'),**template_options(arguments))
             else:
                 from .research import investigate
@@ -441,576 +435,64 @@ class WorkbenchServer(ThreadingHTTPServer):
         return job
 
 
-class Handler(BaseHTTPRequestHandler):
-    def log_message(self, *_args):
-        pass
 
-    def send_content(self, code, content, content_type="application/json; charset=utf-8", *, attachment=None):
-        if isinstance(content, (dict, list)):
-            content = json.dumps(content, ensure_ascii=False)
-        body = content if isinstance(content,bytes) else content.encode("utf-8")
-        self.send_response(code)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Cache-Control", "no-store")
-        if attachment:
-            self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + quote(attachment, safe=""))
-            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
-        policy="sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'self'" if self.path.startswith("/artifacts/") else "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; frame-ancestors 'self'; connect-src 'self'"
-        self.send_header("Content-Security-Policy", policy)
-        self.end_headers()
-        self.wfile.write(body)
+def create_app(root=None, out=None, *, workbench=None):
+    """ASGI factory, also importable by uvicorn reproproof.web:create_app --factory."""
+    from .api.app import create_app as factory
+    return factory(root, out, workbench=workbench)
 
-    def stream_turn(self, value):
-        from .chat_stream import bound, turn_events
 
-        self.send_response(200)
-        self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Connection", "close")
-        self.end_headers()
-        self.close_connection = True
-        connected = True
+class WorkbenchServer(Workbench):
+    """Embeddable Uvicorn host retaining the synchronous lifecycle used by existing callers."""
 
-        def emit(kind, **fields):
-            nonlocal connected
-            if connected:
-                try:
-                    self.wfile.write((json.dumps(dict(event=kind, **fields)) + "\n").encode())
-                    self.wfile.flush()
-                except OSError:
-                    connected = False
-
-        emit("start", request_id=value["request_id"])
+    def __init__(self, root, out, port=8765):
+        super().__init__(root, out)
+        self._listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
-            with bound(turn_events, emit):
-                receipt = self.server.conversation.turn(value)
-            emit("done", receipt=receipt)
-        except ValueError as exc:
-            emit("error", error=str(exc)[:240])
-        except Exception:
-            emit("error", error="本轮未能完成，请重试。")
+            self._listener.bind(("127.0.0.1", port))
+            self._listener.listen(128)
+        except BaseException:
+            self._listener.close()
+            self.close()
+            raise
+        self.server_address = self._listener.getsockname()
+        self.server_port = self.server_address[1]
+        self._stop_requested = threading.Event()
+        self._stopped = threading.Event()
+        self._serving_thread = None
+        self._uvicorn = None
 
-    def valid_host(self):
-        port = self.server.server_address[1]
-        return self.headers.get("Host") in {f"127.0.0.1:{port}", f"localhost:{port}"}
-
-    def do_GET(self):
-        if not self.valid_host():
-            return self.send_content(403, {"error": "仅允许本机工作台地址。"})
-        route = urlsplit(self.path).path
-        if route.startswith("/api/conversations/"):
-            parts=route.strip("/").split("/")
-            if len(parts)!=4 or not re.fullmatch("[a-f0-9]{32}",parts[2]) or not self.server.chat_store.get(parts[2]):return self.send_content(404,{"error":"会话不存在"})
-            chat=parts[2];query=parse_qs(urlsplit(self.path).query)
-            if parts[3]=="state":return self.send_content(200,self.server.conversation.state(chat))
-            if parts[3]=="trace":return self.send_content(200,{"events":self.server.conversation.mem.events(chat,owner=query.get("run",[None])[0])})
-            if parts[3]=="recall":return self.send_content(200,{"matches":self.server.conversation.mem.recall(chat,query.get("q",[""])[0],mid=query.get("message",[None])[0],since=query.get("since",[None])[0],until=query.get("until",[None])[0],task=query.get("task",[None])[0])})
-            return self.send_content(404,{"error":"未知会话端点"})
-        if route == "/research-capabilities":
-            return self.send_content(200,(Path(__file__).parent/"static/capabilities.html").read_text(encoding="utf8"),"text/html; charset=utf-8")
-        if route == "/api/research-capabilities":
-            from .harness.manage import manage
-            return self.send_content(200,manage(self.server.out,{}))
-        if route == "/deep-research" or route.startswith("/api/deep/"):
-            from .analyst.entry import get
-            return get(self,route)
-        if route == "/":
-            return self.send_content(200, (STATIC_DIR / "index.html").read_text(encoding="utf-8"), "text/html; charset=utf-8")
-        if route in {"/static/app.js", "/static/app.css", "/static/paired_form.js"}:
-            path = STATIC_DIR / route.rsplit("/", 1)[1]
-            kind = "application/javascript" if path.suffix == ".js" else "text/css"
-            return self.send_content(200, path.read_text(encoding="utf-8"), kind + "; charset=utf-8")
-        if route == "/api/chats":
-            return self.send_content(200, {"chats": self.server.chat_store.list()})
-        if route=="/api/uploads":
-            chat=parse_qs(urlsplit(self.path).query).get("chat_id",[""])[0]
-            try:
-                if not self.server.chat_store.get(chat): raise ValueError()
-                return self.send_content(200,{"uploads":self.server.uploads.list(chat)})
-            except ValueError:
-                return self.send_content(400,{"error":"会话不存在。"})
-        if route=='/api/templates':
-            from .template_registry import list_templates
-            return self.send_content(200,{'templates':list_templates()})
-        if route=='/api/manuscripts':
-            from .manuscript_sources import list_manuscripts
-            return self.send_content(200,{'manuscripts':list_manuscripts(self.server.out)})
-        if route=='/api/skills':
-            from .skill_runtime import list_skills
-            return self.send_content(200,{'skills':list_skills()})
-        if route=='/api/tools':
-            from .authoring_runtime import tools_inventory
-            return self.send_content(200,tools_inventory())
-        if route=='/api/ideas':
-            q=parse_qs(urlsplit(self.path).query).get('q',[''])[0]
-            return self.send_content(200,{'ideas':self.server.ideas.list(query=q)})
-        if route.startswith('/api/ideas/'):
-            try:
-                idea=self.server.ideas.get(route.removeprefix('/api/ideas/'))
-                return self.send_content(200 if idea else 404,idea or {'error':'idea不存在。'})
-            except ValueError as exc:return self.send_content(400,{'error':str(exc)})
-        if route=='/api/evidence-runs':
-            patterns=('*/receipt.json','study-*/checks/*/receipt.json','agent-*/experiment/checks/*/receipt.json',
-                      'agent-*/reproduction-*/experiments/*/receipt.json','reproduction-*/experiments/*/receipt.json',
-                      '*/study-*/checks/*/receipt.json','*/agent-*/experiment/checks/*/receipt.json',
-                      '*/reproduction-*/experiments/*/receipt.json','demo-v2-*/studies/study-*/checks/*/receipt.json')
-            receipts=set()
-            for pattern in patterns:receipts.update(self.server.out.glob(pattern))
-            rows=[]
-            for receipt in sorted(receipts,key=lambda p:p.stat().st_mtime,reverse=True)[:40]:
-                try:
-                    if not receipt.resolve().is_relative_to(self.server.out) or any(part.startswith('clean-validation-') or part=='verified_examples' for part in receipt.relative_to(self.server.out).parts):continue
-                    manifest_path=receipt.with_name('manifest.json')
-                    if not manifest_path.is_file():continue
-                    data=json.loads(receipt.read_text(encoding='utf-8'));manifest=json.loads(manifest_path.read_text(encoding='utf-8'))
-                    protocol=json.loads(receipt.with_name('protocol.json').read_text(encoding='utf-8'))
-                    if not all(isinstance(v,dict) for v in (data,manifest,protocol)) or data.get('run_id')!=receipt.parent.name or manifest.get('format')!=1:continue
-                    if manifest.get('recipe_id'):
-                        if manifest.get('recipe_id')!=data.get('recipe_id') or manifest.get('recipe_id')!=protocol.get('recipe_id') or not isinstance(manifest.get('files'),dict):continue
-                    elif manifest.get('run_id')!=data.get('run_id') or not isinstance(manifest.get('sha256'),dict):continue
-                    rows.append({'path':str(receipt.parent),'title':protocol.get('title') or protocol.get('scope') or protocol.get('id') or receipt.parent.name,
-                                 'status':data.get('status'),'note':'写作前将重新独立核验'})
-                except (OSError,ValueError):continue
-            return self.send_content(200,{'runs':rows})
-        if route == "/api/library":
-            try:
-                query=parse_qs(urlsplit(self.path).query)
-                papers=self.server.library.list(collection=query.get("collection",[None])[0] or None,query=query.get("q",[""])[0])
-                from .paper_access import build_access_options
-                for paper in papers:
-                    if not paper.get("access_options") and paper.get("metadata_origin") == "publication_metadata":
-                        paper["access_options"] = build_access_options(paper, paper.get("oa_locations", []))
-                collections=sorted({c for p in self.server.library.list() for c in p.get("collections",[])})
-                return self.send_content(200,{"papers":papers,"collections":collections})
-            except ValueError as exc:
-                return self.send_content(400,{"error":str(exc)})
-        if route.startswith("/api/library/fulltext/"):
-            try:
-                title, suffix, data = self.server.library.download_fulltext(route.rsplit("/", 1)[-1])
-                name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", title)[:120].strip(" .") or "paper"
-                return self.send_content(200, data, "application/pdf" if suffix == "pdf" else "text/plain; charset=utf-8",
-                                         attachment=name + "." + suffix)
-            except (ValueError, OSError) as exc:
-                return self.send_content(404, {"error": str(exc)})
-        if route.startswith("/api/chats/"):
-            try:
-                chat = self.server.chat_store.get(route.removeprefix("/api/chats/"))
-                for message in (chat or {}).get('messages',[]):
-                    if message.get('role')=='assistant' and message.get('result'):
-                        manuscript=self.server.manuscript_for_message(message)
-                        if manuscript:message['result']['manuscript_run']=Path(manuscript['run_dir']).relative_to(self.server.out).as_posix()
-                return self.send_content(200 if chat else 404, chat or {"error": "会话不存在。"})
-            except ValueError:
-                return self.send_content(400, {"error": "会话ID无效。"})
-        if route == "/api/mcp":
-            from .mcp_client import MCPHub, load_config
-            try:
-                hub = MCPHub(self.server.mcp_config, self.server.root)
-                config = load_config(self.server.mcp_config, self.server.root)
-                return self.send_content(200, {**hub.describe(), "configured": bool(config["servers"]), "config": config})
-            except ValueError as exc:
-                return self.send_content(400, {"error": str(exc)})
-        if route == "/api/catalog":
-            from .jev import available as jev_available
-            from .papers import PROVIDERS
-            return self.send_content(200, {"sources": [{"path": p} for p in self.server.sources],
-                                           "cases": [{"path": p} for p in self.server.cases],
-                                           "resource_search": {
-                                               "academic_providers": list(PROVIDERS),
-                                               "web_search_configured": bool(os.getenv("BRAVE_SEARCH_API_KEY", "").strip()),
-                                               "openalex_key_configured": bool(os.getenv("OPENALEX_API_KEY", "").strip()),
-                                               "unpaywall_configured": bool(os.getenv("UNPAYWALL_EMAIL", "").strip()),
-                                               "institutional_access": "manual_handoff"},
-                                           "jev_available": jev_available(), "deepseek_available": bool(os.getenv("DEEPSEEK_API_KEY", "").strip() or os.getenv("DEEPSEEK_APIKEY", "").strip())})
-        if route.startswith("/api/jobs/"):
-            job = self.server.job_snapshot(route.removeprefix("/api/jobs/"))
-            return self.send_content(200 if job else 404, job or {"error": "任务不存在。"})
-        if route.startswith("/artifacts/"):
-            try:
-                path = artifact_path(self.server.out, unquote(route.removeprefix("/artifacts/")))
-                if path.stat().st_size > (12 if path.suffix==".pdf" else 4) * 1024 * 1024:
-                    raise ValueError("证据超过网页展示上限，请使用本地文件查看。")
-                kinds={".png":"image/png",".svg":"image/svg+xml",".pdf":"application/pdf",".html":"text/html; charset=utf-8",".bib":"application/x-bibtex; charset=utf-8",".csv":"text/csv; charset=utf-8",
-                       '.drawio':'application/xml; charset=utf-8','.py':'text/plain; charset=utf-8','.docx':'application/vnd.openxmlformats-officedocument.wordprocessingml.document','.pptx':'application/vnd.openxmlformats-officedocument.presentationml.presentation','.tex':'application/x-tex; charset=utf-8','.vsdx':'application/vnd.ms-visio.drawing','.zip':'application/zip'}
-                if path.suffix in kinds:
-                    return self.send_content(200,path.read_bytes(),kinds[path.suffix])
-                if parse_qs(urlsplit(self.path).query).get("download")==["1"]:
-                    return self.send_content(200,path.read_bytes(),"application/json; charset=utf-8" if path.suffix==".json" else "text/plain; charset=utf-8")
-                body = path.read_text(encoding="utf-8-sig")
-                escaped = artifact_body_html(body,path,self.server.out) if path.suffix=='.md' else html.escape(body)
-                title = html.escape(path.name)
-                page = f'<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>{title}</title><style>body{{font:15px/1.7 system-ui;margin:24px;color:#20323d}}pre{{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}}</style><h1>{title}</h1><pre>{escaped}</pre></html>'
-                return self.send_content(200, page, "text/html; charset=utf-8")
-            except (ValueError, OSError):
-                return self.send_content(404, {"error": "证据不可读取。"})
-        self.send_content(404, {"error": "页面不存在。"})
-
-    def management_post(self, route, value):
-        if route == "/api/research-capabilities":
-            from .harness.manage import manage
-            try:
-                if isinstance(value,dict) and value.get("op")=="pause":
-                    with self.server.lock:
-                        for job in self.server.jobs.values():
-                            if job.get("session_id")==value.get("session") and job.get("status")=="queued":
-                                job.update(cancel_requested=True,message="等待取消")
-                                return self.send_content(200,{"status":"cancel_requested"})
-                return self.send_content(200,manage(self.server.out,value))
-            except (ValueError,OSError,TypeError,KeyError,subprocess.TimeoutExpired) as exc:
-                return self.send_content(400,{"error":str(exc)[:300]})
-        if route=="/api/conversation-study":
-            from .conversation_binding import submit
-            return self.send_content(202,submit(self.server.conversation,value))
-        if route == "/api/deep/jobs":
-            from .analyst.entry import post
-            return post(self,value)
-        if not isinstance(value, dict):
-            raise ValueError("请求必须为JSON对象。")
-        if route in {'/api/figures/jobs','/api/figures/cancel'}:
-            from .paper_figures.web_api import post
-            return post(self,route,value)
-        if route == "/api/chats":
-            if set(value) - {"title"}:
-                raise ValueError("未知会话参数。")
-            return self.send_content(201, self.server.chat_store.create(value.get("title", "新研究")))
-        if route=="/api/uploads":
-            if set(value)!={"chat_id","name","content"} or not self.server.chat_store.get(value["chat_id"]):
-                raise ValueError("请在当前会话中上传附件。")
-            record=self.server.uploads.put(value["chat_id"],value["name"],value["content"])
-            return self.send_content(201,record)
-        if route=='/api/ideas/create':
-            return self.send_content(201,self.server.ideas.create(value))
-        if route=='/api/ideas/update':
-            if 'idea_id' not in value:raise ValueError('需要idea_id。')
-            return self.send_content(200,self.server.ideas.update(value['idea_id'],{k:v for k,v in value.items() if k!='idea_id'}))
-        if route=='/api/formatting/jobs':
-            template_options(value)
-            if set(value)-{'request','source_run','provider','chat_id','template_id','template_stage','submission_id'} or not isinstance(value.get('request'),str) or not 1<=len(value['request'].strip())<=1600:
-                raise ValueError('请填写排版要求并选择已登记文稿。')
-            source=self.server.resolve_manuscript_id(value.get('source_run'))
-            provider=value.get('provider','auto')
-            if provider not in {'auto','offline','local','deepseek'}:raise ValueError('排版模型无效。')
-            private=bool(source.get('private_input',True))
-            if private and provider=='deepseek':raise ValueError('此文稿未授权远程模型，请使用本地或离线模式。')
-            if private and provider=='auto':provider='offline'
-            chat_id=value.get('chat_id')
-            if chat_id and not self.server.chat_store.get(chat_id):raise ValueError('会话不存在。')
-            with self.server.lock:
-                if any(j['status'] in {'queued','running'} for j in self.server.jobs.values()):
-                    return self.send_content(409,{'error':'请等待当前任务完成后再调整排版。'})
-                chat_id=chat_id or self.server.chat_store.create('论文排版 · '+source['manuscript']['title'][:45])['id']
-                if private or provider=='local':self.server.mark_private_chat(chat_id)
-                job_id=uuid.uuid4().hex
-                self.server.chat_store.append(chat_id,'user',value['request'])
-                message=self.server.chat_store.append(chat_id,'assistant','',job_id=job_id,status='pending')
-                self.server.jobs[job_id]={'id':job_id,'chat_id':chat_id,'status':'queued','message':'等待读取排版技能…','started':time.monotonic()}
-            arguments={'request':value['request'],'source_run':source['run_dir'],'provider':provider,
-                'formatting_job':True,'chat_id':chat_id,'assistant_message_id':message['id'],**template_options(value)}
-            self.server.executor.submit(self.server.execute_job,job_id,arguments)
-            return self.send_content(202,{'id':job_id,'status':'queued','chat_id':chat_id})
-        if route=='/api/writing/jobs':
-            template_options(value)
-            if set(value)-{'idea_id','provider','formats','diagram_engine','chat_id','request','template_id','template_stage','submission_id'} or not value.get('idea_id'):
-                raise ValueError('写作参数无效。')
-            if not isinstance(value.get('request',''),str) or len(value.get('request',''))>1600:raise ValueError('排版要求过长。')
-            idea=self.server.ideas.get(value['idea_id'])
-            if not idea:raise ValueError('idea不存在。')
-            provider=value.get('provider','auto');formats=value.get('formats',['latex','docx']);engine=value.get('diagram_engine','svg')
-            if provider not in {'auto','offline','deepseek','local'} or not isinstance(formats,list) or not formats or set(formats)-{'latex','docx'} or engine not in {'svg','visio','none'}:
-                raise ValueError('写作模型、格式或绘图工具无效。')
-            if provider=='deepseek' and not idea['allow_remote']:raise ValueError('此idea尚未授权远程模型。')
-            with self.server.lock:
-                if any(j['status'] in {'queued','running'} for j in self.server.jobs.values()):
-                    return self.send_content(409,{'error':'请等待当前研究完成后再开始写作。'})
-                chat_id=value.get('chat_id') or self.server.chat_store.create(idea['title'][:60])['id']
-                if not self.server.chat_store.get(chat_id):raise ValueError('会话不存在。')
-                if not idea['allow_remote'] or provider=='local':self.server.mark_private_chat(chat_id)
-                job_id=uuid.uuid4().hex
-                self.server.chat_store.append(chat_id,'user','根据idea撰写论文：'+idea['title'])
-                message=self.server.chat_store.append(chat_id,'assistant','',job_id=job_id,status='pending')
-                self.server.jobs[job_id]={'id':job_id,'chat_id':chat_id,'status':'queued','message':'等待写作…','started':time.monotonic()}
-            arguments={**value,'writing_job':True,'chat_id':chat_id,'assistant_message_id':message['id']}
-            self.server.executor.submit(self.server.execute_job,job_id,arguments)
-            return self.send_content(202,{'id':job_id,'status':'queued','chat_id':chat_id})
-        if route in {'/api/figures/plot','/api/figures/diagram'}:
-            from .figures import create_plot,create_diagram
-            if set(value)-{'spec','engine'} or not isinstance(value.get('spec'),dict):raise ValueError('需要声明式图形spec。')
-            if route.endswith('/plot') and (value['spec'].get('kind') in {'statistical','method'} or 'panels' in value['spec']):
-                from .paper_figures.web_api import post
-                return post(self,'/api/figures/jobs',{'spec':value['spec']})
-            if 'csv_path' in value['spec'] and not Path(value['spec']['csv_path']).resolve().is_relative_to(self.server.out):
-                raise ValueError('网页绘图只读取当前工作区已保存的CSV。')
-            result=create_plot(value['spec'],self.server.out/'figures') if route.endswith('/plot') else create_diagram(value['spec'],self.server.out/'figures',value.get('engine','svg'))
-            return self.send_content(200,result)
-        if route == "/api/library/attach-pdf":
-            if set(value) != {"paper_id", "content"} or not isinstance(value["content"], str):
-                raise ValueError("请选择一条文献和一个 PDF。")
-            try:
-                raw = base64.b64decode(value["content"], validate=True)
-            except ValueError as exc:
-                raise ValueError("PDF 上传内容无效。") from exc
-            record = self.server.library.attach_pdf(value["paper_id"], raw)
-            return self.send_content(200, {"paper_id": record["id"], "access_level": record["access_level"]})
-        if route == "/api/library/save-research":
-            if set(value) != {"chat_id", "job_id", "collection"} or not isinstance(value["job_id"], str) or not value["job_id"]:
-                raise ValueError("请选择已完成的文献检索。")
-            chat = self.server.chat_store.get(value["chat_id"])
-            message = next((m for m in (chat or {}).get("messages", [])
-                            if m.get("job_id") == value["job_id"] and m["role"] == "assistant"
-                            and m.get("status") == "completed"), {})
-            link = next((a["url"] for a in message.get("artifacts", [])
-                         if a["name"] == "documents.json" and a["url"].startswith("/artifacts/")), None)
-            if not link:
-                raise ValueError("本轮没有可归档的文献检索结果。")
-            from .library import MAX_BATCH_BYTES
-            source = artifact_path(self.server.out, unquote(link.removeprefix("/artifacts/")))
-            if source.name != "documents.json" or source.stat().st_size > MAX_BATCH_BYTES:
-                raise ValueError("文献记录超出单次归档上限。")
-            documents = json.loads(source.read_text(encoding="utf-8"))
-            from .papers import PROVIDERS
-            papers = [p for p in documents if p.get("provider") in PROVIDERS]
-            if not papers:
-                raise ValueError("本轮只有本地资料，没有在线检索的论文。")
-            result = self.server.library.ingest(papers, value["collection"])
-            return self.send_content(200, {key: result[key] for key in ("added", "updated", "unchanged", "collection")})
-        if route=="/api/library/update":
-            if "paper_id" not in value or set(value)-{"paper_id","tags","reading_status","notes","collection"}:
-                raise ValueError("文献更新字段无效。")
-            return self.send_content(200,self.server.library.update(value["paper_id"],**{k:v for k,v in value.items() if k!="paper_id"}))
-        if route=="/api/library/export":
-            if set(value)-{"collection"}:
-                raise ValueError("文献导出字段无效。")
-            result=self.server.library.export(self.server.out,value.get("collection") or None)
-            exports=[{"name":Path(result[k]).name,"url":"/artifacts/"+quote(Path(result[k]).relative_to(self.server.out).as_posix(),safe="/")+"?download=1"} for k in ("bibtex","markdown","csv","json")]
-            return self.send_content(200,{"exports":exports,"count":result["count"]})
-        if route=="/api/reproduction/continue":
-            if set(value)-{"study_dir","chat_id"} or not isinstance(value.get("study_dir"),str):
-                raise ValueError("需要已有复现方案目录。")
-            folder=Path(value["study_dir"]).resolve()
-            if not folder.is_relative_to(self.server.out) or not (folder/"reproduction-request.json").is_file():
-                raise ValueError("复现方案不属于当前工作区。")
-            with self.server.lock:
-                if any(j["status"] in {"queued","running"} for j in self.server.jobs.values()):
-                    return self.send_content(409,{"error":"请等待当前研究完成后再继续方案。"})
-                chat_id=value.get("chat_id") or self.server.chat_store.create("继续论文复现")["id"]
-                if not self.server.chat_store.get(chat_id):
-                    raise ValueError("会话不存在。")
-                job_id=uuid.uuid4().hex
-                self.server.chat_store.append(chat_id,"user","按已冻结方案执行复现")
-                message=self.server.chat_store.append(chat_id,"assistant","",job_id=job_id,status="pending")
-                self.server.jobs[job_id]={"id":job_id,"chat_id":chat_id,"status":"queued","message":"正在核对冻结方案…","started":time.monotonic()}
-                arguments={"resume_reproduction":str(folder),"chat_id":chat_id,"assistant_message_id":message["id"]}
-            self.server.executor.submit(self.server.execute_job,job_id,arguments)
-            return self.send_content(202,{"id":job_id,"status":"queued","chat_id":chat_id})
-        from .mcp_client import MCPHub, load_config, write_config
-        path, root = self.server.mcp_config, self.server.root
-        if route == "/api/mcp/config":
-            if set(value) != {"config"}:
-                raise ValueError("需要完整MCP配置。")
-            with self.server.lock:
-                config = write_config(path, value["config"], root)
-            return self.send_content(200, {"config": config, **MCPHub(path, root).describe()})
-        if route == "/api/mcp/demo":
-            if value:
-                raise ValueError("示范服务器不接受额外参数。")
-            with self.server.lock:
-                config = load_config(path, root)
-                config["servers"].setdefault("research-demo", {"transport": "stdio", "command": "{python}",
-                    "args": ["-m", "reproproof.mcp_demo_server"], "cwd": "{root}", "env": {}, "enabled": True,
-                    "allowed_tools": ["mean", "echo"], "auto_tools": ["mean"], "timeout_seconds": 20})
-                config = write_config(path, config, root)
-            return self.send_content(200, {"config": config, **MCPHub(path, root).describe()})
-        hub = MCPHub(path, root)
-        if route == "/api/mcp/inspect" and set(value) == {"server"}:
-            result = asyncio.run(hub.inspect(value["server"]))
-        elif route == "/api/mcp/call" and set(value) == {"server", "tool", "arguments"}:
-            result = asyncio.run(hub.call_tool(value["server"], value["tool"], value["arguments"], automatic=False))
-            folder = self.server.out / ("mcp-manual-" + uuid.uuid4().hex)
-            folder.mkdir()
-            (folder / "mcp-results.json").write_text(json.dumps({"server": value["server"], "tool": value["tool"], "arguments": value["arguments"], "result": result, "verification_recomputed": False}, ensure_ascii=False, indent=2), encoding="utf-8")
-        elif route == "/api/mcp/resource" and set(value) == {"server", "uri"}:
-            result = asyncio.run(hub.read_resource(value["server"], value["uri"]))
-        elif route == "/api/mcp/prompt" and set(value) <= {"server", "name", "arguments"} and {"server", "name"} <= set(value):
-            result = asyncio.run(hub.get_prompt(value["server"], value["name"], value.get("arguments")))
-        else:
-            raise ValueError("MCP操作参数不匹配。")
-        return self.send_content(200, result)
-
-    def do_POST(self):
-        # Drain a bounded request before replying, including rejected requests.
-        # Closing a Windows socket with unread POST bytes can reset the
-        # connection before the caller receives the intended 403/415 response.
+    def serve_forever(self):
+        import uvicorn
+        self._serving_thread = threading.current_thread()
         try:
-            length = int(self.headers.get("Content-Length", "0"))
-            upload=urlsplit(self.path).path in {"/api/uploads", "/api/library/attach-pdf"}
-            if upload and (not self.valid_host() or self.headers.get("Origin")!="http://"+self.headers.get("Host","")):
-                return self.send_content(403,{"error":"拒绝跨来源上传。"})
-            if not 0 < length <= (16*1024*1024+8192 if upload else 131072):
-                return self.send_content(413, {"error": "请求大小不合法。"})
-            self.connection.settimeout(15)
-            request_body = self.rfile.read(length)
-        except (ValueError, OSError):
-            return self.send_content(400, {"error": "请求读取失败。"})
-        if not self.valid_host() or self.headers.get("Origin") != "http://" + self.headers.get("Host", ""):
-            return self.send_content(403, {"error": "拒绝跨来源提交。请从本机工作台页面操作。"})
-        if self.headers.get("Content-Type", "").split(";", 1)[0].strip() != "application/json":
-            return self.send_content(415, {"error": "仅接受 JSON 请求。"})
-        route = urlsplit(self.path).path
-        supported = {"/api/uploads","/api/jobs", "/api/chats", "/api/mcp/config", "/api/mcp/demo", "/api/mcp/inspect", "/api/mcp/call", "/api/mcp/resource", "/api/mcp/prompt", "/api/library/update", "/api/library/export", "/api/library/attach-pdf", "/api/library/save-research", "/api/reproduction/continue",
-                     '/api/ideas/create','/api/ideas/update','/api/writing/jobs','/api/formatting/jobs','/api/figures/plot','/api/figures/diagram','/api/figures/jobs','/api/figures/cancel'}
-        supported.update({"/api/deep/jobs","/api/research-capabilities"})
-        supported.update({"/api/turns","/api/conversation-study"})
-        if route not in supported:
-            return self.send_content(404, {"error": "页面不存在。"})
-        try:
-            value = json.loads(request_body.decode("utf-8"))
-            if route not in ("/api/jobs","/api/turns"):
-                return self.management_post(route, value)
-            required = {"question", "sources", "cases", "max_actions", "max_experiments"}
-            optional = {'plot_request',"upload_ids","source_scope","paired_spec","mode", "provider", "network", "embedding", "paper_limit", "intent_provider", "chat_id", "mcp_servers", "paper_refs", "collection", "reproduction_execute",'idea_id','manuscript_run','template_id','template_stage','submission_id'}
-            if route=="/api/turns":
-                optional.update({"request_id","dataset","project_review","command","target","edit"})
-                if not isinstance(value,dict) or not re.fullmatch("[0-9a-f]{32}",str(value.get("request_id",""))) or not re.fullmatch("[0-9a-f]{32}",str(value.get("chat_id",""))):return self.send_content(400,{"error":"无效的会话或回合标识"})
-            if not isinstance(value, dict) or not required <= set(value) or set(value) - required - optional:
-                raise ValueError("请求参数不完整或包含未支持字段。")
-            if not isinstance(value["question"], str) or not 1 <= len(value["question"].strip()) <= (16000 if route=="/api/turns" else 1600):
-                raise ValueError("请输入 1–1600 字符的科研问题。")
-            for key, maximum in [("sources", 12), ("cases", 5)]:
-                names = value[key]
-                catalog = getattr(self.server, key)
-                if not isinstance(names, list) or len(names) > maximum or any(not isinstance(n, str) or n not in catalog for n in names):
-                    raise ValueError("请从页面提供的资料和协议中选择。")
-                value[key] = [catalog[n] for n in dict.fromkeys(names)]
-            for name, minimum, maximum in [("max_actions", 1, 32), ("max_experiments", 0, 5)]:
-                if type(value[name]) is not int or not minimum <= value[name] <= maximum:
-                    raise ValueError("预算超出允许范围。")
-            if value.get("mode", "legacy") not in {"legacy", "agent"} or value.get("provider", "offline") not in {"offline", "auto", "deepseek", "local"}:
-                raise ValueError("不支持的研究模式或模型。")
-            if value.get("intent_provider", "model") not in {"model", "auto", "jev", "offline"}:
-                raise ValueError("不支持的意图识别器。")
-            selected_idea=None
-            if value.get('idea_id'):
-                selected_idea=self.server.ideas.get(value['idea_id'])
-                if not selected_idea:raise ValueError('idea不存在。')
-                if not selected_idea['allow_remote'] and value.get('provider')=='deepseek':
-                    raise ValueError('此idea尚未授权远程模型。')
-            if value.get("embedding", "fastembed") not in {"lexical", "fastembed"} or type(value.get("network", True)) is not bool:
-                raise ValueError("检索参数无效。")
-            if type(value.get("paper_limit", 5)) is not int or not 1 <= value.get("paper_limit", 5) <= 8:
-                raise ValueError("论文数量超出预算。")
-            if value.get("source_scope","auto") not in {"auto","selected","expand"}:
-                raise ValueError("来源范围无效。")
-            spec=value.get("paired_spec")
-            if spec is not None and (not isinstance(spec,dict) or set(spec)!={"claim","parameters"} or not all(isinstance(v,dict) for v in spec.values())):
-                raise ValueError("配对协议需要两个对象 parameters 和 claim。")
-            refs=value.get("paper_refs",[])
-            if not isinstance(refs,list) or len(refs)>4 or any(not isinstance(r,str) or not 1<=len(r)<=1000 for r in refs):
-                raise ValueError("论文标识无效。")
-            # Browser requests use public identifiers or records already in this local library.
+            config = uvicorn.Config(
+                create_app(workbench=self), host=self.server_address[0], port=self.server_port,
+                access_log=False, log_level="warning", proxy_headers=False, ws="none", lifespan="on",
+            )
+            self._uvicorn = uvicorn.Server(config)
+            if not self._stop_requested.is_set():
+                self._uvicorn.run(sockets=[self._listener])
+        finally:
+            self._stopped.set()
 
-            if any(not (r.startswith(("arxiv:","doi:","library:","https://arxiv.org/","https://doi.org/")) or re.fullmatch(r"(?:\d{4}\.\d{4,5}(?:v\d+)?|10\.\d{4,9}/[-A-Za-z0-9._;()/:+]+)",r)) for r in refs):
-                raise ValueError("网页请使用公开论文标识或已入库记录；本地路径由CLI显式提供。")
-            from .paper_input import extract_references
-            library_refs=[r for r in dict.fromkeys([*refs,*extract_references(value["question"])]) if r.startswith("library:")]
-            library_private=False
-            for ref in library_refs:
-                rec=self.server.library.get(ref[8:])
-                if not rec:raise ValueError("所选文库条目不存在。")
-                library_private=library_private or not rec.get("public",False)
-            if library_private:
-                if value.get("provider")=="deepseek":
-                    raise ValueError("私有文库条目请选择本地或离线模式。")
-                if value.get("provider","auto")=="auto":value["provider"]="offline"
-                value.update(network=False,intent_provider="offline",mcp_servers=[],embedding="lexical")
-            if type(value.get("reproduction_execute",True)) is not bool or not isinstance(value.get("collection","默认文库"),str) or not 1<=len(value.get("collection","默认文库"))<=100:
-                raise ValueError("复现或文库选项无效。")
-            mcp_servers = value.get("mcp_servers", [])
-            if not isinstance(mcp_servers, list) or len(mcp_servers) > 4 or any(not isinstance(n, str) for n in mcp_servers):
-                raise ValueError("MCP服务器选择无效。")
-            if mcp_servers:
-                from .mcp_client import MCPHub
-                known = {s["name"] for s in MCPHub(self.server.mcp_config, self.server.root).describe()["servers"] if s["enabled"]}
-                if any(n not in known for n in mcp_servers):
-                    raise ValueError("请选择已配置且启用的MCP服务器。")
-            chat_id = value.get("chat_id")
-            if chat_id and not self.server.chat_store.exists(chat_id):
-                raise ValueError("会话不存在。")
-            uploads=self.server.uploads.resolve(chat_id,value.get("upload_ids",[]))
-            if len(value["sources"])+len(uploads)>12:raise ValueError("每轮最多选择 12 份材料。")
-            if uploads:
-                if value.get("mode")!="agent" or not chat_id:
-                    raise ValueError("上传资料需使用本会话的智能体模式。")
-                if value.get("provider")=="deepseek":
-                    raise ValueError("私有附件请选择本地、离线或自动模式。")
-                if value.get("provider","auto")=="auto":value["provider"]="offline"
-                value.update(network=False,intent_provider="offline",mcp_servers=[],embedding="lexical")
-                value["sources"]+=uploads
-            selected_manuscript=None
-            template_options(value)
-            if value.get('manuscript_run'):
-                if value.get('mode')!='agent':raise ValueError('论文排版需要智能体模式。')
-                selected_manuscript=self.server.resolve_manuscript_id(value['manuscript_run'])
-            elif value.get('mode')=='agent' and re.search(r'模板|排版|三线表|字体|字号|宋体|标题|表格|行距|页边距|版式|白底|居中|typograph|reformat|font|format.{0,12}(?:paper|manuscript)',value['question'],re.I):
-                selected_manuscript=self.server.latest_chat_manuscript(chat_id)
-            if selected_manuscript:
-                value['manuscript_run']=selected_manuscript['run_dir']
-                if selected_manuscript.get('private_input',True):
-                    if value.get('provider')=='deepseek':raise ValueError('此文稿未授权远程模型，请选择本地或离线模式。')
-                    if value.get('provider')=='auto':value['provider']='offline'
-                    value.update(network=False,intent_provider='offline',mcp_servers=[])
-            if value.get('plot_request') is not None:
-                if not isinstance(value['plot_request'],dict) or not chat_id:raise ValueError('请在本会话提交绘图规格。')
-                from .paper_figures.web_api import scoped_request
-                value['plot_request']=scoped_request(self.server,value['plot_request'],chat_id,value.get('upload_ids',[]))
-            if route=="/api/turns":
-                private=library_private or uploads or value.get("provider")=="local" or selected_idea and not selected_idea["allow_remote"] or selected_manuscript and selected_manuscript.get("private_input",True)
-                if value.get("dataset"):
-                    from .harness.catalog import Catalog
-                    meta=Catalog(self.server.out).datasets().get(value["dataset"])
-                    if not meta:raise ValueError("未登记此实验表")
-                    private=private or not meta["public"]
-                if private:self.server.mark_private_chat(chat_id)
-                if "application/x-ndjson" in self.headers.get("Accept", ""):
-                    return self.stream_turn(value)
-                result=self.server.conversation.turn(value)
-                return self.send_content(200,result)
-            with self.server.lock:
-                active = sum(j["status"] in {"queued", "running"} for j in self.server.jobs.values())
-                if active >= 2 or len(self.server.jobs) >= 100:
-                    return self.send_content(429, {"error": "已有研究正在执行，或本次服务已达到 100 个任务上限。"})
-                if chat_id and any(j.get("chat_id") == chat_id and j["status"] in {"queued", "running"} for j in self.server.jobs.values()):
-                    return self.send_content(409, {"error": "该会话仍有研究正在运行。"})
-                if not chat_id:
-                    chat_id = self.server.chat_store.create(value["question"][:60])["id"]
-                conversation = self.server.chat_store.history_to_context(chat_id)
-                # Local-model history is not silently transmitted if a later turn switches remote.
-                old = self.server.chat_store.get(chat_id)
-                private_history=self.server.chat_is_private(chat_id) or any(m.get("result", {}).get("provider") == "local" or m.get('result',{}).get('private_input') for m in old["messages"])
-                external_context = (value.get("provider") in {"deepseek", "auto"}
-                                    or value.get('intent_provider') in {'jev','auto'}
-                                    or value.get('network',True) or bool(mcp_servers))
-                if external_context and private_history:
-                    conversation = []
-                if library_private or uploads or value.get('provider')=='local' or selected_idea and not selected_idea['allow_remote'] or selected_manuscript and selected_manuscript.get('private_input',True):
-                    self.server.mark_private_chat(chat_id)
-                job_id = uuid.uuid4().hex
-                if not old["messages"] and old["title"] == "新研究":
-                    self.server.chat_store.rename(chat_id, value["question"][:60])
-                self.server.chat_store.append(chat_id, "user", value["question"])
-                pending = self.server.chat_store.append(chat_id, "assistant", "", job_id=job_id, status="pending")
-                value.update(chat_id=chat_id, assistant_message_id=pending["id"], conversation=conversation)
-                self.server.jobs[job_id] = {"id": job_id, "status": "queued", "chat_id": chat_id, "message": "等待开始研究。", "started": time.monotonic()}
-            self.server.executor.submit(self.server.execute_job, job_id, value)
-            self.send_content(202, {"id": job_id, "status": "queued", "chat_id": chat_id})
-        except (ValueError, TypeError, UnicodeError) as exc:
-            # MCP client errors omit credentials/remote bodies; other validators use bounded messages.
-            explicit_error=route.startswith(('/api/mcp/','/api/formatting/','/api/uploads','/api/library/')) or '附件' in str(exc) or '文稿' in str(exc)
-            self.send_content(400, {"error": str(exc) if explicit_error else "请求参数无效；请检查问题、资料、候选协议和预算。"})
+    def shutdown(self):
+        self._stop_requested.set()
+        if self._uvicorn is not None:
+            self._uvicorn.should_exit = True
+        if self._serving_thread is not None and self._serving_thread is not threading.current_thread():
+            self._stopped.wait()
 
+    def server_close(self):
+        self.shutdown()
+        self._listener.close()
+        self.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.server_close()
 
 def serve(root: Path, out: Path, port: int = 8765):
     """Run until Ctrl+C; keys stay server-side and requests choose a provider."""

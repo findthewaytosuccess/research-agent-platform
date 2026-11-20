@@ -7,10 +7,13 @@
   <title>ReproProof · 科研助手</title>
   <link rel="stylesheet" href="/static/app.css">
   <script defer src="/static/paired_form.js"></script>
+  <script defer src="/static/chat_projects.js"></script>
+  <script defer src="/static/library_folders.js"></script>
   <script defer src="/static/app.js"></script>
 </head>
 <body>
 <svg class="icon-definitions" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20 11.5a8 8 0 0 1-8 8H5l-3 2V11.5a9 9 0 0 1 18 0Z"/><path d="M7 9h8M7 13h5"/></symbol>
   <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 5.5C8.5 3 5 3 3 4v15c3-1 6-1 9 1 3-2 6-2 9-1V4c-2-1-5.5-1-9 1.5ZM12 6v14"/></symbol>
@@ -46,7 +49,11 @@
     <button id="library-button" class="sidebar-action"><svg class="icon"><use href="#i-book"/></svg><span>文献库</span><span id="library-count" class="tiny-count"></span></button>
     <button id="scientific-tools-button" class="sidebar-action"><svg class="icon"><use href="#i-chart"/></svg><span>绘图与科研工具</span></button>
   </nav>
-  <div class="history-title">最近的研究</div>
+  <section class="project-section" aria-labelledby="project-heading">
+    <div class="project-heading"><span id="project-heading">研究项目</span><button id="new-library-project" type="button" class="icon-button" title="新建研究项目" aria-label="新建研究项目"><svg class="icon"><use href="#i-plus"/></svg></button></div>
+    <nav id="project-tree" aria-label="项目文献分类"></nav>
+  </section>
+  <div class="history-title history-tools"><span>最近的对话</span><button type="button" id="chat-trash-open" class="text-button">回收站</button></div>
   <nav id="chat-list" class="chat-list" aria-label="历史研究"></nav>
   <div id="history-empty" class="history-empty">从第一个问题开始。<br>你的研究记录会保存在这里。</div>
   <div class="sidebar-bottom">
@@ -66,9 +73,16 @@
       <button role="menuitemradio" aria-checked="false" data-provider="offline"><span class="menu-icon"><svg class="icon"><use href="#i-flask"/></svg></span><span><strong>离线基线</strong><small>不调用模型，核算与验证已有资料</small></span><svg class="icon menu-check"><use href="#i-check"/></svg></button>
       <button class="menu-footer" data-open-panel="settings" role="menuitem"><svg class="icon"><use href="#i-sliders"/></svg>更多研究设置</button>
     </div></div></div>
-    <div class="topbar-right"><span id="chat-title" class="chat-title">新的研究</span><button id="header-new-chat" class="icon-button" aria-label="新建研究" title="新建研究"><svg class="icon"><use href="#i-edit"/></svg></button><button id="evidence-button" class="quiet-button" aria-label="查看研究证据"><svg class="icon"><use href="#i-book"/></svg><span>证据</span></button></div>
+    <div class="topbar-right"><button type="button" id="chat-project-back" class="quiet-button" hidden></button><span id="chat-title" class="chat-title">新的研究</span><button id="current-chat-menu" type="button" class="icon-button" aria-label="管理当前对话" title="管理当前对话" hidden>⋯</button><button id="header-new-chat" class="icon-button" aria-label="新建研究" title="新建研究"><svg class="icon"><use href="#i-edit"/></svg></button><button id="evidence-button" class="quiet-button" aria-label="查看研究证据"><svg class="icon"><use href="#i-book"/></svg><span>证据</span></button></div>
   </header>
 
+  <section id="project-page" class="project-page" aria-labelledby="project-page-title" hidden>
+    <div class="project-page-inner">
+      <div class="project-page-heading"><h1 id="project-page-title" tabindex="-1"></h1><button id="project-library" type="button" class="secondary-button">项目文献</button></div>
+      <div class="project-conversations-heading"><h2 id="project-list-title">项目对话</h2><button type="button" id="project-chat-new" class="primary-button">新建对话</button></div>
+      <div id="project-chats"></div><p id="project-empty" class="field-help" role="status"></p>
+    </div>
+  </section>
   <div id="conversation-scroll" class="conversation-scroll">
     <section id="welcome" class="welcome">
       <p class="welcome-kicker"><svg class="icon"><use href="#i-spark"/></svg>你的科研思考伙伴</p>
@@ -212,13 +226,26 @@
       <div class="panel-intro"><h3>检索并整理文献</h3></div>
       <form id="library-discover">
         <div class="field"><label for="library-topic">在线检索词、DOI 或 arXiv 编号</label><input id="library-topic" required maxlength="500" placeholder="例如 wind power forecasting"></div>
-        <div class="field"><label for="library-destination">专题文库</label><input id="library-destination" maxlength="100" placeholder="默认文库"></div>
+        <div class="field"><label for="library-destination">专题文库</label><input id="library-destination" maxlength="120" placeholder="默认文库"></div>
         <button type="submit" class="primary-button">联网检索并入库</button>
         <p class="field-help">按主题检索每次最多收录 3 篇，同时尝试获取开放全文。</p>
       </form>
       <h3>已收藏的文献</h3>
       <form id="library-search-form" class="library-search-form"><label class="sr-only" for="library-query">搜索文献库</label><input id="library-query" type="search" maxlength="600" placeholder="搜索题名、作者、DOI 或标签"><button class="icon-button" type="submit" aria-label="搜索文献库"><svg class="icon"><use href="#i-search"/></svg></button></form>
-      <div class="field"><label for="library-collection">筛选文库</label><select id="library-collection"><option value="">全部文库</option></select></div>
+      <div class="field"><label for="library-collection">研究项目与分类</label><select id="library-collection"><option value="">全部文献</option></select></div>
+      <div class="button-row project-controls">
+        <button id="folder-create" type="button" class="text-button">新建项目</button>
+        <button id="folder-rename" type="button" class="text-button" hidden>重命名</button>
+        <button id="folder-delete" type="button" class="text-button" hidden>删除空分类</button>
+      </div>
+      <div id="folder-batch" class="folder-batch" hidden>
+        <span id="folder-selection-count"></span>
+        <select id="folder-target" aria-label="归档目标"></select>
+        <button id="folder-file" class="secondary-button" type="button">加入分类</button>
+        <button id="folder-move" class="text-button" type="button" hidden>移到分类</button>
+        <button id="folder-use" class="text-button" type="button">加入本轮资料</button>
+      </div>
+      <datalist id="folder-paths"></datalist>
       <div class="field"><label for="library-access">全文状态</label><select id="library-access"><option value="all">全部文献</option><option value="missing">待补全文</option><option value="fulltext">已有全文</option></select></div>
       <div class="button-row"><button id="library-refresh" class="text-button">刷新文库</button><button id="library-export" class="secondary-button"><svg class="icon"><use href="#i-external"/></svg>导出当前文库</button></div>
       <p id="library-status" class="field-help" role="status"></p>
@@ -247,5 +274,28 @@
   </div>
 </aside>
 <div id="toast" class="toast" role="status" hidden></div>
+<dialog id="chat-manage" aria-labelledby="chat-manage-title">
+  <form id="chat-manage-form">
+    <h3 id="chat-manage-title">管理对话</h3><p id="chat-manage-description" class="field-help"></p>
+    <div class="chat-command-list" id="chat-commands">
+      <button id="chat-rename" class="secondary-button" type="button">重命名</button>
+      <button id="chat-move" class="secondary-button" type="button">移动到项目</button>
+      <button id="chat-trash" class="text-button" type="button">删除对话</button>
+    </div>
+    <label id="chat-name-field" class="field" hidden>对话名称<input id="chat-name" maxlength="120" autocomplete="off"></label>
+    <label id="chat-project-field" class="field" hidden>目标项目<select id="chat-project-target"></select></label>
+    <p id="chat-manage-error" class="field-help" role="alert"></p>
+    <div class="button-row"><button id="chat-manage-close" type="button" class="secondary-button">关闭</button><button id="chat-manage-save" type="submit" class="primary-button" hidden>保存</button></div>
+  </form>
+</dialog>
+<dialog id="folder-dialog" aria-labelledby="folder-dialog-title">
+  <form id="folder-form">
+    <h3 id="folder-dialog-title">新建研究项目</h3>
+    <p id="folder-parent" class="field-help"></p>
+    <div class="field" id="folder-name-field"><label for="folder-name">名称</label><input id="folder-name" maxlength="100" autocomplete="off" required></div>
+    <p id="folder-error" class="field-help" role="alert"></p>
+    <div class="button-row"><button type="button" id="folder-dismiss" class="secondary-button">取消</button><button id="folder-confirm" class="primary-button" type="submit">创建</button></div>
+  </form>
+</dialog>
 </body>
 </html>

@@ -120,8 +120,8 @@ function resizeComposer() {
   $('character-count').textContent = node.value.length + ' / ' + node.maxLength; $('character-count').hidden = node.value.length < 1300;
   syncConversationLayout();
 }
-function saveDraft() { try { const key = 'reproproof-draft-' + (state.chatId || 'new'); if ($('question').value) sessionStorage.setItem(key, $('question').value); else sessionStorage.removeItem(key); } catch (_) {} }
-function restoreDraft() { try { $('question').value = sessionStorage.getItem('reproproof-draft-' + (state.chatId || 'new')) || ''; } catch (_) { $('question').value = ''; } resizeComposer(); }
+function saveDraft() { try { const key = 'reproproof-draft-' + (state.chatId || chatProjects.newDraftKey()); if ($('question').value) sessionStorage.setItem(key, $('question').value); else sessionStorage.removeItem(key); } catch (_) {} }
+function restoreDraft() { try { $('question').value = sessionStorage.getItem('reproproof-draft-' + (state.chatId || chatProjects.newDraftKey())) || ''; } catch (_) { $('question').value = ''; } resizeComposer(); }
 function closeSidebar() { const restore = matchMedia('(max-width: 760px)').matches && $('sidebar').contains(document.activeElement); $('sidebar').classList.remove('open'); $('sidebar-overlay').hidden = true; syncSidebar(); if (restore) $('sidebar-toggle').focus(); }
 function syncSidebar() {
   const mobile = matchMedia('(max-width: 760px)').matches;
@@ -175,16 +175,19 @@ function switchPanel(panel) {
 function closeDrawer() { if ($('drawer').hidden) return; $('drawer').hidden = true; $('drawer-overlay').hidden = true; $('workspace').inert = false; syncSidebar(); if (state.drawerFocus && document.contains(state.drawerFocus) && !state.drawerFocus.closest('[inert]')) state.drawerFocus.focus(); else $('question').focus(); }
 
 function renderHistory() {
-  $('chat-list').replaceChildren(); $('history-empty').hidden = state.chats.length > 0;
-  for (const chat of state.chats) {
-    const button = el('button', chat.id === state.chatId ? 'active' : '');
-    button.append(el('span', '', chat.title || '未命名研究')); button.title = chat.title || '未命名研究';
-    if (chat.id === state.chatId) button.setAttribute('aria-current', 'page');
-    button.onclick = () => loadChat(chat.id).catch(error => toast(error.message, true));
-    $('chat-list').append(button);
-  }
+  $('chat-list').replaceChildren(...state.chats.map(chat=>chatProjects.row(chat,true)));
+  $('history-empty').hidden=state.chats.length>0;
+  libraryFolders.updateChatCounts();chatProjects.render();
 }
-async function loadHistory() { const data = await api('/api/chats'); state.chats = data.chats || []; renderHistory(); }
+let historySequence=0;
+async function loadHistory() {
+  const sequence=++historySequence,data=await api('/api/chats');
+  if(sequence!==historySequence)return;
+  state.chats=data.chats||[];renderHistory();
+}
+function createChatForView(title, projectId=chatProjects.id) {
+  return api('/api/chats',{title, project_id:projectId});
+}
 function renderUploads() {
   const box=$('chat-uploads'); box.replaceChildren();
   for(const file of state.uploads){
@@ -212,7 +215,7 @@ async function uploadFiles(providedFiles) {
   const sequence = state.chatSeq;
   let chatId = state.chatId;
   try {
-  if(!chatId){let chat=await api('/api/chats',{title:'新研究'}); if (sequence !== state.chatSeq) return; chatId=chat.id; saveDraft(); state.chatId=chatId; saveDraft(); try{sessionStorage.removeItem('reproproof-draft-new');localStorage.setItem('reproproof-current-chat',chatId);}catch(_){} await loadHistory();}
+  if(!chatId){let chat=await createChatForView('新研究'); if (sequence !== state.chatSeq) return; chatId=chat.id; saveDraft(); state.chatId=chatId; saveDraft(); try{sessionStorage.removeItem('reproproof-draft-'+chatProjects.newDraftKey());localStorage.setItem('reproproof-current-chat',chatId);}catch(_){} await loadHistory();}
   for(const file of files){
     const encoded=await encodedAttachment(file);
     const record=await api('/api/uploads',{chat_id:chatId,name:file.name,content:encoded});
@@ -223,7 +226,7 @@ async function uploadFiles(providedFiles) {
   } finally { state.uploadBusy = false; resizeComposer(); }
 }
 $('file-upload').onchange=()=>uploadFiles().catch(e=>toast(e.message,true));
-async function loadChat(id) {
+async function loadChat(id, navigation=true) {
   saveDraft(); closePopovers(); const sequence = ++state.chatSeq;
   const [chat, attachments] = await Promise.all([api('/api/chats/' + encodeURIComponent(id)),api('/api/uploads?chat_id='+encodeURIComponent(id))]);
   if (sequence !== state.chatSeq) return;
@@ -231,6 +234,7 @@ async function loadChat(id) {
   selectFiles('sources', []); selectFiles('cases', []); $('paper-refs').value=''; $('plan-only').checked=false;
   state.uploads=attachments.uploads || [];state.selectedUploads.clear();renderUploads();window.pairedForm.reset();
   state.pollToken++; state.chatId = chat.id; state.messages = turnMessages(chat.messages || [], chat.id); state.busy = false; state.evidence = null;
+  chatProjects.setChat(chat.project_id); if(navigation)chatProjects.address('chat',chat.id);
   state.selectedIdeaId = null; state.selectedIdea = null; renderIdeaSelector();
   state.selectedManuscript = null; renderManuscriptSelector(); updateSelections();
   $('chat-title').textContent = chat.title || '研究记录'; closeSidebar(); renderMessages(); renderHistory(); restoreDraft(); $('composer-state').textContent = '根据证据回答，重要结论请核验。';
@@ -240,10 +244,12 @@ async function loadChat(id) {
   showConversationState().catch(()=>{});
   scrollToBottom(true);
 }
-function newChat() {
+function newChat(projectId=null, navigation=true) {
   saveDraft(); state.chatSeq++; if($('search-dialog').open)$('search-dialog').close(); closePopovers(); closeDrawer();
   state.uploads=[];state.selectedUploads.clear();renderUploads();window.pairedForm.reset();
   state.pollToken++; state.chatId = null; state.messages = []; state.busy = false; state.evidence = null;
+  chatProjects.setChat(projectId);
+  if(navigation)chatProjects.address(projectId?'draft_project':null,projectId);
   state.selectedIdeaId = null; state.selectedIdea = null; renderIdeaSelector();
   state.selectedManuscript = null; renderManuscriptSelector();
   $('chat-title').textContent = '新的研究'; $('paper-refs').value = ''; selectFiles('sources', []); selectFiles('cases', []); $('plan-only').checked = false; updateSelections(); renderMessages(); renderHistory(); restoreDraft(); closeSidebar(); $('composer-state').textContent = '根据证据回答，重要结论请核验。';
@@ -444,6 +450,8 @@ async function sendQuestion(event) {
   let pairedSpec;
   try { pairedSpec = window.pairedForm.read(); } catch (error) { toast(error.message,true); return; }
   const payload = { question, chat_id: state.chatId, sources: selectedFiles('sources'), cases: selectedFiles('cases'), max_actions: Number($('actions').value), max_experiments: Number($('experiments').value), mode: 'agent', provider: $('provider').value, intent_provider: $('intent-provider').value, network: $('network').checked, embedding: $('embedding').value, paper_limit: Number($('papers').value), mcp_servers: [...state.selectedServers], paper_refs: paperReferences(), collection: $('collection').value.trim() || '默认文库', reproduction_execute: !$('plan-only').checked, upload_ids: [...state.selectedUploads], source_scope: $('source-scope').value };
+  const folderId = libraryFolders.targetFor(payload.collection);
+  if (folderId) payload.folder_id = folderId;
   if (pairedSpec) payload.paired_spec = pairedSpec;
   if (state.selectedIdeaId) payload.idea_id = state.selectedIdeaId;
   Object.assign(payload,templateSelection('paper'));
@@ -464,12 +472,12 @@ async function sendQuestion(event) {
   const visible = () => state.chatId === turn.chat && (turn.chat !== null || sequence === state.chatSeq);
   try {
     if (!payload.chat_id) {
-      const chat = await api('/api/chats',{title:question.slice(0,35)});
+      const chat = await createChatForView(question.slice(0,35));
       turn.chat = payload.chat_id = chat.id;
       if (sequence === state.chatSeq) {
-        state.chatId = chat.id; $('chat-title').textContent = chat.title;
+        state.chatId = chat.id; chatProjects.address('chat',chat.id,true); $('current-chat-menu').hidden=false; $('chat-title').textContent = chat.title;
         localStorage.setItem('reproproof-current-chat',chat.id);
-        sessionStorage.removeItem('reproproof-draft-new'); saveDraft();
+        sessionStorage.removeItem('reproproof-draft-'+chatProjects.newDraftKey()); saveDraft();
       }
     }
     const signature=JSON.stringify([payload,selectedTable,review]);
@@ -528,7 +536,9 @@ async function refreshTurnChat(id){
 async function watchTurn(chat,id){
   if(watchingTurns.has(id))return;watchingTurns.add(id);
   try{while(chat===state.chatId){const j=await api('/api/jobs/'+id);if(chat!==state.chatId)break;
-    if(!['running','queued'].includes(j.status)){await refreshTurnChat(chat);break;}
+    if(!['running','queued'].includes(j.status)){
+      await refreshTurnChat(chat);libraryFolders.refresh().catch(()=>{});break;
+    }
     const message = state.messages.find(m => m.job_id === id && m.role === 'assistant');
     const article = message && $('messages').querySelector('[data-message-id="'+message.id+'"]');
     if (article) { showProgress(article, j); scrollToBottom(); }
@@ -642,7 +652,8 @@ $('save-search').onsubmit = async event => {
   button.disabled = true;
   try {
     const result = await api('/api/library/save-research', {chat_id: state.chatId, job_id: job,
-      collection: $('save-search-collection').value.trim() || '默认文库'});
+      collection: $('save-search-collection').value.trim() || '默认文库',
+      folder_id: libraryFolders.targetFor($('save-search-collection').value.trim())});
     if (form.dataset.job === job) $('save-search-status').textContent =
       result.collection + ' · 新增 ' + result.added + '，更新 ' + result.updated + '，已收录 ' + result.unchanged + '。';
     await loadLibrary();
@@ -655,24 +666,21 @@ const readingLevels = { unread: '未读', reading: '阅读中', reviewed: '已�
 const acquisitionLevels = { fulltext_acquired: '已验证正文', abstract_only: '当前仅有摘要', metadata_only: '当前仅有题录', access_failed: '全文获取暂未成功' };
 async function loadLibrary() {
   const sequence = ++state.librarySeq;
-  const selected = $('library-collection').value;
-  const query = new URLSearchParams();
-  if (selected) query.set('collection', selected);
+  const query = new URLSearchParams(libraryFolders.filter());
   if ($('library-query').value.trim()) query.set('q', $('library-query').value.trim());
   $('library-status').textContent = '正在读取文献库…';
   try {
     const data = await api('/api/library?' + query.toString());
     if (sequence !== state.librarySeq) return;
     state.libraryPapers = data.papers || [];
-    const collections = [...new Set([...(data.collections || []), ...(selected ? [selected] : [])])];
-    const select = $('library-collection'); select.replaceChildren();
-    const all = el('option', '', '全部文库'); all.value = ''; select.append(all);
-    collections.forEach(name => { const option = el('option', '', name); option.value = name; select.append(option); });
-    select.value = selected;
-    $('library-count').textContent = selected || $('library-query').value.trim() ? '·' : String(state.libraryPapers.length);
+    libraryFolders.catalog(data);
     renderLibrary();
   } catch (error) {
     if (sequence !== state.librarySeq) return;
+    if (query.has('folder_id') && error.message.includes('不存在')) {
+      await libraryFolders.refresh();
+      if (!libraryFolders.scope) return loadLibrary();
+    }
     $('library-status').textContent = '文献库暂未读取：' + error.message;
     throw error;
   }
@@ -684,6 +692,7 @@ function libraryField(labelText, control) {
 }
 function renderLibrary() {
   const container = $('library-papers'); container.replaceChildren();
+  libraryFolders.clearPicked();
   const missing = state.libraryPapers.filter(paper => paper.access_level !== 'fulltext').length;
   const filter = $('library-access').value;
   const papers = state.libraryPapers.filter(paper => filter === 'all' ||
@@ -695,7 +704,9 @@ function renderLibrary() {
   }
   for (const paper of papers) {
     const card = el('article', 'library-card');
-    const title = el('h4', '', paper.title || '未提供题名'); card.append(title);
+    const heading=el('div','project-paper-heading');
+    const title = el('h4', '', paper.title || '未提供题名');
+    heading.append(libraryFolders.checkbox(paper),title); card.append(heading);
     const meta = el('div', 'library-meta');
     meta.append(el('span', 'library-level ' + (paper.access_level || 'metadata'), evidenceLevels[paper.access_level] || '级别未知'));
     meta.append(el('span', 'library-reading', readingLevels[paper.reading_status] || '未读'));
@@ -709,8 +720,9 @@ function renderLibrary() {
     const actions = el('div', 'library-actions');
     const reproduce = el('button', 'library-reproduce', '复现这篇'); reproduce.type = 'button';
     reproduce.onclick = () => {
+      if(chatProjects.page)newChat(chatProjects.id);
       $('paper-refs').value = 'library:' + paper.id;
-      if (paper.collection) $('collection').value = paper.collection;
+      if (libraryFolders.current() || paper.collection) $('collection').value = libraryFolders.current()?.path || paper.collection;
       const task = $('plan-only').checked ? '本轮仅制定完整复现方案并列出证据缺口，不执行实验。' : '请先制定完整方案并检查证据与环境，再按可执行的固定流程运行实验并独立核验。';
       $('question').value = '请复现选中的论文《' + String(paper.title || '未提供题名').slice(0, 300) + '》的实验。' + task;
       updateSelections(); resizeComposer(); closeDrawer(); $('question').focus();
@@ -780,14 +792,15 @@ function renderLibrary() {
       catch (error) { status.textContent = '未保存：' + error.message; }
       finally { save.disabled = false; }
     };
-    details.append(save, status); card.append(details); container.append(card);
+    details.append(save, status);
+    libraryFolders.memberships(paper,details);
+    card.append(details); container.append(card);
   }
 }
 async function exportLibrary() {
   $('library-export').disabled = true;
   try {
-    const selected = $('library-collection').value;
-    const data = await api('/api/library/export', selected ? { collection: selected } : {});
+    const data = await api('/api/library/export', libraryFolders.filter());
     const container = $('library-export-links'); container.replaceChildren(); container.hidden = false;
     container.append(el('p', 'field-help', '已导出 ' + (data.count ?? '当前') + ' 条文献。导出范围按文库选择，搜索词不缩小导出范围。'));
     for (const file of data.exports || []) {
@@ -933,7 +946,7 @@ async function startWritingIdea() {
   const token = ++state.pollToken; let chatId = state.chatId;
   try {
     if (!chatId) {
-      const chat = await api('/api/chats', { title: ('撰写 ' + idea.title).slice(0, 100) });
+      const chat = await createChatForView(('撰写 ' + idea.title).slice(0, 100));
       if (state.pollToken !== token) return;
       state.chatId = chatId = chat.id; $('chat-title').textContent = chat.title;
       try { localStorage.setItem('reproproof-current-chat', chatId); } catch (_) {}
@@ -1088,9 +1101,9 @@ window.addEventListener('pagehide',saveDraft);
 $('composer').addEventListener('submit', sendQuestion);
 $('question').addEventListener('input', ()=>{resizeComposer();saveDraft();});
 $('question').addEventListener('keydown', event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); $('composer').requestSubmit(); } });
-$('new-chat').onclick = newChat;
+$('new-chat').onclick = () => newChat();
 document.querySelector('.brand').addEventListener('click',event=>{if(event.button===0 && !event.ctrlKey && !event.metaKey && !event.shiftKey){event.preventDefault();newChat();}});
-$('header-new-chat').onclick = newChat;
+$('header-new-chat').onclick = () => newChat(chatProjects.id);
 $('sidebar-toggle').onclick = toggleSidebar;
 $('sidebar-close').onclick = ()=>{if(matchMedia('(max-width: 760px)').matches)closeSidebar();else toggleSidebar();$('sidebar-toggle').focus();};
 $('sidebar-overlay').onclick = closeSidebar;
@@ -1108,20 +1121,23 @@ $('library-discover').onsubmit = async event => {
   if (state.busy) { toast('请等当前研究结束后再开始检索。'); return; }
   const topic = $('library-topic').value.trim();
   if (!topic) return;
-  const collection = $('library-destination').value.trim() || $('library-collection').value || '默认文库';
+  const collection = $('library-destination').value.trim() || libraryFolders.current()?.path || '默认文库';
   const button = event.currentTarget.querySelector('button');
   button.disabled = true;
   try {
     const job = await api('/api/jobs', {question: '整理文献：' + topic, mode: 'agent', provider: 'offline',
       intent_provider: 'offline', network: true, embedding: 'lexical', source_scope: 'expand',
       sources: [], cases: [], max_actions: 1, max_experiments: 0, paper_limit: 3,
-      collection});
+      collection, folder_id:libraryFolders.targetFor(collection), chat_project_id:chatProjects.id});
     closeDrawer(); await loadChat(job.chat_id); await loadHistory();
   } catch (error) { toast(error.message, true); }
   finally { button.disabled = false; }
 };
 $('library-query').addEventListener('input', () => { clearTimeout(loadLibrary.timer); loadLibrary.timer = setTimeout(() => loadLibrary().catch(error => toast(error.message, true)), 350); });
-$('library-collection').onchange = () => loadLibrary().catch(error => toast(error.message, true));
+$('library-collection').onchange = () => {
+  libraryFolders.setScope($('library-collection').value);
+  loadLibrary().catch(error => toast(error.message,true));
+};
 $('library-access').onchange = renderLibrary;
 $('library-refresh').onclick = () => loadLibrary().catch(error => toast(error.message, true));
 $('library-export').onclick = exportLibrary;
@@ -1150,7 +1166,7 @@ $('mcp-demo').onclick = async () => { $('mcp-demo').disabled = true; try { await
 $('mcp-save').onclick = async () => { try { const config = JSON.parse($('mcp-config').value); await api('/api/mcp/config', { config }); delete $('mcp-config').dataset.dirty; await loadMCP(); $('mcp-config-status').textContent = '服务器配置已保存。'; } catch (error) { $('mcp-config-status').textContent = '未保存：' + error.message; } };
 $('mcp-call').onclick = async () => { if (!state.tool) return; $('mcp-call').disabled = true; $('mcp-call-result').hidden = false; $('mcp-call-result').textContent = '正在调用工具…'; try { const args = JSON.parse($('mcp-arguments').value); const value = await api('/api/mcp/call', { ...state.tool, arguments: args }); $('mcp-call-result').textContent = JSON.stringify(value, null, 2); } catch (error) { $('mcp-call-result').textContent = '调用未完成：' + error.message; } finally { $('mcp-call').disabled = false; } };
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape') { if($('search-dialog').open)return;if(document.querySelector('.popover:not([hidden])'))closePopovers(true);else if(!$('drawer').hidden)closeDrawer();else{closeSidebar();$('drop-overlay').hidden=true;} }
+  if (event.key === 'Escape') { if($('search-dialog').open || $('folder-dialog').open || $('chat-manage').open)return;if(document.querySelector('.popover:not([hidden])'))closePopovers(true);else if(!$('drawer').hidden)closeDrawer();else{closeSidebar();$('drop-overlay').hidden=true;} }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); openSearch(); }
   if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'o') { event.preventDefault(); newChat(); }
   if (event.key === 'Tab' && !$('drawer').hidden) {
@@ -1164,17 +1180,17 @@ document.addEventListener('keydown', event => {
 async function initialize() {
   try {document.body.classList.toggle('sidebar-collapsed',localStorage.getItem('reproproof-sidebar-collapsed')==='true');}catch(_){}
   syncSidebar(); updateModel(); syncNetwork(); restoreDraft();
-  const results = await Promise.allSettled([loadCatalog(), loadHistory(), loadMCP(), loadTemplates()]);
+  const results = await Promise.allSettled([loadCatalog(), loadHistory(), loadMCP(), loadTemplates(), libraryFolders.initialize()]);
   for (const result of results) if (result.status === 'rejected') toast(result.reason.message, true);
-  let previous; try { previous = new URLSearchParams(location.search).get('chat') || localStorage.getItem('reproproof-current-chat'); } catch (_) {}
-  if (previous && state.chats.some(chat => chat.id === previous)) try { await loadChat(previous); } catch (error) { toast(error.message, true); }
+  chatProjects.initialize();
+  await chatProjects.fromUrl(true).catch(e=>toast(e.message,true));
 }
 let paperFigureJob = null;
 async function submitPaperFigure(resume = false) {
   if (state.busy) return toast('请等待当前界面任务结束，或取消当前绘图。', true);
   state.busy = true; resizeComposer();
   try {
-    if (!state.chatId) { const c = await api('/api/chats', { title: '论文绘图' }); state.chatId = c.id; $('chat-title').textContent = c.title; }
+    if (!state.chatId) { const c = await createChatForView('论文绘图'); state.chatId = c.id; $('chat-title').textContent = c.title; }
     let payload = { chat_id: state.chatId };
     if (resume) {
       payload.resume = $('pf-resume').value.trim();

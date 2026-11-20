@@ -25,6 +25,55 @@ class StreamTests(unittest.TestCase):
         self.assertEqual(visible_reply(r'{"action":"respond","reply":"hi\uD83D\uDE80', True), "hi🚀")
         self.assertEqual(visible_reply(r'{"reply":"quote: \"hello\"', False), 'quote: "hello"')
 
+    def test_disconnected_reader_does_not_cancel_or_duplicate_committed_turn(self):
+        from reproproof.chat_stream import reply_preview
+
+        release = threading.Event()
+        provider_calls = []
+
+        def client_factory(*args, **kwargs):
+            def respond(messages):
+                provider_calls.append(messages)
+                emit, _ = reply_preview.get()
+                emit("delta", text="前半")
+                if not release.wait(6):
+                    raise TimeoutError("test did not release the provider")
+                respond.calls.append({"usage": {"total_tokens": 17}})
+                return {"action": "respond", "reply": "前半和后半", "changes": []}
+
+            respond.calls = []
+            return "fixture", respond
+
+        with tempfile.TemporaryDirectory() as tmp, patch("reproproof.planner._live_client", client_factory):
+            server = WorkbenchServer(Path(__file__).resolve().parents[1], Path(tmp), 0)
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            try:
+                chat = server.chat_store.create()["id"]
+                base = f"http://127.0.0.1:{server.server_port}"
+                payload = dict(chat_id=chat, request_id=uuid.uuid4().hex, question="解释测量误差。",
+                               provider="local", mode="agent", sources=[], cases=[], max_actions=2, max_experiments=1)
+                body = json.dumps(payload).encode()
+                headers = {"Origin": base, "Content-Type": "application/json"}
+                client = build_opener(ProxyHandler({}))
+                request = Request(base+"/api/turns", data=body, headers={**headers,"Accept":"application/x-ndjson"})
+                with client.open(request, timeout=8) as stream:
+                    while json.loads(stream.readline())["event"] != "delta":
+                        pass
+                # A live provider call must not occupy the ASGI event loop.
+                with client.open(base+"/api/chats/"+chat, timeout=3) as response:
+                    self.assertEqual(json.load(response)["messages"][-1]["content"], "")
+                release.set()
+                with client.open(Request(base+"/api/turns", data=body, headers=headers), timeout=8) as response:
+                    self.assertEqual(json.load(response)["reply"], "前半和后半")
+                self.assertEqual(len(provider_calls), 1)
+                self.assertEqual(len(server.chat_store.get(chat)["messages"]), 2)
+            finally:
+                release.set()
+                server.shutdown()
+                worker.join(10)
+                server.server_close()
+
     def test_incomplete_stream_is_not_a_completed_reply(self):
         chunk = json.dumps({"choices":[{"delta":{"content":'{"action":"respond","reply":"部分'}}]}).encode()
         events = []

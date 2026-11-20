@@ -13,7 +13,7 @@
 | `methods.py` | 完整章节分块和引用，稳定节点/端口/连接 ID，局部画布及父层箭头，SVG/draw.io |
 | `paper.py` / 现有 template_export | 原始模板真实编译获取 columnwidth/textwidth，图注、正文引用、嵌入字体及页面预览 |
 | `runner.py` / 现有 formatting_agent 环境函数 | 有界独立工作进程、任务锁、取消、恢复、哈希缓存、验收后发布、完整复现包 |
-| 现有 `web.py` / `static` | 沿用 ThreadingHTTPServer + ThreadPoolExecutor、聊天、上传、进度轮询和下载；本仓库没有 FastAPI/SSE，未新增一套不兼容服务 |
+| 工作台 API 与静态前端 | 绘图接口由 FastAPI 写作绘图路由注册，科研线程池运行绘图任务，前端按作业 ID 查询进度并下载产物。 |
 | 现有 `agent.py` / `mcp_figure_server.py` | Agent 图节点接入，MCP `render_paper_figure`，避免论文数据图误走示意图默认样例 |
 
 旧入口真实失败：`kind=heatmap` 被 `normalize_plot` 拒绝，仅支持 line/scatter/bar。旧版本保存在 `runs/paper-plot-baseline-20261118`，对照脚本从这个源码副本执行旧实现。新流程调试时还实际暴露并修复了 NumPy 整数日志序列化、Windows 默认 GBK 读取 UTF-8 审计文件、不可见刻度误报裁切、LaTeX 字符串边界、长图例压缩绘图区等问题。完整实验和故障注入的边界分别记录，不把缺少检测器说成旧图一定画错了。

@@ -20,7 +20,7 @@ class LibraryWebTests(unittest.TestCase):
             def call(path,body=None):
                 req=Request(base+path,data=json.dumps(body).encode() if body is not None else None,
                             headers={"Origin":base,"Content-Type":"application/json"})
-                with urlopen(req,timeout=5) as r:return r.read().decode(),dict(r.headers)
+                with urlopen(req,timeout=5) as r:return r.read().decode(),r.headers
             try:
                 server.library.ingest([{"title":"A paper","doi":"10.1234/test","year":2020,"text":"source text","access_level":"fulltext","provider":"arxiv","public":True}],"test")
                 body,_=call("/api/library?collection=test");paper=json.loads(body)["papers"][0]

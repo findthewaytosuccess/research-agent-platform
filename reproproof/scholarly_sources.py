@@ -97,6 +97,8 @@ def _request_json(provider, path, params=None):
         raise SourceError(f"{provider}: API connection failed or timed out.", "connection_error") from None
     if len(body) > MAX_BYTES:
         raise SourceError("Scholarly API response exceeds the size limit.", "response_too_large")
+    if length is not None and len(body) != length:
+        raise SourceError(f"{provider}: API response was incomplete.", "connection_error")
     try:
         data = json.loads(body.decode("utf-8"))
     except (ValueError, UnicodeError, RecursionError):

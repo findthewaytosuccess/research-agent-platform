@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 import re
 import sqlite3
+import tempfile
 import unicodedata
 from urllib.parse import urlsplit
 import uuid
@@ -554,6 +555,89 @@ class LiteratureLibrary:
         with closing(self._connect()) as db:
             row = db.execute("SELECT * FROM papers WHERE id=?", (paper_id,)).fetchone()
             return self._record(db, row) if row else None
+
+    def attach_pdf(self, paper_id, raw):
+        """Bind a user-supplied PDF to an existing publication after checking its identity."""
+        from .paper_access import _check_pdf_content
+        from .paper_input import pdf_text
+        from .papers import PaperError
+
+        _identifier(paper_id)
+        try:
+            text, pages, mapping = pdf_text(raw)
+        except PaperError as exc:
+            raise LibraryError("无法提取 PDF 正文，请使用带文字层的完整论文（最大 12 MiB）。") from exc
+        digest = hashlib.sha256(raw).hexdigest()
+        text_bytes = text.encode("utf-8")
+        text_digest = hashlib.sha256(text_bytes).hexdigest()
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM papers WHERE id=?", (paper_id,)).fetchone()
+            if not row:
+                raise LibraryError("文库条目不存在。")
+            previous = json.loads(row["data_json"])
+            if previous.get("identity_conflict"):
+                raise LibraryError("该条目的出版标识存在冲突，请先核对题录。")
+            if previous["access_level"] == "fulltext":
+                if previous.get("raw_sha256") == digest:
+                    self._read_fulltext(previous)
+                    return self._record(db, row)
+                raise LibraryError("该条目已有全文，已保留原件。")
+            try:
+                _check_pdf_content(previous, text, pages, mapping)
+            except PaperError as exc:
+                raise LibraryError("PDF 首页题名、出版标识或正文与题录无法核对，原记录已保留。") from exc
+
+            root = self.path.parent / "private-uploads" / (self.path.stem + "-pdfs")
+            folder = root / digest
+            raw_path, text_path = folder / "original.pdf", folder / "source.txt"
+            acquisition = {"status": "fulltext_acquired", "route": "user_supplied_pdf",
+                           "verified_format": "pdf", "attempts": [],
+                           "reason": "用户导入 PDF，已核对论文身份并提取逐页正文。文件仅在本机使用。"}
+            incoming, _ = _normalize({
+                "id": digest, "title": previous["title"], "provider": "user_supplied_pdf",
+                "url": previous.get("url"), "public": False, "access_level": "fulltext",
+                "raw_path": str(raw_path), "raw_sha256": digest, "text_path": str(text_path),
+                "content_sha256": text_digest, "acquisition": acquisition,
+            })
+            merged = _merge(previous, incoming)
+            if folder.exists():
+                if (not raw_path.is_file() or not text_path.is_file() or
+                        raw_path.read_bytes() != raw or text_path.read_bytes() != text_bytes):
+                    raise LibraryError("已保存文件与校验记录不一致，请检查本机文库。")
+            else:
+                root.mkdir(parents=True, exist_ok=True)
+                with tempfile.TemporaryDirectory(dir=root) as tmp:
+                    staged = Path(tmp) / "copy"
+                    staged.mkdir()
+                    (staged / raw_path.name).write_bytes(raw)
+                    (staged / text_path.name).write_bytes(text_bytes)
+                    staged.rename(folder)
+            db.execute("UPDATE papers SET data_json=?,updated_at=? WHERE id=?",
+                       (json.dumps(merged, ensure_ascii=False), _now(), paper_id))
+            return self._record(db, db.execute("SELECT * FROM papers WHERE id=?", (paper_id,)).fetchone())
+
+    def download_fulltext(self, paper_id):
+        """Return only the selected, hash-checked copy under this workspace."""
+        record = self.get(paper_id)
+        if not record or record["access_level"] != "fulltext":
+            raise LibraryError("这条文献还没有取得全文。")
+        return self._read_fulltext(record)
+
+    def _read_fulltext(self, record):
+        raw_path = Path(record.get("raw_path") or "")
+        is_pdf = raw_path.suffix.lower() == ".pdf" and bool(record.get("raw_sha256"))
+        path = (raw_path if is_pdf else Path(record.get("local_text_path") or "")).resolve()
+        if not path.is_relative_to(self.path.parent) or not path.is_file() or path.stat().st_size > MAX_TEXT_BYTES:
+            raise LibraryError("本机全文文件不可用。")
+        data = path.read_bytes()
+        expected = record.get("raw_sha256" if is_pdf else "content_sha256")
+        if not is_pdf and hashlib.sha256(data).hexdigest() != expected:
+            # Legacy Windows snapshots sometimes applied text-mode LF translation.
+            data = data.replace(b"\r\n", b"\n")
+        if hashlib.sha256(data).hexdigest() != expected or (is_pdf and not data.startswith(b"%PDF-")):
+            raise LibraryError("全文文件与保存时的校验值不一致。")
+        return record["title"], "pdf" if is_pdf else "txt", data
 
     def update(self, paper_id, *, tags=None, reading_status=None, notes=None, collection=None):
         _identifier(paper_id)

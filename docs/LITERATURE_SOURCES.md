@@ -32,9 +32,9 @@ Unpaywall 不是第五个题名搜索源：当 OpenAlex DOI 查询没有可自�
 1. 保留既有的 PMC XML 和 arXiv HTML 获取方式。
 2. arXiv HTML 不可用或不能建立正文证据时，可尝试同一已确认标识的官方 PDF。明确 HTTP 429 后，本次获取停止该仓库来源的后续请求；arXiv 的 API、HTML 和 PDF 一并阻断。401/403、404、格式错误与身份冲突保留各自失败类型。
 3. 先处理搜索结果中的 OA 位置；未取得任何已验证全文且有 DOI 时，允许再作一次有界 DOI/OA 补充查询。初始及补充阶段共享四个自动仓库候选、两次补充仓库尝试的预算，常量不增加。
-4. 只有 `_repository_location()` 识别到的 arXiv/PMC 标识能重建官方端点。不同仓库论文的代表位置先于同一论文别名和人工位置排序，避免前四个出版社链接或大量别名遮住合法副本。同一 arXiv 基础标识的不同版本／URL 表示共用一次尝试身份，不借别名重复请求。
+4. `_repository_location()` 可由 arXiv/PMC 标识、ACL Anthology/PMLR 论文页或 Zenodo 的具体 PDF 文件链接重建官方地址。不同仓库副本优先于同一副本的多个别名。同一 arXiv 基础标识的各版本共用尝试预算。
 5. 其他网站保留为人工 `open_access` 链接。没有任意出版商网页/PDF 爬取、学校自动登录或 Cookie 转移。
-6. 用户合法取得的订阅 PDF 可经既有附件或 CLI 本地文件流程导入，并由 local/offline 私有流程处理。
+6. 用户已取得的订阅 PDF 可在文库题录上补入，身份核对通过后沿用原编号和笔记，全文标记为私有。普通附件和 CLI 本地文件仍可单独使用。
 
 `oa_locations` 元素保存 `url`、`format`、`provider`、`version`、`license`。`pdf` 与 `html` 明确区分；普通落地页不会被标成 PDF。保留安全 HTTPS 链接，拒绝 userinfo、私网字面量和敏感签名/会话参数；候选 URL 自身不授予自动访问权限。
 

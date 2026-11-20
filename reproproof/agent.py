@@ -24,6 +24,7 @@ class AgentState(TypedDict, total=False):
     mcp: dict
     intent: dict
     papers: list
+    search_providers: list
     web_search: dict
     pinned_ids: list
     tasks: list
@@ -128,8 +129,12 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
             intent_provider='offline'
             network=False
             mcp_servers=()
-    from .paper_input import extract_references
+    from .intent import library_topic
+    from .paper_input import ARXIV_ID, extract_references
     refs_from_question = extract_references(question)
+    topic = library_topic(question)
+    if topic and re.fullmatch(ARXIV_ID, topic, re.I):
+        refs_from_question = ["arxiv:" + topic]
     plot_inputs=[plot_request[k] for k in ('data_path','method_path','reference_image') if isinstance(plot_request,dict) and plot_request.get(k)]
     private_files = any(not Path(p).resolve().is_relative_to(ROOT / "examples") for p in [*sources,*cases,*plot_inputs])
     private_refs = []
@@ -247,7 +252,7 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
 
     def classify(state):
         from .intent import route_intent
-        paper_drawing=bool(re.search(r'(?:统计图|实验数据.*(?:绘图|画图)|方法章节.*(?:架构图|方法图)|(?:plot|chart).*(?:csv|experiment)|method section.*diagram)',question,re.I))
+        paper_drawing=not topic and bool(re.search(r'(?:统计图|实验数据.*(?:绘图|画图)|方法章节.*(?:架构图|方法图)|(?:plot|chart).*(?:csv|experiment)|method section.*diagram)',question,re.I))
         intent = {'intent':'figure_design','query':question,'reason':'Paper-figure request','confidence':1.0} if plot_request is not None or paper_drawing else route_intent((state.get('resolved_question') or question)[:1600], provider, intent_provider)
         # Only explicit user requests can authorize a second (computational) task.
         current_compute=project_tasks.requests_compute(question)
@@ -329,7 +334,7 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
         records = list(merged.values())[:paper_limit]
         save(dest / f"search-{round_number}.json", {"query": query, **found})
         save(dest / "papers.json", records)
-        return {"papers": records, "rounds": round_number, "web_search": web,
+        return {"papers": records, "rounds": round_number, "web_search": web, "search_providers": found.get("providers", []),
                 "errors": state.get("errors", []) + [{"node": "discover", "error": str(e)} for e in found["errors"]]}
 
     def fetch(state):
@@ -367,6 +372,7 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
         from .paper_input import resolve_reference, extract_references
         refs = list(dict.fromkeys([*paper_refs,*refs_from_question]))
         documents = project_tasks.read_prior_documents(data_out,prior,question)
+        failures = []
         for i,ref in enumerate(refs):
             if ref.startswith("library:"):
                 record=LiteratureLibrary(data_out/"library.sqlite").get(ref[8:])
@@ -377,7 +383,13 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
                     raise ValueError("文库正文快照已改变。")
                 documents.append({**record,"text":text})
             else:
-                documents.append(resolve_reference(ref, dest/"papers"/str(i+1),network))
+                if state["intent"]["intent"] == "literature_organize":
+                    try:
+                        documents.append(resolve_reference(ref, dest/"papers"/str(i+1),network, for_library=True))
+                    except (ValueError, OSError) as exc:
+                        failures.append({"node": "acquire_explicit", "error": f"{ref}: {exc}"})
+                else:
+                    documents.append(resolve_reference(ref, dest/"papers"/str(i+1),network))
         if provider == "deepseek" and any(not p.get("public", False) for p in documents):
             raise ValueError("本地私人论文请使用local/offline；远程只处理明确公开来源。")
         if sources:
@@ -385,7 +397,12 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
             documents.extend(documents_from_paths([p for p in sources if not (p.suffix.lower()==".csv" and "experiment" in state.get("tasks",[]))]))
         documents=list({d["id"]:d for d in documents}.values())
         save(dest / "documents.json", documents)
-        return {"downloaded": documents,"pinned_ids":[d["id"] for d in documents]}
+        if failures:
+            save(dest / "acquisition-errors.json", failures)
+            if not documents:
+                raise ValueError("未取得指定论文的题录。" + failures[0]["error"])
+        return {"downloaded": documents,"pinned_ids":[d["id"] for d in documents],
+                "errors": state.get("errors", []) + failures}
 
     def organize(state):
         from .library import organize_documents
@@ -702,9 +719,15 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
         elif not synthesis and not state.get("experiment") and not state.get("draft") and not state.get("error") and not state.get("mcp", {}).get("handled") and not state.get("organized"):
             gaps = gaps + ["没有可取阅的资料；联网已关闭或尚未提供本地材料。请开启公开检索或补充文献。"]
         status = "completed" if synthesis or state.get("experiment") or state.get("mcp", {}).get("handled") or state.get("organized") else "needs_evidence"
-        if state.get("organized") and not state["organized"].get("exports",{}).get("count"):
+        if state.get("organized") and not state["organized"]["ingest"]["paper_ids"]:
             status="needs_evidence"
-            gaps += ["本轮未取得可整理的文献；请提供明确论文标识、本地资料或更具体的检索主题。"]
+            sources_checked = state.get("search_providers", [])
+            if sources_checked and all(s["status"] not in {"ok", "no_results"} for s in sources_checked):
+                gaps.append("本轮检索来源均未能完成请求，未取得可整理的文献。请稍后重试。")
+            elif sources_checked:
+                gaps.append("本轮未取得匹配的文献，可以调整检索词后再试。")
+            else:
+                gaps.append("本轮未取得可整理的文献，请提供论文标识、本地资料或更具体的检索主题。")
         if "review" in state.get("tasks",[]) and synthesis and not (synthesis.get("claims") or synthesis.get("comparisons")):
             status="needs_evidence"
             if synthesis.get("review_items"):
@@ -744,6 +767,8 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
                   "subclaims": state.get("experiment", {}).get("subclaims", []),
                   "errors": state.get("errors", []), "graph": graph_name, "checkpoint": str(dest / "checkpoints.sqlite"),
                   "mcp": state.get("mcp"), "resolved_question": task_question(state), "organized":state.get("organized")}
+        if state.get("search_providers"):
+            result["search_providers"] = state["search_providers"]
         tasks=state.get("tasks",[])
         experiment=state.get("experiment",{})
         ex_status=project_tasks.experiment_outcome(experiment,len(cases) or 1) if experiment else "needs_evidence"

@@ -209,9 +209,17 @@
       <div class="subtle-note">LaTeX 源码导出和 PDF 编译是不同步骤；Visio、编译器等依赖未就绪时会明确说明，不伪装成成功。</div>
     </section>
     <section data-drawer-panel="library" hidden>
-      <div class="panel-intro"><h3>让读过的文献积累下来</h3><p>按专题归档、标记阅读进度，保留来源级别和研究笔记。</p></div>
+      <div class="panel-intro"><h3>检索并整理文献</h3></div>
+      <form id="library-discover">
+        <div class="field"><label for="library-topic">在线检索词、DOI 或 arXiv 编号</label><input id="library-topic" required maxlength="500" placeholder="例如 wind power forecasting"></div>
+        <div class="field"><label for="library-destination">专题文库</label><input id="library-destination" maxlength="100" placeholder="默认文库"></div>
+        <button type="submit" class="primary-button">联网检索并入库</button>
+        <p class="field-help">按主题检索每次最多收录 3 篇，同时尝试获取开放全文。</p>
+      </form>
+      <h3>已收藏的文献</h3>
       <form id="library-search-form" class="library-search-form"><label class="sr-only" for="library-query">搜索文献库</label><input id="library-query" type="search" maxlength="600" placeholder="搜索题名、作者、DOI 或标签"><button class="icon-button" type="submit" aria-label="搜索文献库"><svg class="icon"><use href="#i-search"/></svg></button></form>
       <div class="field"><label for="library-collection">筛选文库</label><select id="library-collection"><option value="">全部文库</option></select></div>
+      <div class="field"><label for="library-access">全文状态</label><select id="library-access"><option value="all">全部文献</option><option value="missing">待补全文</option><option value="fulltext">已有全文</option></select></div>
       <div class="button-row"><button id="library-refresh" class="text-button">刷新文库</button><button id="library-export" class="secondary-button"><svg class="icon"><use href="#i-external"/></svg>导出当前文库</button></div>
       <p id="library-status" class="field-help" role="status"></p>
       <div id="library-export-links" class="library-export-links" hidden></div>
@@ -228,7 +236,13 @@
     </section>
     <section data-drawer-panel="evidence" hidden>
       <div class="panel-intro"><h3>每一步都有迹可循</h3><p id="evidence-description">研究完成后，报告、来源片段和实验回执会显示在这里。</p></div>
-      <div id="evidence-summary"></div><div id="evidence-links" class="evidence-links"></div>
+      <div id="evidence-summary"></div>
+      <form id="save-search" hidden>
+        <div class="field"><label for="save-search-collection">存入专题文库</label><input id="save-search-collection" maxlength="120" placeholder="默认文库"></div>
+        <button type="submit" class="secondary-button">将本轮文献加入文库</button>
+        <p class="field-help" id="save-search-status" role="status"></p>
+      </form>
+      <div id="evidence-links" class="evidence-links"></div>
     </section>
   </div>
 </aside>

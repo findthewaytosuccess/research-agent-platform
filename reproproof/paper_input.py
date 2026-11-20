@@ -1,11 +1,12 @@
 """Resolve explicit paper identifiers and preserve PDF page/line provenance."""
 import hashlib
 import io
+from http.client import HTTPException
 import json
 from pathlib import Path
 import re
 from urllib import request, error, parse
-from .papers import parse_arxiv, parse_crossref, _read_url, NoRedirect, PaperError
+from .papers import parse_arxiv, parse_crossref, _read_url, _read_body, NoRedirect, PaperError
 
 MAX_PDF = 12 * 1024 * 1024
 ARXIV_ID = r"(?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?/\d{7})(?:v\d+)?"
@@ -37,19 +38,24 @@ def _pdf(url):
     parsed = parse.urlsplit(url)
     if parsed.scheme != "https" or parsed.netloc != "arxiv.org" or not re.fullmatch(r"/pdf/" + ARXIV_ID, parsed.path) or parsed.query or parsed.fragment:
         raise PaperError("Only an explicitly resolved public arXiv PDF is permitted")
+    return _read_pdf_bytes(url)
+
+
+def _read_pdf_bytes(url):
+    """Callers supply a canonical URL from a registered public repository."""
     req = request.Request(url, headers={"User-Agent": "ReproProof-reproduction/0.5", "Accept": "application/pdf"})
     try:
         with request.build_opener(NoRedirect).open(req, timeout=25) as response:
-            raw = response.read(MAX_PDF + 1)
+            raw = _read_body(response, MAX_PDF)
     except error.HTTPError as exc:
         code = exc.code
         exc.close()
         status = {401: "auth_required", 403: "access_denied", 404: "not_found", 429: "rate_limited"}.get(code, "access_failed")
         raise PaperError(f"Paper PDF returned HTTP {code}; no login or redirect followed", status, code) from None
-    except OSError:
+    except (OSError, HTTPException):
         raise PaperError("Paper PDF request failed", "connection_error") from None
-    if len(raw) > MAX_PDF or not raw.startswith(b"%PDF"):
-        raise PaperError("Paper is not a PDF within the 12 MiB acquisition budget")
+    if not raw.startswith(b"%PDF-"):
+        raise PaperError("Paper response is not a PDF", "invalid_response")
     return raw
 
 
@@ -89,7 +95,7 @@ def pdf_text(raw):
         raise PaperError("PDF could not be parsed into readable text", "invalid_response") from None
 
 
-def resolve_reference(reference, dest, network=True):
+def resolve_reference(reference, dest, network=True, *, for_library=False):
     """No guessing by title: explicit arXiv, DOI or a supplied local document."""
     if not isinstance(reference, str) or not reference.strip() or len(reference) > 1000:
         raise ValueError("paper reference must be bounded nonempty text")
@@ -107,6 +113,11 @@ def resolve_reference(reference, dest, network=True):
         paper = rows[0]
         from .paper_access import _check_arxiv_metadata_identity, _check_pdf_content
         resolved = _check_arxiv_metadata_identity(identifier, paper)
+        if for_library:
+            # Discovery's acquisition path preserves the verified publication
+            # record and its access options when a full copy cannot be read.
+            from .papers import fetch_paper
+            return fetch_paper(paper, dest)
         # Pin the version returned by metadata even for an unversioned request.
         url = "https://arxiv.org/pdf/" + resolved
         raw = _pdf(url)

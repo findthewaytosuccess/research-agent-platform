@@ -33,6 +33,11 @@ def app_js():
     return reply(200, (STATIC_DIR / "app.js").read_bytes(), "application/javascript; charset=utf-8")
 
 
+@router.get("/static/chat_projects.js", include_in_schema=False)
+def chat_projects_js():
+    return reply(200, (STATIC_DIR / "chat_projects.js").read_bytes(), "application/javascript; charset=utf-8")
+
+
 @router.get("/static/library_folders.js", include_in_schema=False)
 def library_folders_js():
     return reply(200, (STATIC_DIR / "library_folders.js").read_bytes(), "application/javascript; charset=utf-8")

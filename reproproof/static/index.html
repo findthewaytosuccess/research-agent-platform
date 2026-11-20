@@ -7,6 +7,7 @@
   <title>ReproProof · 科研助手</title>
   <link rel="stylesheet" href="/static/app.css">
   <script defer src="/static/paired_form.js"></script>
+  <script defer src="/static/chat_projects.js"></script>
   <script defer src="/static/library_folders.js"></script>
   <script defer src="/static/app.js"></script>
 </head>
@@ -52,7 +53,7 @@
     <div class="project-heading"><span id="project-heading">研究项目</span><button id="new-library-project" type="button" class="icon-button" title="新建研究项目" aria-label="新建研究项目"><svg class="icon"><use href="#i-plus"/></svg></button></div>
     <nav id="project-tree" aria-label="项目文献分类"></nav>
   </section>
-  <div class="history-title">最近的研究</div>
+  <div class="history-title history-tools"><span>最近的对话</span><button type="button" id="chat-trash-open" class="text-button">回收站</button></div>
   <nav id="chat-list" class="chat-list" aria-label="历史研究"></nav>
   <div id="history-empty" class="history-empty">从第一个问题开始。<br>你的研究记录会保存在这里。</div>
   <div class="sidebar-bottom">
@@ -72,9 +73,16 @@
       <button role="menuitemradio" aria-checked="false" data-provider="offline"><span class="menu-icon"><svg class="icon"><use href="#i-flask"/></svg></span><span><strong>离线基线</strong><small>不调用模型，核算与验证已有资料</small></span><svg class="icon menu-check"><use href="#i-check"/></svg></button>
       <button class="menu-footer" data-open-panel="settings" role="menuitem"><svg class="icon"><use href="#i-sliders"/></svg>更多研究设置</button>
     </div></div></div>
-    <div class="topbar-right"><span id="chat-title" class="chat-title">新的研究</span><button id="header-new-chat" class="icon-button" aria-label="新建研究" title="新建研究"><svg class="icon"><use href="#i-edit"/></svg></button><button id="evidence-button" class="quiet-button" aria-label="查看研究证据"><svg class="icon"><use href="#i-book"/></svg><span>证据</span></button></div>
+    <div class="topbar-right"><button type="button" id="chat-project-back" class="quiet-button" hidden></button><span id="chat-title" class="chat-title">新的研究</span><button id="current-chat-menu" type="button" class="icon-button" aria-label="管理当前对话" title="管理当前对话" hidden>⋯</button><button id="header-new-chat" class="icon-button" aria-label="新建研究" title="新建研究"><svg class="icon"><use href="#i-edit"/></svg></button><button id="evidence-button" class="quiet-button" aria-label="查看研究证据"><svg class="icon"><use href="#i-book"/></svg><span>证据</span></button></div>
   </header>
 
+  <section id="project-page" class="project-page" aria-labelledby="project-page-title" hidden>
+    <div class="project-page-inner">
+      <div class="project-page-heading"><h1 id="project-page-title" tabindex="-1"></h1><button id="project-library" type="button" class="secondary-button">项目文献</button></div>
+      <div class="project-conversations-heading"><h2 id="project-list-title">项目对话</h2><button type="button" id="project-chat-new" class="primary-button">新建对话</button></div>
+      <div id="project-chats"></div><p id="project-empty" class="field-help" role="status"></p>
+    </div>
+  </section>
   <div id="conversation-scroll" class="conversation-scroll">
     <section id="welcome" class="welcome">
       <p class="welcome-kicker"><svg class="icon"><use href="#i-spark"/></svg>你的科研思考伙伴</p>
@@ -266,6 +274,20 @@
   </div>
 </aside>
 <div id="toast" class="toast" role="status" hidden></div>
+<dialog id="chat-manage" aria-labelledby="chat-manage-title">
+  <form id="chat-manage-form">
+    <h3 id="chat-manage-title">管理对话</h3><p id="chat-manage-description" class="field-help"></p>
+    <div class="chat-command-list" id="chat-commands">
+      <button id="chat-rename" class="secondary-button" type="button">重命名</button>
+      <button id="chat-move" class="secondary-button" type="button">移动到项目</button>
+      <button id="chat-trash" class="text-button" type="button">删除对话</button>
+    </div>
+    <label id="chat-name-field" class="field" hidden>对话名称<input id="chat-name" maxlength="120" autocomplete="off"></label>
+    <label id="chat-project-field" class="field" hidden>目标项目<select id="chat-project-target"></select></label>
+    <p id="chat-manage-error" class="field-help" role="alert"></p>
+    <div class="button-row"><button id="chat-manage-close" type="button" class="secondary-button">关闭</button><button id="chat-manage-save" type="submit" class="primary-button" hidden>保存</button></div>
+  </form>
+</dialog>
 <dialog id="folder-dialog" aria-labelledby="folder-dialog-title">
   <form id="folder-form">
     <h3 id="folder-dialog-title">新建研究项目</h3>

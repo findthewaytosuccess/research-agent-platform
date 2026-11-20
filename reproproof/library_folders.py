@@ -2,7 +2,7 @@
 
 import sqlite3
 import uuid
-from contextlib import closing
+from contextlib import closing, contextmanager
 
 SEPARATOR = " / "
 TREE = """WITH RECURSIVE subtree(id,path) AS (
@@ -50,6 +50,17 @@ def label(name):
 class FolderCatalog:
     def __init__(self, connect):
         self.connect = connect
+
+    @contextmanager
+    def destination(self, fid):
+        """Keep the destination alive until a chat has committed its assignment."""
+        if fid is None:
+            yield
+            return
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            folder(db, fid)
+            yield
 
     def get(self, fid):
         with closing(self.connect()) as db:
@@ -105,7 +116,7 @@ class FolderCatalog:
                 db.execute("UPDATE library_folders SET name=? WHERE id=?", (name, fid))
             return dict(folder(db, fid))
 
-    def delete_empty(self, fid):
+    def delete_empty(self, fid, *, has_chats=None):
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             row = folder(db, fid)
@@ -114,6 +125,8 @@ class FolderCatalog:
                 or db.execute("SELECT 1 FROM collections WHERE name=?", (row["path"],)).fetchone()
             ):
                 raise ValueError("请先移出文献，并从最下层删除空子分类。")
+            if has_chats and has_chats(fid):
+                raise ValueError("请先移出项目中的对话；已删除的对话可在回收站恢复后移出。")
             db.execute("DELETE FROM library_folders WHERE id=?", (fid,))
 
     def membership(self, fid, paper_ids, operation, source_id=None):

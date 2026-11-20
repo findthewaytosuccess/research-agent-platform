@@ -15,8 +15,8 @@ router = APIRouter(tags=["会话与任务"])
 
 
 @router.get("/api/chats")
-def chats(server: Workspace):
-    return reply(200, {"chats": server.chat_store.list()})
+def chats(server: Workspace, project_id: str | None = None, trash: bool = False):
+    return reply(200, {"chats": server.chat_store.list(project_id=project_id, trash=trash)})
 
 
 @router.get("/api/uploads")
@@ -94,8 +94,34 @@ def submit_study_turn(server: Workspace, payload: models.ConversationStudy):
 
 @router.post("/api/chats", status_code=201)
 def create_chat(server: Workspace, payload: models.ChatCreate):
-    value = payload.model_dump(exclude_unset=True)
-    return reply(201, server.chat_store.create(value.get("title", "新研究")))
+    with server.library.folders.destination(payload.project_id):
+        return reply(201, server.chat_store.create(payload.title, project_id=payload.project_id))
+
+
+@router.post("/api/chats/{chat_id}/rename")
+def rename_chat(server: Workspace, chat_id: str, payload: models.ChatRename):
+    chat = server.chat_store.rename(chat_id, payload.title)
+    return {"id": chat["id"], "title": chat["title"]}
+
+
+@router.post("/api/chats/{chat_id}/move")
+def move_chat(server: Workspace, chat_id: str, payload: models.ChatMove):
+    with server.library.folders.destination(payload.project_id):
+        return server.chat_store.move(chat_id, payload.project_id)
+
+
+@router.post("/api/chats/{chat_id}/trash")
+def trash_chat(server: Workspace, chat_id: str):
+    from ..chat_store import ChatBusyError
+    try:
+        return server.chat_store.set_trashed(chat_id, True)
+    except ChatBusyError as exc:
+        return reply(409, {"error": str(exc)})
+
+
+@router.post("/api/chats/{chat_id}/restore")
+def restore_chat(server: Workspace, chat_id: str):
+    return server.chat_store.set_trashed(chat_id, False)
 
 
 @router.post("/api/uploads", status_code=201)
@@ -276,7 +302,9 @@ def submit_job(server: Workspace, payload: models.JobRequest):
         ):
             return reply(409, {"error": "该会话仍有研究正在运行。"})
         if not chat_id:
-            chat_id = server.chat_store.create(value["question"][:60])["id"]
+            project_id = value.get("chat_project_id")
+            with server.library.folders.destination(project_id):
+                chat_id = server.chat_store.create(value["question"][:60], project_id=project_id)["id"]
         conversation = server.chat_store.history_to_context(chat_id)
         # Local-model history is not silently transmitted if a later turn switches remote.
         old = server.chat_store.get(chat_id)

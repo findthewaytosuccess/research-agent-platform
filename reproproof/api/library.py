@@ -77,7 +77,7 @@ def rename_folder(server: Workspace, folder_id: str, payload: models.FolderName)
 
 @router.post("/api/library/folders/{folder_id}/delete")
 def delete_empty_folder(server: Workspace, folder_id: str):
-    server.library.folders.delete_empty(folder_id)
+    server.library.folders.delete_empty(folder_id, has_chats=server.chat_store.has_project_chats)
     return {"deleted": folder_id}
 
 

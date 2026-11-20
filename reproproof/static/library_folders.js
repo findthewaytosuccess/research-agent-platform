@@ -51,7 +51,7 @@ const libraryFolders = (() => {
     const tree=$('project-tree'); tree.replaceChildren();
     function row(id,name,count,depth,children=false) {
       const line=el('div','project-row'); line.style.setProperty('--level',depth);
-      if (id === scope) line.classList.add('selected');
+      line.dataset.project=id;
       if (children) {
         const toggle=el('button','project-expand',expanded.has(id)?'▾':'▸');
         toggle.type='button'; toggle.setAttribute('aria-expanded',String(expanded.has(id)));
@@ -60,9 +60,12 @@ const libraryFolders = (() => {
         line.append(toggle);
       } else line.append(el('span','project-spacer'));
       const open=el('button','project-open'); open.type='button'; open.title=name;
-      if (id===scope) open.setAttribute('aria-current','true');
+
       open.append(icon('folder'),el('span','project-label',name),el('span','project-count',String(count)));
-      open.onclick=()=>{setScope(id);openDrawer('library');};
+      open.onclick=()=>{
+        if(id==='unfiled'){setScope(id);openDrawer('library');}
+        else chatProjects.show(id).catch(e=>toast(e.message,true));
+      };
       line.append(open); tree.append(line);
     }
     const groups=new Map();
@@ -78,7 +81,21 @@ const libraryFolders = (() => {
     }
     branch(null,0);
     if (totals.unfiled || scope==='unfiled') row('unfiled','未分类文献',totals.unfiled,0);
-    selection();
+    updateChatCounts();selection();
+  }
+
+  function updateChatCounts() {
+    const counts=new Map();
+    for(const chat of state.chats) if(chat.project_id)counts.set(chat.project_id,(counts.get(chat.project_id)||0)+1);
+    for(const line of $('project-tree').children){
+      const id=line.dataset.project;
+      if(id==='unfiled')continue;
+      const count=counts.get(id)||0, active=id===chatProjects.id;
+      const label=line.querySelector('.project-count');
+      label.textContent=String(count);label.title=count+' 个对话';
+      line.classList.toggle('selected',active);
+      line.querySelector('.project-open').setAttribute('aria-current',active?'true':'false');
+    }
   }
 
   function catalog(data) {
@@ -126,7 +143,7 @@ const libraryFolders = (() => {
   }
 
   function editor(mode, folder=null) {
-    editing={mode,folder};
+    editing={mode,folder,fromSidebar:$('drawer').hidden};
     const deleting=mode==='delete', creating=mode==='create';
     $('folder-dialog-title').textContent = creating ? (folder?'新建子分类':'新建研究项目') : deleting?'删除空分类':'重命名分类';
     $('folder-parent').textContent = folder ? (creating?'位置：':'当前分类：')+folder.path : '';
@@ -160,12 +177,13 @@ const libraryFolders = (() => {
     $('folder-use').onclick=()=>{
       const refs=[...new Set([...paperReferences(), ...[...picked].map(id=>'library:'+id)])];
       if(refs.length>4){toast('本轮最多选择 4 篇论文，请调整所选资料。',true);return;}
+      if(chatProjects.page)newChat(chatProjects.id);
       $('paper-refs').value=refs.join('\n');updateSelections();closeDrawer();$('question').focus();
       toast('所选文献已加入本轮资料。');
     };
     $('folder-form').onsubmit=async event=>{
       event.preventDefault();
-      const {mode,folder}=editing, name=$('folder-name').value.trim();
+      const {mode,folder,fromSidebar}=editing, name=$('folder-name').value.trim();
       const button=$('folder-confirm'); button.disabled=true;
       try{
         let id=folder?.id;
@@ -173,7 +191,10 @@ const libraryFolders = (() => {
         else if(mode==='rename') await api('/api/library/folders/'+id+'/rename',{name});
         else {await api('/api/library/folders/'+id+'/delete',{});id=folder.parent_id||'';}
         await refresh();setScope(id);$('folder-dialog').close();
-        openDrawer('library');
+        if(fromSidebar && id) await chatProjects.show(id);
+        else if(mode==='delete' && chatProjects.id===folder.id) {
+          if(id)await chatProjects.show(id);else newChat();
+        } else {chatProjects.render();openDrawer('library');}
       }catch(e){$('folder-error').textContent=e.message;}
       finally{button.disabled=false;}
     };
@@ -183,5 +204,5 @@ const libraryFolders = (() => {
     if(last==='unfiled'||folders.some(f=>f.id===last)) setScope(last);
   }
   return {initialize, catalog, refresh, setScope, filter, targetFor, checkbox, memberships, clearPicked,
-          current, get scope(){return scope;}};
+          current, all:()=>folders, updateChatCounts, get scope(){return scope;}};
 })();

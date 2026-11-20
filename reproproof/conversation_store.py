@@ -78,7 +78,7 @@ class Memory:
                 if old["body_hash"] != h:
                     raise ValueError("同一请求 ID 的内容发生变化")
                 return dict(old), False
-            if not db.execute("SELECT 1 FROM chats WHERE id=?", (chat,)).fetchone():
+            if not db.execute("SELECT 1 FROM active_chats WHERE id=?", (chat,)).fetchone():
                 raise ValueError("会话不存在")
             now = _now()
             user, assistant = uuid.uuid4().hex, uuid.uuid4().hex

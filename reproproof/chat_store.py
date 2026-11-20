@@ -38,6 +38,10 @@ def _identifier(value, name):
     return value
 
 
+class ChatBusyError(ChatStoreError):
+    """An active turn or research task still owns the conversation."""
+
+
 def _title(value):
     if not isinstance(value, str) or not value.strip() or len(value.strip()) > 120:
         raise ChatStoreError("chat title must contain 1–120 characters")
@@ -150,6 +154,12 @@ class ChatStore:
                     created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
                 CREATE INDEX IF NOT EXISTS messages_chat_sequence ON messages(chat_id, sequence);
                 CREATE INDEX IF NOT EXISTS chats_recency ON chats(updated_at DESC);
+                CREATE TABLE IF NOT EXISTS chat_placement(
+                    chat_id TEXT PRIMARY KEY REFERENCES chats(id), project_id TEXT, trashed_at TEXT);
+                CREATE INDEX IF NOT EXISTS chat_project ON chat_placement(project_id,trashed_at);
+                CREATE VIEW IF NOT EXISTS active_chats AS
+                    SELECT c.*,p.project_id FROM chats c LEFT JOIN chat_placement p ON c.id=p.chat_id
+                    WHERE p.trashed_at IS NULL;
             """)
             version = connection.execute("SELECT value FROM chat_settings WHERE key='schema_version'").fetchone()
             if version and version[0] != str(SCHEMA_VERSION):
@@ -164,12 +174,16 @@ class ChatStore:
         connection.execute("PRAGMA busy_timeout=20000")
         return connection
 
-    def create(self, title="新研究"):
+    def create(self, title="新研究", *, project_id=None):
         title = _title(title)
         identity, now = uuid.uuid4().hex, _now()
         with closing(self._connect()) as connection, connection:
             connection.execute("INSERT INTO chats VALUES(?,?,?,?)", (identity, title, now, now))
-        return {"id": identity, "title": title, "created_at": now, "updated_at": now, "messages": []}
+            if project_id is not None:
+                connection.execute("INSERT INTO chat_placement(chat_id,project_id) VALUES(?,?)",
+                                   (identity, _identifier(project_id, "project_id")))
+        return {"id": identity, "title": title, "created_at": now, "updated_at": now,
+                "project_id": project_id, "messages": []}
 
     def rename(self, chat_id, title):
         """Rename one existing chat, preserving all messages and their ownership."""
@@ -177,33 +191,80 @@ class ChatStore:
         title = _title(title)
         with closing(self._connect()) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
-            changed = connection.execute("UPDATE chats SET title=?,updated_at=? WHERE id=?", (title, _now(), chat_id))
+            changed = connection.execute("UPDATE chats SET title=?,updated_at=? WHERE id IN (SELECT id FROM active_chats WHERE id=?)", (title, _now(), chat_id))
             if changed.rowcount != 1:
                 raise ChatStoreError("chat does not exist")
-            row = connection.execute("SELECT * FROM chats WHERE id=?", (chat_id,)).fetchone()
+            row = connection.execute("SELECT * FROM active_chats WHERE id=?", (chat_id,)).fetchone()
             messages = connection.execute("SELECT * FROM messages WHERE chat_id=? ORDER BY sequence", (chat_id,)).fetchall()
             renamed = {**dict(row), "messages": [_message(message) for message in messages]}
         return renamed
 
-    def list(self):
-        with closing(self._connect()) as connection:
-            rows = connection.execute("""
-                SELECT c.id,c.title,c.created_at,c.updated_at,COUNT(m.id) AS message_count
-                FROM chats c LEFT JOIN messages m ON m.chat_id=c.id
-                GROUP BY c.id ORDER BY c.updated_at DESC,c.id DESC
-            """).fetchall()
+    def list(self, *, project_id=None, trash=False):
+        if project_id is not None:
+            _identifier(project_id, "project_id")
+        visibility = "IS NOT NULL" if trash else "IS NULL"
+        scope = "AND p.project_id=?" if project_id is not None else ""
+        with closing(self._connect()) as db:
+            rows = db.execute(f"""
+                SELECT c.*,p.project_id,p.trashed_at,COUNT(m.id) AS message_count
+                FROM chats c LEFT JOIN chat_placement p ON c.id=p.chat_id
+                LEFT JOIN messages m ON m.chat_id=c.id
+                WHERE p.trashed_at {visibility} {scope}
+                GROUP BY c.id ORDER BY COALESCE(p.trashed_at,c.updated_at) DESC,c.id DESC
+            """, (project_id,) if project_id is not None else ()).fetchall()
         return [dict(row) for row in rows]
+
+    def has_project_chats(self, project_id):
+        with closing(self._connect()) as db:
+            return db.execute("SELECT 1 FROM chat_placement WHERE project_id=? LIMIT 1", (project_id,)).fetchone() is not None
+
+    def move(self, chat_id, project_id):
+        _identifier(chat_id, "chat_id")
+        if project_id is not None:
+            _identifier(project_id, "project_id")
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute("SELECT 1 FROM active_chats WHERE id=?", (chat_id,)).fetchone():
+                raise ChatStoreError("对话不存在或已进入回收站。")
+            db.execute("""INSERT INTO chat_placement(chat_id,project_id) VALUES(?,?)
+                ON CONFLICT(chat_id) DO UPDATE SET project_id=excluded.project_id""", (chat_id, project_id))
+        return {"id":chat_id, "project_id":project_id}
+
+    def set_trashed(self, chat_id, trashed):
+        _identifier(chat_id, "chat_id")
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""SELECT p.trashed_at FROM chats c LEFT JOIN chat_placement p ON c.id=p.chat_id
+                                WHERE c.id=?""", (chat_id,)).fetchone()
+            if row is None:
+                raise ChatStoreError("对话不存在。")
+            timestamp = row[0]
+            if trashed and timestamp is None:
+                active = db.execute("""SELECT 1 FROM messages WHERE chat_id=? AND role='assistant'
+                    AND json_extract(metadata_json,'$.status') IN ('pending','running','queued') LIMIT 1""", (chat_id,)).fetchone()
+                if not active and db.execute("SELECT 1 FROM sqlite_master WHERE name='cm_task'").fetchone():
+                    active = db.execute("""SELECT 1 FROM cm_task WHERE chat=? AND status IN
+                        ('queued','running','paused','pause_requested','cancel_requested') LIMIT 1""", (chat_id,)).fetchone()
+                if active:
+                    raise ChatBusyError("对话有进行中的任务，请等任务结束或先取消。")
+                timestamp = _now()
+                db.execute("""INSERT INTO chat_placement(chat_id,trashed_at) VALUES(?,?)
+                    ON CONFLICT(chat_id) DO UPDATE SET trashed_at=excluded.trashed_at""", (chat_id, timestamp))
+            elif not trashed:
+                db.execute("UPDATE chat_placement SET trashed_at=NULL WHERE chat_id=?", (chat_id,))
+                timestamp = None
+        return {"id":chat_id,"trashed_at":timestamp}
 
     def exists(self,chat_id):
         chat_id=_identifier(chat_id,"chat_id")
-        with closing(self._connect()) as db:return db.execute("SELECT 1 FROM chats WHERE id=?",(chat_id,)).fetchone() is not None
+        with closing(self._connect()) as db:return db.execute("SELECT 1 FROM active_chats WHERE id=?",(chat_id,)).fetchone() is not None
 
     def get(self, chat_id):
         chat_id = _identifier(chat_id, "chat_id")
         with closing(self._connect()) as connection:
             # Explicit read transaction gives the chat and message list one snapshot.
             connection.execute("BEGIN")
-            row = connection.execute("SELECT * FROM chats WHERE id=?", (chat_id,)).fetchone()
+            row = connection.execute("SELECT * FROM active_chats WHERE id=?", (chat_id,)).fetchone()
             if row is None:
                 return None
             messages = connection.execute("SELECT * FROM messages WHERE chat_id=? ORDER BY sequence", (chat_id,)).fetchall()
@@ -228,7 +289,7 @@ class ChatStore:
         identity = uuid.uuid4().hex
         with closing(self._connect()) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
-            if connection.execute("SELECT 1 FROM chats WHERE id=?", (chat_id,)).fetchone() is None:
+            if connection.execute("SELECT 1 FROM active_chats WHERE id=?", (chat_id,)).fetchone() is None:
                 raise ChatStoreError("chat does not exist")
             now = _now()
             connection.execute("""INSERT INTO messages(id,chat_id,role,content,metadata_json,created_at,updated_at)

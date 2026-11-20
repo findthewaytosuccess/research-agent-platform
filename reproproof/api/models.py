@@ -47,6 +47,7 @@ class JobRequest(Payload):
     upload_ids: list[str] = Field(default_factory=list)
     collection: str = "默认文库"
     folder_id: Identifier | None = None
+    chat_project_id: Identifier | None = None
     reproduction_execute: bool = True
     plot_request: dict | None = None
     paired_spec: PairedSpec | None = None
@@ -79,6 +80,15 @@ class TurnRequest(JobRequest):
 
 class ChatCreate(Payload):
     title: str = "新研究"
+    project_id: Identifier | None = None
+
+
+class ChatRename(Payload):
+    title: str
+
+
+class ChatMove(Payload):
+    project_id: Identifier | None
 
 
 class Upload(Payload):

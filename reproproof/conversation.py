@@ -27,12 +27,74 @@ def identity(q):
     )
 
 
+STATUS_LABELS = {
+    "running": "正在执行",
+    "queued": "正在排队",
+    "paused": "已在执行边界暂停",
+    "pause_requested": "暂停请求已登记，将在执行边界生效",
+    "cancel_requested": "取消请求已登记，将在执行边界生效",
+    "cancelled": "已取消",
+    "completed": "该次任务的请求已执行完毕，后续仍可继续本项研究",
+    "partial": "已保存部分研究成果",
+    "failed": "执行失败",
+    "interrupted": "研究执行已中断，可查看原因和已保存的检查点",
+}
+
+
 class WindowMeter(Meter):
     def __init__(self, *a, window=64000, **kw):
         super().__init__(*a, **kw)
         self.window = window
 
+    def available_calls(self):
+        with self.quota.mem.db() as db:
+            allocated, _ = self.quota.totals(db)
+        return min(self.limit["model_calls"] - len(self.calls), self.quota.calls - allocated)
 
+
+
+
+def decide_with_context(meter, instruction, pack, source):
+    from .context_assembler import ContextWindowError
+    try:
+        return meter.call("turn.decide", instruction, pack, 1000)
+    except ContextWindowError:
+        pass
+
+    # Check that reducing the current message can actually solve the overflow.
+    meter.assembler.assemble(instruction, {**pack, "current": []}, meter.window, 1000)
+    reader = ("Extract the research facts, requests, corrections and negations as literal quotes "
+              "from this segment. Return {quotes:[strings]}.")
+    text = pack["current"]
+    offset = 0
+    segments = []
+    remaining = meter.available_calls() - 2
+    while offset < len(text):
+        if len(segments) >= remaining:
+            raise BudgetError("分段读取所需调用超出本轮余额，已保留决策和答复额度。请按研究问题拆分材料。")
+        low, high = offset, len(text)
+        while low < high:
+            end = (low + high + 1) // 2
+            try:
+                meter.assembler.assemble(reader, text[offset:end], meter.window, 700)
+            except ContextWindowError:
+                high = end - 1
+            else:
+                low = end
+        if low == offset:
+            raise ContextWindowError("工作窗口无法容纳一个输入片段")
+        segments.append((offset, low))
+        offset = low
+    extracts = []
+    for start, end in segments:
+        piece = text[start:end]
+        result = meter._once("turn.read_segment", reader, piece, 700)
+        quotes = result.get("quotes")
+        if not isinstance(quotes, list) or not all(isinstance(q, str) and q in piece for q in quotes):
+            raise ValueError("分段读取返回了无法定位的引文")
+        extracts.append(dict(start=start, end=end, quotes=quotes))
+    pack.update(current=extracts, current_source=source)
+    return meter.call("turn.decide", instruction, pack, 1000)
 
 
 class Conversation:
@@ -183,6 +245,10 @@ class Conversation:
             self.slots.release()
 
     def finish(self, t, kind, reply, extra):
+        if "progress_check" in t:
+            message, progress = t["progress_check"]
+            reply = message + "\n" + reply
+            extra = {**extra, "progress_check": progress}
         res = dict(
             chat_id=t["chat"],
             request_id=t["request"],
@@ -219,7 +285,8 @@ class Conversation:
         return res
 
     def decide(self, t, q, profile, opts):
-        from .conversation_commands import compute_resource_edit
+        from .conversation_commands import compute_resource_edit, metric_edit
+        original_question = q
         chat = t["chat"]
         rid = t["request"]
         before = self.mem.state(chat)
@@ -232,7 +299,14 @@ class Conversation:
                 {},
             )
         if not any(opts.get(k) for k in ("command","edit","_explicit_study")):
-            from .conversation_commands import exact_reply
+            from .conversation_commands import exact_reply, status_tail
+            tail = status_tail(q)
+            if tail is not None:
+                kind, message, progress = self.status_result(chat, tasks, opts.get("target"))
+                if not tail:
+                    return self.finish(t, kind, message, progress)
+                t["progress_check"] = message, progress
+                q = tail
             answer=exact_reply(self,t,q,before,tasks)
             if answer is not None:return answer
         manual = opts.get("command")
@@ -295,6 +369,8 @@ class Conversation:
                 reply="已按本轮消息更新当前研究条件。",
                 changes=opts["edit"],
             )
+        elif (change := metric_edit(q, before["items"])):
+            decision = dict(action="respond", changes=[change], reply="已更新后续研究条件：" + change["quote"] + "。")
         elif (resource_change := compute_resource_edit(q, before["items"])):
             decision = dict(action="respond", changes=[resource_change],
                             reply="已更新本会话后续研究的计算资源条件：" + resource_change["quote"] + "。")
@@ -305,20 +381,10 @@ class Conversation:
         else:
             with self.meter(chat, rid, profile, "turn", 7, min(self.limit_tokens,self.window*2)) as m:
                 pack = self.mem.context(
-                    chat, t["user_id"], q, m, min(self.summary_threshold,max(512,self.window//3)), self.window - 3500
+                    chat, t["user_id"], q, m if m.available_calls() >= 4 else None,
+                    min(self.summary_threshold, max(512, self.window // 3)), self.window - 3500
                 )
-                if len(q.encode()) > self.window // 3:
-                    chunks = [q[i : i + 2400] for i in range(0, len(q), 2400)]
-                    pack["current"] = [
-                        m.call(
-                            "turn.read_segment",
-                            "Extract all requests, corrections, restrictions, or negations as literal quotes, preserving meaning. Return {quotes:[strings]}.",
-                            part,
-                            700,
-                        )
-                        for part in chunks
-                    ]
-                    pack["current_source"] = t["user_id"]
+
                 from .harness.catalog import Catalog
 
                 cat = Catalog(self.server.out)
@@ -360,7 +426,7 @@ class Conversation:
                         "Keep original research conditions tied to their version. Distinguish a source's "
                         "claim from an experiment run here. Give additional details only as needed."
                     )
-                decision = m.call("turn.decide", instruction, pack, 1000)
+                decision = decide_with_context(m, instruction, pack, t["user_id"])
                 explicit = bool(
                     re.search(
                         r"(?:请实际|帮我|请)(?:.{0,5})(?:读取|整理|比较|运行|执行|核验)|实际执行|交付可复跑|生成新版本|重新.+比较",
@@ -454,13 +520,13 @@ class Conversation:
             matches = [x for x in tasks if x["sid"] == decision["target"]]
             decision["target"] = matches[-1]["id"] if matches else decision["target"]
         try:
-            after=self.mem.edit(chat,before["version"],t["user_id"],q,changes)
+            after=self.mem.edit(chat,before["version"],t["user_id"],original_question,changes)
         except ValueError:
             if not changes or manual or opts.get("edit") or profile=="offline" or self.mem.state(chat)["version"]!=before["version"]:raise
             with self.meter(chat,rid+".state",profile,"turn",1,10000) as repair:
                 fixed=repair.call("memory.edit_repair","Return {changes:[{op,kind,quote,target}]}. Repair the proposed changes only. Copy quote verbatim from the user's text. For replace/retract use the exact id and kind of the matching active item. If no unambiguous match return an empty array.",dict(message=q,active=before["items"],proposed=changes),800)
             if not fixed.get("changes"):return self.finish(t,"clarify","你想修正哪项已登记的条件？"+ "、".join(v["body"] for v in before["items"]),{})
-            after=self.mem.edit(chat,before["version"],t["user_id"],q,fixed["changes"])
+            after=self.mem.edit(chat,before["version"],t["user_id"],original_question,fixed["changes"])
         op = decision.get("operation")
         kind = decision.get("action")
         if kind == "control":
@@ -568,9 +634,47 @@ class Conversation:
         except (ValueError, OSError, TypeError, KeyError, IndexError):
             return None, "指定版本里没有可核对的这项结果，请指定步骤、字段或行号。"
 
+    def status_result(self, chat, tasks, target):
+        eligible = [task for task in tasks if not target or task["id"] == target]
+        if not target and len(eligible) > 1:
+            active = [
+                j
+                for j in eligible
+                if j["status"] in ("running", "paused", "pause_requested", "queued")
+            ]
+            if len(active) == 1:
+                eligible = active
+        if len(eligible) != 1:
+            return ("clarify", "请指定任务：" + self.options(eligible), {}) if eligible else (
+                "respond", "当前会话没有符合条件的任务。", {})
+        jid = eligible[0]["id"]
+        snapshot = self.mem.run_progress(chat, jid)
+        status = snapshot["status"]
+        receipt = dict(target=jid, task_status=status, current_status=status,
+                       revision=snapshot["revision"], state_version=snapshot["state_version"])
+        progress = snapshot["progress"]
+        if snapshot["opened_materials"] and progress == "正在准备选定资料":
+            progress = "已返回选定资料的原文摘录，正在等待后台研究提交第一条工具观察"
+        reply = STATUS_LABELS.get(status, status) + "。" + progress
+        if status in {"running", "queued", "paused", "pause_requested", "cancel_requested"}:
+            goal = snapshot["goal"].rstrip("。.!！？? ")
+            reply += f"。本次目标：{goal}。使用条件 v{snapshot['state_version']}"
+            if snapshot["material_count"]:
+                reply += f"，已选 {snapshot['material_count']} 份资料"
+            if snapshot["opened_materials"]:
+                reply += f"，其中已打开 {len(snapshot['opened_materials'])} 份并返回原文摘录"
+            reply += f"。已登记 {snapshot['observation_count']} 条工具观察。"
+            if snapshot["latest"]:
+                latest = snapshot["latest"]
+                reply += f"最近一条来自 {latest.get('tool') or '研究工具'}，证据 {latest['artifact_ref']}。"
+        receipt["observation_count"] = snapshot["observation_count"]
+        return "control", reply, receipt
+
     def control(self, t, tasks, op, target):
+        if op == "status":
+            return self.finish(t, *self.status_result(t["chat"], tasks, target))
         eligible = [x for x in tasks if not target or x["id"] == target]
-        if not target and op != "status":
+        if not target:
             eligible = [
                 x
                 for x in eligible
@@ -586,14 +690,7 @@ class Conversation:
             ]
         if not target and not eligible and len({task["sid"] for task in tasks}) == 1:
             eligible = tasks[-1:]
-        if op == "status" and not target and len(eligible) > 1:
-            active = [
-                j
-                for j in eligible
-                if j["status"] in ("running", "paused", "pause_requested", "queued")
-            ]
-            if len(active) == 1:
-                eligible = active
+
         if len(eligible) != 1:
             return self.finish(
                 t,
@@ -623,7 +720,7 @@ class Conversation:
             "pause_requested",
         ):
             change = "cancel_requested"
-        if op not in {"status", "resume", "pause", "cancel"}:
+        if op not in {"resume", "pause", "cancel"}:
             return self.finish(t, "clarify", "你想查看进度、暂停、继续还是取消？", {})
         if op == "resume" and task["status"] == "interrupted":
             from .conversation_recovery import checkpoint
@@ -696,47 +793,20 @@ class Conversation:
                     change="running" if dispatched else "queued"
                 if change:db.execute("UPDATE cm_task SET status=? WHERE id=? AND chat=?",(change,jid,t["chat"]))
             self.kick(t["chat"])
-        msg = {
-            "running": "正在执行",
-            "queued": "正在排队",
-            "paused": "已在执行边界暂停",
-            "pause_requested": "暂停请求已登记，将在执行边界生效",
-            "cancel_requested": "取消请求已登记，将在执行边界生效",
-            "cancelled": "已取消",
-            "completed": "该次任务的请求已执行完毕，后续仍可继续本项研究",
-            "partial": "已保存部分研究成果",
-            "failed": "执行失败",
-            "interrupted": "服务重启后执行已中断，已保存的版本仍可查阅",
-        }
+        msg = STATUS_LABELS
         snapshot = self.mem.run_progress(t["chat"], jid)
         status = snapshot["status"]
         # Keep the acknowledgement of an accepted transition even if a fast worker
         # advanced to the next state before the status snapshot was read.
         receipt = dict(target=jid, task_status=change or status, current_status=status,
                        revision=snapshot["revision"], state_version=snapshot["state_version"])
-        if op != "status" and not change and status in {"completed", "partial", "cancelled", "failed"}:
+        if not change and status in {"completed", "partial", "cancelled", "failed"}:
             verb = {"pause": "暂停", "cancel": "取消", "resume": "恢复"}[op]
             reply = f"这次{verb}未执行。任务状态为“{msg[status].split('，')[0]}”。"
             if snapshot["revision"]:
                 reply += f"可查阅已保存的版本 {snapshot['revision']}。"
             receipt["control_applied"] = False
-        elif op == "status":
-            progress = snapshot["progress"]
-            if snapshot["opened_materials"] and progress == "正在准备选定资料":
-                progress = "已返回选定资料的原文摘录，正在等待后台研究提交第一条工具观察"
-            reply = msg.get(status, status) + "。" + progress
-            if status in {"running", "queued", "paused", "pause_requested", "cancel_requested"}:
-                goal = snapshot["goal"].rstrip("。.!！？? ")
-                reply += f"。本次目标：{goal}。使用条件 v{snapshot['state_version']}"
-                if snapshot["material_count"]:
-                    reply += f"，已选 {snapshot['material_count']} 份资料"
-                if snapshot["opened_materials"]:
-                    reply += f"，其中已打开 {len(snapshot['opened_materials'])} 份并返回原文摘录"
-                reply += f"。已登记 {snapshot['observation_count']} 条工具观察。"
-                if snapshot["latest"]:
-                    latest = snapshot["latest"]
-                    reply += f"最近一条来自 {latest.get('tool') or '研究工具'}，证据 {latest['artifact_ref']}。"
-            receipt["observation_count"] = snapshot["observation_count"]
+
         else:
             reply = msg.get(change or status, status) + "。" + snapshot["progress"]
             receipt["control_applied"] = bool(change)
@@ -875,6 +945,8 @@ class Conversation:
                     with self.mem.db() as db:finished=db.execute("SELECT status,revision FROM cm_task WHERE id=? AND chat=?",(jid,chat)).fetchone()
                     if finished and finished["status"] in ("completed","partial"):
                         with self.mem.db() as db:answer=db.execute("SELECT content FROM messages WHERE chat_id=? AND id=?",(chat,t["assistant_id"])).fetchone()[0]
+                        if "progress_check" in t:
+                            answer = t["progress_check"][0] + "\n" + answer
                         res.update(reply=answer,task_status=finished["status"],revision=finished["revision"])
                         with self.mem.db(True) as db:db.execute("UPDATE cm_turn SET receipt=? WHERE chat=? AND request=?",(dump(res),chat,t["request"]))
             finally:
@@ -1145,7 +1217,13 @@ class Conversation:
                     ),
                 )
         except Exception as exc:
-            status = "cancelled" if isinstance(exc, StudyCancelled) else "failed"
+            if isinstance(exc, StudyCancelled):
+                status = "cancelled"
+            elif cfg.get("resume_checkpoint") and cfg["resume_checkpoint"][1] == "harness":
+                status = "interrupted"
+                revision = cfg["resume_checkpoint"][0]
+            else:
+                status = "failed"
             reply = str(exc)[:350] or type(exc).__name__
             self.server.chat_store.set_message(
                 row["assistant_id"], reply, status="failed", chat_id=chat

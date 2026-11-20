@@ -29,6 +29,10 @@ def usage_cost(usage, input_bound, output=None):
     return input_bound + observed, "estimated_bytes"
 
 
+class ContextWindowError(ValueError):
+    """Required request contents exceed a single model window."""
+
+
 class ContextAssembler:
     """Keep requests, instructions and active state intact; removable material has durable references."""
 
@@ -179,7 +183,7 @@ class ContextAssembler:
             omitted=omitted,
         )
         if size + output > window:
-            raise ValueError(
+            raise ContextWindowError(
                 "Mandatory request and evidence exceed this model window; select a source section or split the task"
             )
         return messages, report

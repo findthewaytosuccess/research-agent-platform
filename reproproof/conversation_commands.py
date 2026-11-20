@@ -94,11 +94,40 @@ def recorded_answer(c, turn, question):
                                                 state_version=active["version"]))
 
 
+STATUS_CLAUSE = re.compile(
+    r"(?:请)?(?:先)?(?:查看|看一下|看看|查询)?(?:一下)?(?:当前|目前|现在)?"
+    r"(?:这个|这项)?(?:研究|实验|任务)?(?:的)?(?:进度|进展)"
+    r"(?:如何|怎么样|到哪(?:一?步|了)|到什么阶段)?"
+)
+
+
+def status_tail(question):
+    """Return the rest of a leading status request, or None for general routing."""
+    match = STATUS_CLAUSE.match(question.strip())
+    if not match:
+        return None
+    rest = question.strip()[match.end():].strip()
+    if not rest.strip("？?。！! "):
+        return ""
+    separator = re.match(r"(?:[，,；;？?。]\s*(?:然后|再|顺便|并且|并)?|然后|再|顺便|并且)\s*", rest)
+    return rest[separator.end():].strip() if separator else None
+
+
+def metric_edit(question, items):
+    match = re.fullmatch(r"(?:请)?(?:把|将)?主指标(?:改为|改成|换成|替换为)\s*([A-Za-z][A-Za-z0-9_-]*)[。.!！\s]*", question)
+    if not match:
+        return None
+    candidates = [v for v in items if v["kind"] in {"decision","constraint"} and "主指标" in v["body"]]
+    if len(candidates) > 1 or any(re.search(r"[，,；;]|并|同时|且|以及|另外", v["body"]) for v in candidates):
+        return None
+    quote = question.rstrip("。.!！ ")
+    if candidates:
+        old = candidates[0]
+        return dict(op="replace", kind=old["kind"], target=old["id"], quote=quote)
+    return dict(op="add", kind="decision", quote=quote)
+
+
 def exact_reply(c, t, q, before, tasks):
-    if re.search(r"进展到哪|当前.{0,5}进度|目前.{0,5}进度", q) and not re.search(
-        r"如何设计|功能|能否显示", q
-    ):
-        return c.control(t, tasks, "status", None)
     read = observation_query(q)
     if read:
         value, why = c.lookup(tasks, {"read": read})

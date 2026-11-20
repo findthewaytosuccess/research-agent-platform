@@ -239,7 +239,8 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
 
     try:
         step_limit=max(meter.limit["model_calls"],len(simple_reads)+1)
-        for step in range(len(records)+1, step_limit + 1):
+        first_step = checkpoint["next_step"] if checkpoint is not None else 1
+        for step in range(first_step, step_limit + 1):
             if meter.remaining()<=0:raise ValueError("Research wall-time limit reached")
             if hasattr(meter,"boundary"):meter.boundary()
             if (dest.parent / "pause.request").exists():
@@ -743,6 +744,9 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                 "研究目标与上次观察",
             )
     except (ValueError, KeyError, TypeError, OSError, http.client.HTTPException) as exc:
+        if checkpoint is not None:
+            # Leave the accepted checkpoint available to the workbench for retry.
+            raise
         s["errors"].append(type(exc).__name__ + ": " + str(exc)[:250])
     s["harness"] = dict(
         actions=records,

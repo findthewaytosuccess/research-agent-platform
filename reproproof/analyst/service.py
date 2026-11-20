@@ -30,7 +30,7 @@ def load(p):
 def configured(value, root):
     if not isinstance(value, dict):
         raise ValueError("Invalid research request")
-    if value.get("mode") == "research_and_pilot" and not value.get("pilot_dataset"):
+    if value.get("mode") in {"research_and_pilot", "harness"} and not value.get("pilot_dataset"):
         dataset = Path(root).resolve() / "benchmarks" / "scifact"
         if (dataset / "qrels.json").is_file():
             value = {**value, "pilot_dataset": str(dataset)}
@@ -218,6 +218,10 @@ def _render(state):
         "",
     ]
 
+    if state.get("study"):
+        origin = state["study"]
+        lines += [f"[原始文献研究 · {origin['revision']}](../../{origin['session_id']}/{origin['revision']}/research_report.md)", ""]
+
     def citation(key):
         pid, _, field = key.rpartition(".")
         fact = state["papers"].get(pid, {}).get("facts", {}).get(field)
@@ -246,6 +250,11 @@ def _render(state):
                 "",
             ]
         )
+    if state.get("study_feedback"):
+        lines += ["", "## 假设的实测回执", ""]
+        for event in state["study_feedback"]:
+            lines.append(f"- {event['study_key']} · {event['update']['statement']} "
+                         f"（研究版本 {event['parent_revision']}，指标工件 {event['metrics_ref']}）")
     p = state.get("protocol") or {}
     if p:
         lines += [
@@ -305,6 +314,46 @@ def merge_document(pool,new):
             pool[i]=new
         return
     pool.append(new)
+
+def design_protocol(req, chosen, pilot_relevant, context, meter, papers):
+    evidence = {}
+    for key in chosen["sources"]:
+        paper, _, field = key.rpartition(".")
+        fact = papers.get(paper, {}).get("facts", {}).get(field)
+        if fact is None:
+            raise ValueError("selected_hypothesis_needs_updated_evidence")
+        evidence[key] = {"value": fact["value"], "quote": fact["quote"], "evidence_id": fact["evidence_id"]}
+    capability = dict(tool="retrieval_ablation.v1", V0="original query BM25",
+                      V1="two lexical expansions and reciprocal rank fusion",
+                      V2="LLM reranking on exactly the V1 candidates",
+                      scoring="per-query scores and sample mean nDCG@10 delta, no significance test",
+                      dataset_available=bool(req.get("pilot_dataset")))
+    protocol = meter.call(
+        "design_experiment",
+        "Return JSON {research_question,primary_explanation,rival,data_version,split,intervention,controls,ablations,randomness,budget,primary_metric,secondary_metrics,support_if,weaken_if,steps,outputs,implementation,missing,tool}. tool is retrieval_ablation.v1 ONLY if the selected hypothesis is directly tested by comparing original-query BM25, expansion+RRF and reranking SAME candidates. Otherwise tool=null; missing must describe concrete unimplemented capabilities/data. Honor user constraints.",
+        dict(**context, hypothesis=chosen, extracted_evidence=evidence, installed_experiment=capability,
+             phase="Design the protocol now. Execution can be deferred. These papers have already been read.",
+             available_dataset=bool(req.get("pilot_dataset"))),
+        980,
+    )
+    supported = (
+        protocol.get("tool") == "retrieval_ablation.v1" and pilot_relevant
+    )
+    ready = "requires_data" if supported else "requires_implementation"
+    if supported and req.get("pilot_dataset"):
+        pilot.preflight(req["pilot_dataset"], meter.profile == "deepseek")
+        ready = "ready"
+    for k in ("research_question", "controls", "primary_metric", "missing"):
+        if k not in protocol:
+            raise ValueError("incomplete_protocol")
+    protocol.update(hypothesis_id=chosen["id"], execution_readiness=ready)
+    if ready == "ready":
+        protocol["operational_prediction"] = (
+            "Predeclared subtest: V2 minus V1 macro nDCG@10 > 0 on the frozen labelled queries. Zero is inconclusive. Other mechanism claims require separate experiments."
+        )
+        protocol["implementation"] = "retrieval_ablation.v1"
+    return protocol
+
 
 def _execute(req, root, sid, previous=None, instruction="", selected=None, progress=None, meter=None):
     docs = _sources(req, root)
@@ -378,7 +427,7 @@ def _execute(req, root, sid, previous=None, instruction="", selected=None, progr
 
     if req["mode"] == "harness":
         from ..harness.loop import execute
-        execute(req,root,s,dest,reg,pool,meter,action,previous)
+        execute(req,root,s,dest,reg,pool,meter,action,previous,selected_id=selected)
         s["report"]=str(dest/"research_report.md")
         project(s)
         save(dest/"progress.json", s["actions"])
@@ -407,7 +456,7 @@ def _execute(req, root, sid, previous=None, instruction="", selected=None, progr
         brief = meter.call(
             "coordinator",
             "Decompose into 3–6 concise distinct research subquestions in an array subquestions of strings, 3 diverse English queries (review,original methods,limits) as string array queries. For an existing QA request preserve its answer format. Return fields subquestions,queries,focus (a short English section retrieval query), wants_design (boolean), pilot_relevant (boolean, true only if asking about scholarly document retrieval strategies).",
-            context,
+            dict(**context, stage="You are already running the literature study. Judge pilot_relevant by scientific applicability, including when execution is deferred until the researcher selects a hypothesis."),
             640,
         )
         if (
@@ -620,28 +669,8 @@ def _execute(req, root, sid, previous=None, instruction="", selected=None, progr
                 chosen["id"],
                 chosen.get("rank_reason", chosen["test"]),
             )
-            protocol = meter.call(
-                "design_experiment",
-                "Return JSON {research_question,primary_explanation,rival,data_version,split,intervention,controls,ablations,randomness,budget,primary_metric,secondary_metrics,support_if,weaken_if,steps,outputs,implementation,missing,tool}. tool is retrieval_ablation.v1 ONLY if the selected hypothesis is directly tested by comparing original-query BM25, expansion+RRF and reranking SAME candidates. Otherwise tool=null; missing must describe concrete unimplemented capabilities/data. Honor user constraints.",
-                dict(**context, hypothesis=chosen, available_dataset=bool(req.get("pilot_dataset"))),
-                980,
-            )
-            supported = (
-                protocol.get("tool") == "retrieval_ablation.v1" and brief.get("pilot_relevant") is True
-            )
-            ready = "requires_data" if supported else "requires_implementation"
-            if supported and req.get("pilot_dataset"):
-                pilot.preflight(req["pilot_dataset"], meter.profile == "deepseek")
-                ready = "ready"
-            for k in ("research_question", "controls", "primary_metric", "missing"):
-                if k not in protocol:
-                    raise ValueError("incomplete_protocol")
-            protocol.update(hypothesis_id=chosen["id"], execution_readiness=ready)
-            if ready == "ready":
-                protocol["operational_prediction"] = (
-                    "Predeclared subtest: V2 minus V1 macro nDCG@10 > 0 on the frozen labelled queries. Zero is inconclusive. Other mechanism claims require separate experiments."
-                )
-                protocol["implementation"] = "retrieval_ablation.v1"
+            protocol = design_protocol(req, chosen, brief.get("pilot_relevant") is True, context, meter, s["papers"])
+            ready = protocol["execution_readiness"]
             s["protocol"] = protocol
             action(
                 "design_experiment",
@@ -774,6 +803,8 @@ def _publish(s, folder, dest, reg, pool):
         ("request.json", []),
         ("papers.json", inputs),
         ("comparison.json", ["papers.json"]),
+        ("comparison.csv", ["comparison.json"]),
+        ("relations.csv", ["comparison.json"]),
         ("findings.json", ["comparison.json", "papers.json"]),
         ("hypotheses.json", ["findings.json"]),
         ("experiment_protocol.json", ["hypotheses.json"]),
@@ -783,11 +814,19 @@ def _publish(s, folder, dest, reg, pool):
         ),
     ):
         deps = [artifacts.get(k, k) for k in upstream]
+        imported = s.get("study", {}).get("artifacts", {}).get(file)
+        if imported:
+            deps.append(imported["parent_ref"])
+        if file == "hypotheses.json":
+            deps.extend(item["metrics_ref"] for item in s.get("study_feedback", []))
+        if file == "experiment_protocol.json" and s.get("selected_protocol_ref"):
+            deps.append(s["selected_protocol_ref"])
+
         if file == "research_report.md" and s.get("harness"):
             deps.extend(r["ref"] for r in s["harness"]["actions"] if r.get("ref"))
         if file == "research_report.md" and s.get("pilot"):
             deps.extend(s["pilot"][k] for k in ("metrics_ref", "figure_ref") if s["pilot"].get(k))
-        artifacts[file] = reg.register(dest / file, "analyst-" + file.replace(".", "-"), deps=deps)["record"][
+        artifacts[file] = reg.register(dest / file, "analyst-" + file.replace(".", "-"), deps=list(dict.fromkeys(deps)))["record"][
             "ref"
         ]
     s["artifacts"] = artifacts
@@ -846,8 +885,8 @@ def continue_research(
         (folder/"pause.request").unlink(missing_ok=True)
         req = copy.deepcopy(old["request"])
         req["materials"] = list(dict.fromkeys([*req["materials"], *new_materials]))
-        if selected and selected not in {h["id"] for h in old["hypotheses"].get("retained", [])}:
-            raise ValueError("Unknown retained hypothesis")
+        from ..harness.study import resolve_selection
+        selected = resolve_selection(old, instruction, selected)
         if budget:
             req["budget"] = {**req["budget"], **budget}
         if scope:

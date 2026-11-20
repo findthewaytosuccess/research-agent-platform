@@ -14,7 +14,7 @@ from pathlib import Path
 from ..analyst import materials, pilot
 from ..analyst.model import save
 from ..mcp_client import MCPHub
-from . import experiment, reading
+from . import experiment, reading, study
 from .catalog import BASE, Catalog, discover, plugin_process, skill_metadata
 
 
@@ -33,6 +33,14 @@ CORE = {
     "research.study": (
         "Run the existing full literature analyst for a broad review, comparative matrix, falsifiable hypotheses, critique and experimental design. Prefer over quick fact lookup for a substantive research synthesis.",
         obj({}),
+    ),
+    "study.read": (
+        "Read an object of the pinned child literature study; feedback returns accepted experiment metrics and scope. For papers/hypotheses use their local ID; for feedback use the qualified study key.",
+        obj({"object": {"enum": [*study.OBJECTS, "feedback"]}, "id": STR}, ["object"]),
+    ),
+    "study.select": (
+        "Select a retained hypothesis by ID or revision-qualified key and load its matching protocol.",
+        obj({"id": STR}, ["id"]),
     ),
     "research.acquire": (
         "Acquire missing full text for selected publication IDs from approved source snapshot or public sources. Use before reading when Methods need more than abstract.",
@@ -127,7 +135,7 @@ def compare_saved_slice(previous, dataset, columns, current, registry):
     return prefix + "上一版未登记同一组列的行读取结果，当前版本提供首次可逐行核对的数据。"
 
 
-def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpoint=None):
+def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpoint=None, selected_id=None):
     cat = Catalog(root)
     cfg = req.get("harness", {})
     dataset = cfg.get("dataset")
@@ -149,8 +157,9 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
         entries.pop("table.inspect")
     opts = cfg.get("tools", [])
     preferred = cfg.get("skills", [])
-    for selected_id in opts:
-        if selected_id in entries and entries[selected_id].get("available") is False:raise ValueError(str(entries[selected_id]["unavailable_reason"]))
+    for tool_id in opts:
+        if tool_id in entries and entries[tool_id].get("available") is False:
+            raise ValueError(str(entries[tool_id]["unavailable_reason"]))
     entries={k:v for k,v in entries.items() if v.get("available",True)}
     if any(k not in entries for k in opts + preferred):
         raise ValueError("Selected capability is unavailable")
@@ -182,6 +191,11 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
             ):
                 s["papers"][p["id"]] = existing
                 s["reused"].append(p["id"])
+    if previous and not checkpoint:
+        study.restore(previous, s, pool)
+    if selected_id:
+        s["requested_hypothesis"] = selected_id
+    requested = s.get("requested_hypothesis")
     gaps = []
     conclusion = ""
     done = False
@@ -269,8 +283,28 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                 observation_index=[{"step":r["step"],"tool":r["tool"],"ref":r["ref"]} for r in records if r.get("ref")],
                 remaining_calls=meter.limit["model_calls"] - len(meter.calls),
             )
+            if s.get("study"):
+                context["literature_study"] = study.context(s)
             bound_args=None
-            if verify_next:
+            if requested and not any(r["tool"] == "study.select" for r in records):
+                plan = dict(action="use", id="study.select", gap=instruction)
+                bound_args = {"id": requested}
+            elif requested and s["hypotheses"].get("selected") != requested:
+                conclusion = f"假设 {requested} 无法绑定到当前资料和条件，请核对文献来源和版本。"
+                gaps.append(conclusion)
+                break
+            elif (requested and re.search(r"验证|检验|试验|执行|\btest\b|\brun\b", instruction, re.I)
+                  and not re.search(r"不要|暂不|先不|do not", instruction, re.I)
+                  and not any(r["tool"] == "research.retrieval" for r in records)):
+                if s["protocol"].get("execution_readiness") != "ready" or "research.retrieval" not in entries:
+                    readiness = s["protocol"].get("execution_readiness")
+                    missing = ("请登记含 corpus.json、queries.json 和 qrels.json 的检索数据。"
+                               if readiness == "requires_data" else str(s["protocol"].get("missing")))
+                    conclusion = f"假设 {requested} 的协议状态为 {readiness}。待补事项：{missing}"
+                    gaps.append(conclusion)
+                    break
+                plan = dict(action="use", id="research.retrieval", gap=instruction)
+            elif verify_next:
                 plan=dict(action="finish",conclusion=verify_next);verify_next=None
             elif simple_reads and len(records)<len(simple_reads) and all(r["status"]=="observed" for r in records):
                 bound_args=simple_reads[len(records)]
@@ -320,6 +354,7 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                             goal=instruction or goal,
                             active_requirements=[v["body"] for v in snapshot.get("items",[]) if v["kind"] in ("constraint","decision")],
                             draft=conclusion,
+                            study=study.context(s),
                             quotes=quotes,
                             observations=observations[-8:],
                             prior_version=(previous or {}).get("revision"),prior_verified=previous_evidence(reg,prior_records,prompt_goal),
@@ -379,6 +414,7 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                         "papers": overview(),
                         "dataset": meta,
                         "observations": observations[-5:],
+                        "literature_study": study.context(s),
                         "skills": skills,
                         "table_measurement_binding": (
                             "For numeric array fields pass {from_step: successful table.inspect step number, column: exact column name} instead of literal numbers. Host fills measurements from the original table."
@@ -439,6 +475,9 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                         "Arguments do not match schema: " + issue.message[:180]
                     )
                 kind = spec["kind"]
+                pending = None
+                if key in {"research.study", "study.select"} or (key == "research.retrieval" and s.get("study")):
+                    pending = study.stage(s)
                 if kind == "project":
                     from ..orchestration.tasks import delegate
                     if not meta:raise ValueError("Register the numerical dataset before delegating")
@@ -504,7 +543,7 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                     from ..analyst.service import start_research
 
                     sub = start_research(
-                        {**req, "mode": "research", "question": prompt_goal[:4000]},
+                        {**req, "mode": "research", "question": prompt_goal[:16000]},
                         root,
                         meter=meter,
                     )
@@ -518,17 +557,26 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                         "hypotheses.json",
                     ):
                         shutil.copy2(child / name, attempt / name)
+                    handoff = study.receive(sub, Path(root), reg, pending)
+                    data = dict(report=handoff["answer"], session=sub["session_id"],
+                                hypotheses=len(handoff["retained"]), study=handoff)
                     if sub["status"] != "completed":
-                        raise ValueError(
-                            "Literature workflow partial: " + str(sub["errors"])[:180]
-                        )
-                    data = dict(
-                        report=sub["findings"].get("answer", ""),
-                        session=sub["session_id"],
-                        hypotheses=len(sub["hypotheses"].get("retained", [])),
-                    )
+                        gaps.extend(sub["errors"] or ["子研究仍有证据缺口"])
+                elif key == "study.select":
+                    data = study.select(pending, args["id"], meter, reg, attempt)
+                elif key == "study.read":
+                    data, study_refs = study.read_object(s, args, reg)
                 elif key == "research.retrieval":
-                    s["pilot"] = pilot.run(
+                    if s.get("study"):
+                        hypothesis = s["hypotheses"].get("selected") or s["protocol"].get("hypothesis_id")
+                        if not hypothesis:
+                            raise ValueError("Select a retained hypothesis before running its pilot")
+                        binding = study.select(pending, hypothesis, meter, reg, attempt)
+                        if binding["protocol"].get("execution_readiness") != "ready" or binding["protocol"].get("tool") != "retrieval_ablation.v1":
+                            raise ValueError("Selected hypothesis has no ready retrieval protocol")
+                        protocol_ref = binding["parent_ref"]
+                    result_state = pending if pending is not None else s
+                    result_state["pilot"] = pilot.run(
                         req["pilot_dataset"],
                         dest / "pilot",
                         reg,
@@ -536,7 +584,17 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                         req["budget"]["pilot_queries"],
                         adaptive=cfg.get("adaptive_rerank", False),
                     )
-                    data = s["pilot"]["update"]
+                    experiment_result = result_state["pilot"]
+                    data = experiment_result["update"]
+                    if s.get("study"):
+                        chosen = binding["hypothesis"]
+                        feedback = dict(study_key=chosen["study_key"], parent_revision=s["revision"],
+                                        condition_version=snapshot.get("state_version"), protocol_ref=protocol_ref,
+                                        metrics_ref=experiment_result["metrics_ref"], run=experiment_result["run_id"], update=data)
+                        chosen["pilot_update"] = data
+                        pending["study_feedback"].append(feedback)
+                        data = {**data, "hypothesis_test": feedback}
+
                 elif kind in {"mcp", "resource"}:
                     if (
                         meta
@@ -660,6 +718,14 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                         experiment.chart(attempt, graph["rows"], graph["x"], graph["y"])
                 save(attempt / "observation.json", data)
                 delegated_refs=[s["papers"][pid]["reading_task_ref"] for pid in data if key=="research.read" and pid in s["papers"] and "reading_task_ref" in s["papers"][pid]] if isinstance(data,dict) else []
+                if key == "research.study":
+                    delegated_refs = [v["parent_ref"] for v in handoff["artifacts"].values()]
+                elif key == "study.select":
+                    delegated_refs = [data["parent_ref"]]
+                elif key == "study.read":
+                    delegated_refs = study_refs
+                elif key == "research.retrieval" and s.get("study"):
+                    delegated_refs = [protocol_ref, experiment_result["metrics_ref"]]
                 rec = reg.register(
                     attempt / "observation.json",
                     "tool-" + str(step),
@@ -698,9 +764,15 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                     }
                     and bool(data)
                 )
+                if key == "research.study":
+                    usable = handoff["status"] == "completed"
                 if kind=="project":
                     usable=data.get("completion",{}).get("goal_met",False)
                     project_pending=not usable
+                if pending is not None:
+                    s.update(pending)
+                    if key == "research.retrieval":
+                        verify_next = data["statement"]
                 if usable:
                     performed.append(key)
                     if data and isinstance(data,dict) and data.get("verification") and data.get("metrics"):
@@ -763,6 +835,8 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
     ]
     if not done:
         gaps.append("研究尚未确认完成；检查动作回执、来源与剩余预算。")
+    if s.get("study"):
+        claims = [*s["study"]["claims"], *claims]
     s["status"] = "completed" if done else "partial"
     s["findings"] = dict(
         answer=conclusion
@@ -776,7 +850,7 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
             or "现有材料无法核验目标结果。"
         ),
         claims=claims,
-        gaps=[dict(text=x, sources=[]) for x in gaps],
+        gaps=[*s.get("study", {}).get("gaps", []), *(dict(text=x, sources=[]) for x in gaps)],
     )
     s["brief"] = dict(
         subquestions=[r.get("tool") for r in records], queries=[], focus=goal

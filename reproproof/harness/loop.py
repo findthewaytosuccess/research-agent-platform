@@ -82,6 +82,10 @@ CORE = {
             ["columns", "end", "count"],
         ),
     ),
+    "python.ols": (
+        "Fit a CPU ordinary least squares line to the training prefix using time as the single feature. Independently score held-out rows. Select only for explicitly requested linear regression.",
+        obj({"time_column": STR, "value_column": STR}, ["time_column", "value_column"]),
+    ),
     "numeric.forecast": (
         "Generate and execute bounded Python prediction expressions on a numeric time series. Each method sees strictly historical values. Also adapts different column names.",
         obj(
@@ -154,6 +158,7 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
         entries.pop("research.search")
     if not meta:
         entries.pop("numeric.forecast")
+        entries.pop("python.ols")
         entries.pop("table.inspect")
     opts = cfg.get("tools", [])
     preferred = cfg.get("skills", [])
@@ -181,6 +186,24 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
     from ..conversation_commands import requested_reads
     simple_reads=requested_reads(instruction or goal,meta["columns"]) if meta and not opts else []
     prior_records = (previous or {}).get("harness", {}).get("actions", [])
+    old_state = (previous or {}).get("request", {}).get("conversation_state") or {}
+    from ..conversation_protocol import compile_conditions, resolved_settings, UnresolvedCondition
+    compiled = compile_conditions(snapshot, instruction or goal)
+    if previous and instruction:
+        # Unpersisted conditions from an earlier direct request survive field-only patches.
+        # Ledger-bound items are already included in the active snapshot or explicitly ended.
+        for r in reversed(prior_records):
+            if r.get("status") != "observed" or not r.get("effective_conditions"):
+                continue
+            for field, old in r["effective_conditions"]["fields"].items():
+                if (compiled["fields"][field]["parse_status"] == "unspecified" and old["parse_status"] == "resolved"
+                        and all(s.get("revision") is None for s in old["sources"])
+                        and not re.search(r"撤回|撤销|重置|恢复默认", instruction)):
+                    compiled["fields"][field] = {**old, "inherited_from": previous["revision"]}
+            break
+    prior_current = old_state.get("state_version") == snapshot.get("state_version")
+    history_requested = bool(re.search(r"旧版|上一版|上次|previous revision|earlier run", instruction, re.I))
+    visible_prior = prior_records if prior_current or history_requested else []
     if previous:
         for p in pool:
             existing = previous.get("papers", {}).get(p["id"])
@@ -269,14 +292,18 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                 skills=skills,
                 preferred_tools=opts,
                 catalog=[brief(k) for k in dict.fromkeys(opts + preferred + available)],
-                prior=(previous or {}).get("findings", {}).get("answer", "")[:1000],
+                prior=(previous or {}).get("findings", {}).get("answer", "")[:1000] if visible_prior else "",
+                prior_eligibility="current" if prior_current else "historical_only",
+                prior_forecast_protocols=[dict(tool=r["tool"], arguments=r["arguments"]) for r in prior_records
+                                          if r.get("status") == "observed" and r.get("tool") in entries
+                                          and (r["tool"] == "numeric.forecast" or entries[r["tool"]].get("operation") == "walk_forward")][-3:],
                 prior_observations=[
                     {
                         "tool": r["tool"],
                         "ref": r.get("ref"),
                         "summary": r.get("summary", "")[:1000],
                     }
-                    for r in prior_records[-4:]
+                    for r in visible_prior[-4:]
                     if r["status"] == "observed"
                 ],
                 observations=observations[-7:],
@@ -354,6 +381,13 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                         "or print internal evidence IDs in the synthesis."
                         if is_collection(req) and not s.get("pilot") else ""
                     )
+                    from .claims import assess_claims, needs_scope_check
+                    scoped = needs_scope_check((instruction or goal) + " " + conclusion, quotes)
+                    if scoped:
+                        presentation += (" Also return claims:[{text,conditions,evidence_refs,support_status}]. "
+                                         "Each text must answer the question at a defensible scope. Check the complete statement "
+                                         "against the quoted dataset, comparator, metric, uncertainty and denominator. "
+                                         "Use supported, partial, contradicted or insufficient; a single dataset cannot establish universal superiority.")
                     audit = meter.call(
                         "verify_conclusion",
                         'Independently check whether the actual observations or source quotations answer ALL parts of the goal. For questions about what papers did, judge the reported methods against their source passages. Project constraints govern new experiments; use them to grade a paper only when the question asks for that comparison. Discard distractor papers; check numerical value, method variant, order, denominator and forecast metric direction. Do not treat plans as execution. If unsupported set complete false and name the missing evidence. Return {"complete":boolean,"answer":"concise answer in the language of the goal; values in requested order first, attach source IDs where available","gap":"concrete missing element"}. Never claim verification beyond the receipts.' + presentation,
@@ -364,12 +398,24 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                             study=study.context(s),
                             quotes=quotes,
                             observations=observations[-8:],
-                            prior_version=(previous or {}).get("revision"),prior_verified=previous_evidence(reg,prior_records,prompt_goal),
+                            prior_version=(previous or {}).get("revision"), prior_eligibility=context["prior_eligibility"],
+                            prior_verified=previous_evidence(reg,visible_prior,prompt_goal),
                         ),
                         1400,
                     )
                     done = audit.get("complete") is True
                     conclusion = str(audit.get("answer") or conclusion)[:3000]
+                    if scoped:
+                        checks = assess_claims(audit.get("claims"), quotes)
+                        save(dest / "claim_support.json", dict(revision=s["revision"], claims=checks))
+                        done = done and bool(checks) and all(c["support_status"] == "supported" for c in checks)
+                        if checks:
+                            conclusion = "\n\n".join(f"{c['text']}（{c['support_status']}；适用条件：{c['conditions']}）"
+                                                     for c in checks)
+                        if not done:
+                            audit["gap"] = audit.get("gap") or "缺少支持完整主张及其适用范围的原文"
+                            if not checks:
+                                conclusion = audit["gap"]
                     if not done:
                         missing = str(
                             audit.get("gap") or "Incomplete supporting evidence"
@@ -397,6 +443,10 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                 )
                 continue
             spec = entries[key]
+            scientific_fit = key in {"numeric.forecast", "python.ols"} or spec.get("operation") == "walk_forward"
+            if scientific_fit and s.get("forecast_blocker"):
+                conclusion = s["forecast_blocker"]
+                break
             if opts and spec["kind"] in ("python","project") and key not in opts:
                 observations.append(
                     {"error": "Select the explicitly requested experiment capability"}
@@ -409,7 +459,7 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
             tool_schema = spec["input_schema"]
             args = {}
             if bound_args is not None:args=bound_args
-            elif tool_schema.get("properties") or tool_schema.get("required"):
+            elif tool_schema.get("properties") or tool_schema.get("required") or (spec["kind"] == "mcp" and tool_schema):
                 args = meter.call(
                     "bind_arguments",
                     'Return {"arguments":object} satisfying the selected schema. Use actual IDs and exactly the available data columns. Public MCP means take observed numeric inputs. For numerical expressions translate EACH specifically requested method and window into its exact Python expression. Available numeric operations are arithmetic, indexing/slicing history (past only), mean, median, min, max and abs. Method names must faithfully describe the formula. For literature, name each relevant paper with its own expanded search terms and synonyms, excluding distractors. Match the explicit requested split and methods.',
@@ -424,7 +474,7 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                         "literature_study": study.context(s),
                         "skills": skills,
                         "table_measurement_binding": (
-                            "For numeric array fields pass {from_step: successful table.inspect step number, column: exact column name} instead of literal numbers. Host fills measurements from the original table."
+                            "For measurement fields pass {from_step: successful table.inspect step number, column: exact column name}. Optional row_ids are zero-based source indices in original order. For artifact_scalar select one row; for derived_artifact supply operation: mean. The host resolves values. Annotated config_literal and synthetic fields accept literals."
                             if spec["kind"] == "mcp" and meta
                             else None
                         ),
@@ -467,11 +517,11 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                     )
                 tried.add(stamp)
                 bound_sources = {}
-                if spec["kind"] == "mcp" and meta:
+                if spec["kind"] == "mcp":
                     from .provenance import bind_measurements
 
                     args, bound_sources = bind_measurements(
-                        tool_schema, args, work, records
+                        tool_schema, args, work, records, registry=reg
                     )
                     f = attempt / "protocol.json"
                     p = json.loads(f.read_bytes())
@@ -519,6 +569,8 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                     data = {
                         "selected": [{c: r[c] for c in cols} for r in subset],
                         "n": len(subset),
+                        "row_ids": list(range(0, len(subset))) if args["end"] == "first" else
+                                   list(range(len(rows) - len(subset), len(rows))),
                     }
                 elif key == "research.read":
                     data = {}
@@ -602,6 +654,14 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                         pending["study_feedback"].append(feedback)
                         data = {**data, "hypothesis_test": feedback}
 
+                elif key == "python.ols":
+                    from ..research_runtime.python_job import run
+                    if any(r["tool"] == key and r["status"] == "observed" for r in records):
+                        raise ValueError("The held-out OLS predictions have already been scored for this revision")
+                    conditions = compiled
+                    frozen = json.loads((attempt / "protocol.json").read_bytes())
+                    save(attempt / "protocol.json", {**frozen, "conditions": conditions})
+                    data = run(reg, attempt, rows, args, conditions, meter.remaining(), s["revision"])
                 elif kind in {"mcp", "resource"}:
                     if (
                         meta
@@ -628,14 +688,28 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                 elif (
                     key == "numeric.forecast" or spec.get("operation") == "walk_forward"
                 ):
-                    if snapshot:
-                        from ..conversation_protocol import settings
-                        fraction,metric=settings(snapshot)
-                        args={**args,"train_fraction":fraction}
-                        path=attempt/"protocol.json";frozen=json.loads(path.read_bytes());save(path,{**frozen,"arguments":args,"primary_metric":metric,"research_state":snapshot})
+                    # Use the protocol frozen from the active revision and current request.
+                    path = attempt / "protocol.json"
+                    frozen = json.loads(path.read_bytes())
+                    frozen.update(conditions=compiled, research_state=snapshot)
+                    save(path, frozen)
+                    fraction, metric = resolved_settings(compiled)
+                    args = {**args, "train_fraction": fraction}
                     values, cut = experiment.split(rows, args)
+                    frozen.update(arguments=args, primary_metric=metric,
+                                  split=dict(order_by=args["time_column"], training_rows=[0, cut],
+                                             evaluation_rows=[cut, len(rows)], interval="zero_based_half_open"))
+                    save(path, frozen)
                     timeout = max(1, min(30, int(meter.remaining())))
-                    if key == "numeric.forecast":
+                    from .runtime import reusable_forecasts
+                    reuse = reusable_forecasts(reg, previous, args, (cat.base / (meta["sha256"] + ".csv")).read_bytes(),
+                                               instruction or goal, key, spec.get("digest"))
+                    if reuse:
+                        outputs, impact = reuse
+                        save(attempt / "impact.json", impact)
+                        frozen["impact"] = impact
+                        save(path, frozen)
+                    elif key == "numeric.forecast":
                         # An independent interpretation generates test predictions without seeing the proposed expressions.
                         probe_history = [3, 8, 1, 6, 2, 11, 4, 9]
                         judge = meter.call(
@@ -697,9 +771,12 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                             attempt,
                             timeout,
                         )
-                    data = experiment.assess(outputs, rows, args, attempt,metric if snapshot else "MAE")
+                    data = experiment.assess(outputs, rows, args, attempt, metric)
                     from .runtime import verify
 
+                    if reuse:
+                        data["impact"] = impact
+                        bound_sources["reused_forecasts"] = {"artifact_ref": impact["forecasts_ref"]}
                     data["verification"] = verify(
                         reg,
                         attempt,
@@ -783,10 +860,13 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                 if usable:
                     performed.append(key)
                     if data and isinstance(data,dict) and data.get("verification") and data.get("metrics"):
-                        verify_next="本次正式实验已登记。按协议核对当前目标、方法和误差："+json.dumps(data["metrics"],ensure_ascii=False)+"。逐行预测见 predictions.csv，结果引用 "+rec
+                        location = data["verification"].get("predictions", "predictions.csv")
+                        verify_next = f"本次正式实验已登记。主指标 {data.get('metric')}。误差 {json.dumps(data['metrics'],ensure_ascii=False)}。逐行预测见 {location}，结果引用 {rec}"
                 record = dict(
                     tool=key,
                     status="observed",
+                    capability_digest=spec.get("digest"),
+                    effective_conditions=compiled if scientific_fit else None,
                     summary=last,
                     ref=rec,
                     delegated_refs=delegated_refs,
@@ -803,6 +883,9 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                 subprocess.TimeoutExpired,
             ) as exc:
                 retryable=key in {"research.read","result.read","table.inspect"} and getattr(exc,"code",None) in {"transport","rate_limit"} and stamp not in transient_retries
+                if isinstance(exc, UnresolvedCondition):
+                    s["forecast_blocker"] = str(exc)
+                    gaps.append(str(exc))
                 if retryable:
                     tried.discard(stamp);transient_retries.add(stamp)
                 record = dict(tool=key,status="failed",reason=str(exc)[:320],arguments=args,retryable=retryable)
@@ -840,6 +923,10 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
         for p, c in s["papers"].items()
         for k, f in c["facts"].items()
     ]
+    if s.get("forecast_blocker"):
+        done = False
+        if not conclusion or s["forecast_blocker"] not in conclusion:
+            conclusion = (conclusion + "\n" + s["forecast_blocker"]).strip()
     if not done:
         gaps.append("研究尚未确认完成；检查动作回执、来源与剩余预算。")
     if s.get("study"):

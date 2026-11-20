@@ -91,6 +91,13 @@ def execute(work, request):
     h = request["handler"]
     p = request["parameters"]
     refs = request["refs"]
+    if h == "python.ols.v1":
+        from . import python_job
+        import hashlib, sys
+        spec = parse((work / "code.json").read_bytes())
+        require(spec["adapter"] == h and spec["python"] == sys.version.split()[0]
+                and spec["sha256"] == hashlib.sha256(Path(python_job.__file__).read_bytes()).hexdigest(), BAD)
+        return {"predictions": python_job.predict(parse((work / "data.json").read_bytes()))}
     if h == "numerical_project.v1":
         from ..orchestration.pi_rpc import compute
         return {"predictions":compute(parse((work/"code.json").read_bytes()),parse((work/"data.json").read_bytes()),work/"compute-usage.json")}

@@ -46,7 +46,7 @@ def score(predictions, labels, methods):
     return result
 
 
-def submit(reg, dest, code, data, labels, methods, remaining):
+def submit(reg, dest, code, data, labels, methods, remaining, *, handler="numerical_project.v1"):
     dest.mkdir(exist_ok=True)
     payload = dict(code=code, data=data, labels=labels, methods=list(methods))
     refs = {}
@@ -100,7 +100,7 @@ def submit(reg, dest, code, data, labels, methods, remaining):
                 bindings=[
                     dict(
                         task_id="T1",
-                        handler="numerical_project.v1",
+                        handler=handler,
                         inputs={k: {"artifact_ref": v} for k, v in refs.items()},
                         parameters={},
                     )

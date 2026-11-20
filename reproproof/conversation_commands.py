@@ -56,6 +56,10 @@ def recorded_answer(c, turn, question):
         ref = obs[0] if obs else item["message"]
         sources.append(ref)
         goal = str(json.loads(task["config"]).get("question", ""))[:140]
+        if item["state_version"] != active["version"] and re.search(r"当前|目前|现在", question):
+            paragraphs.append(f"历史版本 {label} 使用条件 v{item['state_version']}。"
+                              f"当前 v{active['version']} 尚需复核。历史记录：{ref}")
+            continue
         paragraphs.append(f"研究目标：{goal}\n已交付（条件 v{item['state_version']}，版本 {label}）："
                           f"{item['answer']}\n来源：{ref}")
         if revision and re.fullmatch(r"rev-[a-f0-9]{12}", revision) and re.fullmatch(r"[a-f0-9]{32}", task["sid"]):
@@ -136,7 +140,7 @@ def split_clause(text):
 
 
 def metric_edit(question, items):
-    match = re.fullmatch(r"(?:请)?(?:把|将)?主指标(?:改为|改成|换成|替换为)\s*([A-Za-z][A-Za-z0-9_-]*)[。.!！\s]*", question)
+    match = re.fullmatch(r"(?:请)?(?:把|将)?主指标(?:改为|改成|换成|替换为)\s*([A-Za-z][A-Za-z0-9_-]*|平均绝对百分比误差|平均绝对误差|均方根误差|均方误差)[。.!！\s]*", question)
     if not match:
         return None
     candidates = [v for v in items if v["kind"] in {"decision","constraint"} and "主指标" in v["body"]]

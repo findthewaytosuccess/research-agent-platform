@@ -47,7 +47,7 @@ def client(make, provider, kwargs):
                 # A transport failure can leave only the preceding call's receipt.
                 source = respond.calls[-1] if len(respond.calls) > previous else {}
                 usage = source.get("usage") or {}
-                cost, basis = usage_cost(usage, size, result)
+                cost, basis = usage_cost(usage, size, result, cap)
                 charge["tokens"] = cost
                 record.update(
                     usage=usage, seconds=time.monotonic() - start,

@@ -72,6 +72,8 @@ def compute(modules, data, usage_path=None):
 
 
 def run_pi(work, prompt, meter, session_id, cancel=None):
+    if os.getenv("REPROPROOF_PI_BUDGET_MODE", "soft").lower() != "soft":
+        raise ValueError("Pi cannot enforce a hard per-task provider limit; use a bounded model adapter")
     base, cli = installation()
     work = Path(work).resolve()
     home = work / "pi-agent"
@@ -226,7 +228,36 @@ def run_pi(work, prompt, meter, session_id, cancel=None):
         error = None
         calls = 0
         message = ""
+        quota = getattr(meter, "quota", None)
+        allotted_calls = meter.limit["model_calls"] - len(meter.calls)
+        allotted_tokens = meter.limit["total_tokens"] - meter.tokens
+        allocated = sent = False
+        last_receipt_at = started
+        remaining_tokens = allotted_tokens
+
+        def charge(msg, measured):
+            nonlocal remaining_tokens, last_receipt_at
+            now = time.monotonic()
+            actual = measured if type(measured) is int and measured >= 0 else None
+            cost = remaining_tokens if actual is None else actual
+            if quota:
+                quota.external_receipt(rid, f"{rid}/{calls}", actual)
+            meter.calls.append(dict(role="pi.coding", model=msg.get("model", model),
+                                    status=msg.get("stopReason", "unconfirmed"),
+                                    usage={"total_tokens": actual} if actual is not None else {},
+                                    accounting_basis="provider" if actual is not None else "unknown",
+                                    accounted_tokens=cost, budget_mode="soft", seconds=round(now-last_receipt_at,3),
+                                    timing_basis="elapsed_between_rpc_receipts"))
+            last_receipt_at = now
+            meter.tokens += cost
+            remaining_tokens = max(0, remaining_tokens - cost)
+            save(work / "budget-checkpoint.json", meter.summary())
+
         try:
+            if quota:
+                allotted_calls, remaining_tokens = quota.external_allocation(rid, allotted_calls, allotted_tokens)
+                allocated = True
+            sent = True
             command(dict(id=rid, type="prompt", message=prompt))
             while True:
                 if cancel and cancel.exists():
@@ -265,26 +296,14 @@ def run_pi(work, prompt, meter, session_id, cancel=None):
                         if v.get("type") == "text"
                     )[:1400]
                     measured = u.get("totalTokens")
-                    meter.calls.append(
-                        dict(
-                            role="pi.coding",
-                            model=msg.get("model", model),
-                            status=msg.get("stopReason"),
-                            usage={"total_tokens": measured} if measured else {},
-                            provider_usage=u,
-                            seconds=0,
-                        )
-                    )
-                    meter.tokens += measured or 0
-                    if hasattr(meter,'quota'):meter.quota.external(measured)
-                    save(work / "budget-checkpoint.json", meter.summary())
+                    charge(msg, measured)
                     if msg.get("stopReason") in ("error", "aborted"):
                         error = str(msg.get("errorMessage", "provider error")).replace(
                             secret, "[redacted]"
                         )[:340]
                     if (
-                        len(meter.calls) >= meter.limit["model_calls"]
-                        or meter.tokens >= meter.limit["total_tokens"]
+                        calls > allotted_calls or meter.tokens > meter.limit["total_tokens"]
+                        or ((calls >= allotted_calls or remaining_tokens <= 0) and msg.get("stopReason") == "toolUse")
                     ):
                         raise ValueError(
                             "Pi shared budget reached (post-response token limit)"
@@ -338,3 +357,8 @@ def run_pi(work, prompt, meter, session_id, cancel=None):
             stop(p, owned)
             p.stdout.close()
             stderr_reader.join(timeout=2)
+            if sent and not lifecycle.handled and (not settled or calls == 0):
+                calls += 1
+                charge({}, None)
+            if allocated:
+                quota.release_external(rid)

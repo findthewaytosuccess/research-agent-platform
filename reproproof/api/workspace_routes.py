@@ -70,6 +70,7 @@ def catalog(server: Workspace):
                 "unpaywall_configured": bool(os.getenv("UNPAYWALL_EMAIL", "").strip()),
                 "institutional_access": "manual_handoff",
             },
+            "local_models_disabled": os.getenv("REPROPROOF_NO_LOCAL_MODELS") == "1",
             "jev_available": jev_available(),
             "deepseek_available": bool(
                 os.getenv("DEEPSEEK_API_KEY", "").strip() or os.getenv("DEEPSEEK_APIKEY", "").strip()

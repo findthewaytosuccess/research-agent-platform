@@ -184,7 +184,7 @@ class Conversation:
                         run.calls = response.calls
                         usage = (response.calls or [{}])[-1].get("usage") or {}
                         from .context_assembler import usage_cost
-                        charge["tokens"],basis=usage_cost(usage,size-kw["max_tokens"],result)
+                        charge["tokens"],basis=usage_cost(usage,size-kw["max_tokens"],result,kw["max_tokens"])
                         record=m.calls[-1] if m.calls else {}
                         self.mem.event(chat,owner,"model",dict(role=record.get("role"),subtask=record.get("subtask"),model=model,actual=charge["tokens"] if basis=="provider" else None,accounted=charge["tokens"],basis=basis,assembly=record.get("assembly"),error=(response.calls or [{}])[-1].get("error_code")))
 
@@ -445,7 +445,7 @@ class Conversation:
                 ][-16:]
                 instruction = ROUTE
                 if re.search(r"总结|汇总|回顾|summari[sz]e|recap", q, re.I):
-                    pack["published_research"] = self.mem.recent_deliveries(chat)
+                    pack["published_research"] = self.mem.recent_deliveries(chat, version=before["version"])
                     instruction += (
                         " For a research recap, start with a short standalone paragraph giving the actual "
                         "finding, its revision or source, and the most important unresolved question. "
@@ -817,7 +817,13 @@ class Conversation:
 
         else:
             reply = msg.get(change or status, status) + "。" + snapshot["progress"]
-            receipt["control_applied"] = bool(change)
+            receipt["request_accepted"] = bool(change)
+            receipt["control_applied"] = bool(change) and (
+                (op == "pause" and status == "paused") or (op == "cancel" and status == "cancelled")
+                or (op == "resume" and status in {"running", "queued"})
+            )
+            if receipt["control_applied"]:
+                reply = msg.get(status, status) + "。" + snapshot["progress"]
         return self.finish(t, "control", reply, receipt)
 
 
@@ -989,7 +995,7 @@ class Conversation:
                             "UPDATE cm_task SET status='cancelled',progress='已在开始前取消' WHERE id=?",
                             (jid,),
                         )
-                        job.update(status="failed", message="已取消")
+                        job.update(status="cancelled", message="已在启动前取消")
                         db.execute(
                             "UPDATE messages SET content=?,metadata_json=? WHERE chat_id=? AND id=?",
                             (
@@ -1006,6 +1012,7 @@ class Conversation:
 
     def work(self, row):
         from .analyst import service
+        from .chat_store import _now
 
         jid = row["id"]
         chat = row["chat"]
@@ -1033,9 +1040,9 @@ class Conversation:
                     if st == "cancel_requested":
                         raise StudyCancelled("已在执行边界取消")
                     if st == "pause_requested":
-                        db.execute(
-                            "UPDATE cm_task SET status='paused' WHERE id=?", (jid,)
-                        )
+                        db.execute("UPDATE cm_task SET status='paused',progress='Worker 已停在执行边界' WHERE id=?", (jid,))
+                        db.execute("INSERT INTO cm_event(chat,owner,kind,at,payload) VALUES(?,?,?,?,?)",
+                                   (chat,jid,"control.confirmed",_now(),dump(dict(status="paused"))))
                         st = "paused"
                     if st == "queued":
                         db.execute(
@@ -1229,6 +1236,7 @@ class Conversation:
         except Exception as exc:
             if isinstance(exc, StudyCancelled):
                 status = "cancelled"
+                self.mem.event(chat, jid, "control.confirmed", dict(status=status, reason=str(exc)))
             elif cfg.get("resume_checkpoint") and cfg["resume_checkpoint"][1] == "harness":
                 status = "interrupted"
                 revision = cfg["resume_checkpoint"][0]
@@ -1248,7 +1256,7 @@ class Conversation:
                 self.server.jobs[jid].update(
                     status="completed"
                     if status in ("completed", "partial")
-                    else "failed",
+                    else "cancelled" if status == "cancelled" else "failed",
                     message=reply[:350],
                     finished=time.monotonic(),
                 )

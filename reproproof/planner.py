@@ -242,6 +242,8 @@ def _live_client(provider, *, max_tokens=1200, thinking=None, timeout_seconds=35
         headers["Authorization"] = "Bearer " + key
         opener = request.build_opener(NoRedirect)
     elif provider == "local":
+        if os.getenv("REPROPROOF_NO_LOCAL_MODELS") == "1":
+            raise PlanError("本次服务已停用本地模型。公开资料可使用 DeepSeek，私有资料可使用离线模式。")
         model = os.environ.get("LOCAL_MODEL_NAME", "").strip()
         if not model:
             raise PlanError("set LOCAL_MODEL_NAME to the model served by your local endpoint")
@@ -271,13 +273,24 @@ def _live_client(provider, *, max_tokens=1200, thinking=None, timeout_seconds=35
             body["stream"] = True
             if provider == "deepseek":
                 body["stream_options"] = {"include_usage": True}
+        native = provider == "local" and not preview and os.getenv("REPROPROOF_LOCAL_BACKEND") == "ollama"
+        endpoint = url
+        if native:
+            root = parse.urlsplit(url)
+            endpoint = parse.urlunsplit((root.scheme, root.netloc, "/api/chat", "", ""))
+            options = {"num_predict": max_tokens}
+            if temperature is not None:
+                options["temperature"] = temperature
+            body = dict(model=model, messages=messages, stream=False, format="json", options=options)
+            if thinking is not None:
+                body["think"] = thinking
         encoded=json.dumps(body,ensure_ascii=False).encode('utf-8')
         with lock:
             record={'call_id':len(respond.calls)+1,'model':model,'status':'calling',
                     'request_sha256':hashlib.sha256(encoded).hexdigest(),'started_at':time.time()}
             respond.calls.append(record);persist()
         try:
-            req=request.Request(url,data=encoded,headers=headers,method='POST')
+            req=request.Request(endpoint,data=encoded,headers=headers,method='POST')
             try:
                 decoded = None
                 with opener.open(req,timeout=timeout_seconds) as response:
@@ -299,7 +312,16 @@ def _live_client(provider, *, max_tokens=1200, thinking=None, timeout_seconds=35
             try:
                 if decoded is None:
                     decoded = json.loads(payload)
-                choice=decoded['choices'][0];content=choice['message']['content']
+                if native:
+                    if decoded.get("done") is not True:
+                        raise ModelCallError("incomplete local response", "invalid_json")
+                    counts = [decoded.get("prompt_eval_count"), decoded.get("eval_count")]
+                    usage = {"prompt_tokens":counts[0],"completion_tokens":counts[1],"total_tokens":sum(counts)} if all(type(n) is int and n >= 0 for n in counts) else {}
+                    choice = {"message":decoded["message"], "finish_reason":decoded.get("done_reason")}
+                    decoded["usage"] = usage
+                else:
+                    choice=decoded['choices'][0]
+                content=choice['message']['content']
                 record.update(model=decoded.get('model') or model,finish_reason=choice.get('finish_reason'),usage=decoded.get('usage'))
                 if choice.get('finish_reason')=='length':raise ModelCallError('provider completion truncated by token limit','output_truncated')
                 if not isinstance(content,str):raise ValueError()

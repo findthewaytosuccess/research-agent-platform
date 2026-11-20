@@ -187,6 +187,7 @@ def arguments():
     web = cmds.add_parser("serve", help="启动仅回环可访问的离线研究界面")
     web.add_argument("--out", type=Path, default=Path("runs"))
     web.add_argument("--port", type=int, default=8765)
+    web.add_argument("--no-local-models", action="store_true", help="本次服务使用远程模型或离线模式，并以 BM25 检索")
     search = cmds.add_parser("search", help="联网查 Crossref 题录并保存为 Markdown 材料")
     search.add_argument("--query", required=True)
     search.add_argument("--limit", type=int, default=5)
@@ -348,6 +349,12 @@ def main():
             result = evaluate(ROOT, args.out, args.provider, args.max_actions, args.max_experiments)
             rc = 0
         elif args.command == "serve":
+            if args.no_local_models:
+                import os
+                os.environ["REPROPROOF_NO_LOCAL_MODELS"] = "1"
+                os.environ["CUDA_VISIBLE_DEVICES"] = "-1"
+                for name in ("LOCAL_MODEL_NAME", "LOCAL_VISION_MODEL_NAME"):
+                    os.environ.pop(name, None)
             from reproproof.web import serve
             serve(ROOT, args.out, args.port)
             return 0

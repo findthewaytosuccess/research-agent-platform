@@ -552,7 +552,11 @@ async function watchTurn(chat,id){
 }
 async function showConversationState(){
   const chat=state.chatId;const data=chat?await api('/api/conversations/'+chat+'/state'):{version:0,items:[],tasks:[]};if(chat!==state.chatId)return;
-  $('memory-state').textContent='条件版本 '+data.version+(data.budget?' · 会话已计量 '+data.budget.accounted_tokens+' / '+data.budget.token_limit+' tokens':'');$('memory-tasks').replaceChildren();
+  const budget = data.budget;
+  $('memory-state').textContent = '条件版本 ' + data.version + (budget ? ' · 累计占额 ' + budget.accounted_tokens + ' / ' + budget.token_limit + ' tokens'
+    + (budget.unknown_reserved_tokens ? '（含用量未确认 ' + budget.unknown_reserved_tokens + '）' : '')
+    + (budget.inflight_tokens ? ' · 在途预留 ' + budget.inflight_tokens : '') : '');
+  $('memory-tasks').replaceChildren();
   if(data.events?.length){
     const details=el('details'),heading=el('summary','','运行轨迹与用量');details.append(heading);
     for(const event of data.events){
@@ -621,6 +625,14 @@ function selectManuscript(item) {
 }
 async function loadCatalog() {
   state.catalog = await api('/api/catalog'); fillFiles('sources', state.catalog.sources || []); fillFiles('cases', state.catalog.cases || []);
+  if (state.catalog.local_models_disabled) {
+    $('provider').value = state.catalog.deepseek_available ? 'deepseek' : 'offline';
+    $('provider').querySelector('option[value="local"]').disabled = true;
+    document.querySelector('[data-provider="local"]').disabled = true;
+    $('embedding').value = 'lexical';
+    $('embedding').querySelector('option[value="fastembed"]').disabled = true;
+    updateModel();
+  }
   $('model-status').textContent = state.catalog.deepseek_available ? 'DeepSeek 服务端密钥已配置。' : '未配置 DeepSeek 密钥；自动模式将使用离线基线。';
   $('jev-status').textContent = state.catalog.jev_available ? 'Jev 服务端密钥已配置。' : 'Jev 尚未配置单独的 TypeSafe 密钥。';
   const resources = state.catalog.resource_search || {};

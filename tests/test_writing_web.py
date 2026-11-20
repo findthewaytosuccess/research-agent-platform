@@ -16,7 +16,7 @@ ROOT=Path(__file__).resolve().parents[1]
 
 @contextmanager
 def temporary_server(out):
-    server=WorkbenchServer(ROOT,out,0)
+    server=WorkbenchServer(ROOT,out,0, auth_required=False)
     thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
     base=f'http://127.0.0.1:{server.server_port}'
     def request(path,value=None):
@@ -135,7 +135,7 @@ class WritingWebTests(unittest.TestCase):
 
     def test_idea_create_update_privacy_and_tool_inventory(self):
         with TemporaryDirectory() as tmp:
-            server=WorkbenchServer(ROOT,Path(tmp),0);thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+            server=WorkbenchServer(ROOT,Path(tmp),0, auth_required=False);thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
             base=f'http://127.0.0.1:{server.server_port}'
             def request(path,value=None):
                 req=Request(base+path,data=json.dumps(value).encode() if value is not None else None,

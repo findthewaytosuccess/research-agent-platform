@@ -19,7 +19,7 @@ class ScientificFigureTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             out=Path(tmp);folder=out/'agent-fixture';folder.mkdir();payload=b'PK\x03\x04\xff\x00 binary transport fixture'
             (folder/'diagram.pptx').write_bytes(payload)
-            server=WorkbenchServer(Path(__file__).resolve().parents[1],out,0);thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+            server=WorkbenchServer(Path(__file__).resolve().parents[1],out,0, auth_required=False);thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
             try:
                 with urlopen('http://127.0.0.1:'+str(server.server_address[1])+'/artifacts/agent-fixture/diagram.pptx') as response:
                     self.assertEqual(response.status,200);self.assertIn('presentationml.presentation',response.headers['Content-Type']);self.assertEqual(response.read(),payload)

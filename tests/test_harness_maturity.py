@@ -47,7 +47,7 @@ class MaturityTests(unittest.TestCase):
             return "fixture", respond
 
         with tempfile.TemporaryDirectory() as tmp:
-            server = WorkbenchServer(Path(__file__).resolve().parents[1], Path(tmp), 0)
+            server = WorkbenchServer(Path(__file__).resolve().parents[1], Path(tmp), 0, auth_required=False)
             self.addCleanup(server.server_close)
             chat = server.chat_store.create("quota")["id"]
             mem = server.conversation.mem
@@ -68,7 +68,7 @@ class MaturityTests(unittest.TestCase):
         from reproproof.web import WorkbenchServer
 
         with tempfile.TemporaryDirectory() as tmp:
-            server = WorkbenchServer(Path(__file__).resolve().parents[1], Path(tmp), 0)
+            server = WorkbenchServer(Path(__file__).resolve().parents[1], Path(tmp), 0, auth_required=False)
             self.addCleanup(server.server_close)
             chat = server.chat_store.create("delegation")["id"]
             mem = server.conversation.mem
@@ -243,7 +243,7 @@ class MaturityTests(unittest.TestCase):
         import uuid
 
         with tempfile.TemporaryDirectory() as tmp:
-            server = WorkbenchServer(Path(__file__).resolve().parents[1], Path(tmp), 0)
+            server = WorkbenchServer(Path(__file__).resolve().parents[1], Path(tmp), 0, auth_required=False)
             self.addCleanup(server.server_close)
             def turn(chat, question, **kwargs):
                 return server.conversation.turn(dict(chat_id=chat, request_id=uuid.uuid4().hex,

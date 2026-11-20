@@ -1,0 +1,21 @@
+{
+  "name": "reproproof-desktop",
+  "productName": "ReproProof",
+  "version": "0.1.0",
+  "description": "ReproProof 科研工作台 Windows 客户端",
+  "author": "ReproProof Contributors",
+  "private": true,
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron-forge start",
+    "package": "electron-forge package --platform=win32 --arch=x64",
+    "make": "node scripts/make.cjs",
+    "test": "node --test test/*.test.cjs"
+  },
+  "devDependencies": {
+    "@electron-forge/cli": "8.0.1",
+    "@electron-forge/maker-squirrel": "8.0.1",
+    "@playwright/test": "1.65.1",
+    "electron": "45.4.1"
+  }
+}

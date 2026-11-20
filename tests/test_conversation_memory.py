@@ -288,7 +288,7 @@ class TurnTests(unittest.TestCase):
     def test_direct_active_turn_retry_and_versioned_result(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(__file__).resolve().parents[1]
-            srv = WorkbenchServer(root, Path(tmp), 0)
+            srv = WorkbenchServer(root, Path(tmp), 0, auth_required=False)
             try:
                 c = srv.conversation
                 chat = srv.chat_store.create()["id"]

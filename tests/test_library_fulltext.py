@@ -156,7 +156,7 @@ class LibraryFulltextTests(unittest.TestCase):
     def test_web_archive_then_upload_and_download_in_the_same_record(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            server = WorkbenchServer(Path(__file__).resolve().parents[1], root, 0)
+            server = WorkbenchServer(Path(__file__).resolve().parents[1], root, 0, auth_required=False)
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             base = f"http://localhost:{server.server_port}"

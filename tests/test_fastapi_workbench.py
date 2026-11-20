@@ -15,7 +15,7 @@ class FastAPIWorkbenchTests(unittest.TestCase):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        self.app = create_app(out=self.root)
+        self.app = create_app(out=self.root, auth_required=False)
         self.assertIsInstance(self.app, FastAPI)
         self.base = "http://127.0.0.1:8765"
         self.client = self.enter_client(self.app)
@@ -89,6 +89,6 @@ class FastAPIWorkbenchTests(unittest.TestCase):
     def test_separate_apps_own_separate_workspaces(self):
         created = self.client.post("/api/chats", json={"title": "隔离检查"})
         self.assertEqual(created.status_code, 201)
-        second = self.enter_client(create_app(out=self.root / "other"))
+        second = self.enter_client(create_app(out=self.root / "other", auth_required=False))
         self.assertEqual(second.get("/api/chats/" + created.json()["id"]).status_code, 404)
         self.assertEqual(self.client.get("/api/chats/" + created.json()["id"]).status_code, 200)

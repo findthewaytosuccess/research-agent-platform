@@ -218,7 +218,7 @@ class ResourceIntegrationTests(unittest.TestCase):
                 "BRAVE_SEARCH_API_KEY": "test-brave-value",
                 "OPENALEX_API_KEY": "test-openalex-value",
                 "UNPAYWALL_EMAIL": "test@example.org"}):
-            server = WorkbenchServer(ROOT, Path(tmp), 0)
+            server = WorkbenchServer(ROOT, Path(tmp), 0, auth_required=False)
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:

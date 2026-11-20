@@ -3,6 +3,7 @@
 import asyncio
 import json
 import threading
+from contextvars import copy_context
 
 from fastapi.responses import StreamingResponse
 
@@ -30,8 +31,8 @@ def stream_turn(workbench, value):
                 emit("error", error="本轮未能完成，请重试。")
 
         # A disconnected reader releases its queue; an accepted turn still commits
-        # to SQLite, so a retry with the same request ID gets the original answer.
-        pending = loop.run_in_executor(None, produce)
+        # to the configured chat store, so a retry with the same request ID gets the original answer.
+        pending = loop.run_in_executor(None, copy_context().run, produce)
         try:
             yield json.dumps({"event": "start", "request_id": value["request_id"]}) + "\n"
             while True:

@@ -6,6 +6,8 @@
   <meta name="theme-color" content="#ffffff">
   <title>ReproProof · 科研助手</title>
   <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/login.css">
+  <script defer src="/static/session.js"></script>
   <script defer src="/static/paired_form.js"></script>
   <script defer src="/static/chat_projects.js"></script>
   <script defer src="/static/library_folders.js"></script>
@@ -295,6 +297,16 @@
     <div class="field" id="folder-name-field"><label for="folder-name">名称</label><input id="folder-name" maxlength="100" autocomplete="off" required></div>
     <p id="folder-error" class="field-help" role="alert"></p>
     <div class="button-row"><button type="button" id="folder-dismiss" class="secondary-button">取消</button><button id="folder-confirm" class="primary-button" type="submit">创建</button></div>
+  </form>
+</dialog>
+<dialog id="account-password-dialog" aria-labelledby="account-password-title">
+  <form id="account-password-form">
+    <h3 id="account-password-title">修改密码</h3>
+    <div class="field"><label for="account-old-password">旧密码</label><input id="account-old-password" name="oldPassword" type="password" autocomplete="current-password" required minlength="8" maxlength="128"></div>
+    <div class="field"><label for="account-new-password">新密码</label><input id="account-new-password" name="newPassword" type="password" autocomplete="new-password" required minlength="8" maxlength="128"></div>
+    <div class="field"><label for="account-confirm-password">确认新密码</label><input id="account-confirm-password" name="confirmPassword" type="password" autocomplete="new-password" required minlength="8" maxlength="128"></div>
+    <p id="account-password-status" role="alert"></p><p class="field-help">修改成功后，所有登录会话将失效，需要重新登录。</p>
+    <div class="button-row"><button id="account-password-cancel" type="button" class="secondary-button">取消</button><button id="account-password-submit" type="submit" class="primary-button">修改密码</button></div>
   </form>
 </dialog>
 </body>

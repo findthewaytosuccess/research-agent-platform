@@ -23,7 +23,7 @@ class WebTests(unittest.TestCase):
         self.temporary = TemporaryDirectory()
         self.out = Path(self.temporary.name) / "runs"
         self.out.mkdir()
-        self.server = WorkbenchServer(ROOT, self.out, 0)
+        self.server = WorkbenchServer(ROOT, self.out, 0, auth_required=False)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
         self.base = "http://127.0.0.1:" + str(self.server.server_address[1])

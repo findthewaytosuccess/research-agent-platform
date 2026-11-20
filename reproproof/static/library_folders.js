@@ -18,7 +18,7 @@ const libraryFolders = (() => {
     scope = id;
     const next = current();
     picked.clear();
-    try { localStorage.setItem('reproproof-library-folder', id); } catch {}
+    try { accountLocal.setItem('reproproof-library-folder', id); } catch {}
     if (next) {
       $('collection').value = next.path;
       $('library-destination').value = next.path;
@@ -200,7 +200,7 @@ const libraryFolders = (() => {
     };
     await refresh();
     let last='';
-    try { last=localStorage.getItem('reproproof-library-folder')||''; } catch {}
+    try { last=accountLocal.getItem('reproproof-library-folder')||''; } catch {}
     if(last==='unfiled'||folders.some(f=>f.id===last)) setScope(last);
   }
   return {initialize, catalog, refresh, setScope, filter, targetFor, checkbox, memberships, clearPicked,

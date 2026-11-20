@@ -6,7 +6,7 @@ import os
 import subprocess
 import uuid
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, Response
 
 from ..web import STATIC_DIR, artifact_body_html, artifact_path
@@ -14,6 +14,34 @@ from . import models
 from .common import Workspace, file_responses, reply
 
 router = APIRouter(tags=["工作台与工具"])
+
+
+@router.get('/login', response_class=HTMLResponse, include_in_schema=False)
+def login_page():
+    return reply(200, (STATIC_DIR / 'login.html').read_text(encoding='utf-8'), 'text/html; charset=utf-8')
+
+
+@router.get('/static/login.js', include_in_schema=False)
+def login_js():
+    return reply(200, (STATIC_DIR / 'login.js').read_bytes(), 'application/javascript; charset=utf-8')
+
+
+@router.get('/static/session.js', include_in_schema=False)
+def session_js():
+    return reply(200, (STATIC_DIR / 'session.js').read_bytes(), 'application/javascript; charset=utf-8')
+
+
+@router.get('/static/login.css', include_in_schema=False)
+def login_css():
+    return reply(200, (STATIC_DIR / 'login.css').read_bytes(), 'text/css; charset=utf-8')
+
+
+@router.get('/api/models')
+def current_models(request: Request):
+    access = request.state.access
+    return {'models': [{'id': access.model, 'provider': access.provider,
+                        'name': ('平台 Qwen · ' if access.provider == 'local' else 'DeepSeek · ') + access.model}],
+            'defaultModel': access.model, 'loginType': access.login_type}
 
 
 @router.get("/", response_class=HTMLResponse)
@@ -58,6 +86,8 @@ def catalog(server: Workspace):
     from ..jev import available as jev_available
     from ..papers import PROVIDERS
 
+    from ..auth.access import active_access, remote_available
+    access = active_access.get()
     return reply(
         200,
         {
@@ -70,10 +100,9 @@ def catalog(server: Workspace):
                 "unpaywall_configured": bool(os.getenv("UNPAYWALL_EMAIL", "").strip()),
                 "institutional_access": "manual_handoff",
             },
-            "jev_available": jev_available(),
-            "deepseek_available": bool(
-                os.getenv("DEEPSEEK_API_KEY", "").strip() or os.getenv("DEEPSEEK_APIKEY", "").strip()
-            ),
+            "jev_available": False if access else jev_available(),
+            "deepseek_available": remote_available(),
+            "session_model": {'id': access.model, 'provider': access.provider} if access else None,
         },
     )
 
@@ -92,6 +121,9 @@ def mcp(server: Workspace):
     try:
         hub = MCPHub(server.mcp_config, server.root)
         config = load_config(server.mcp_config, server.root)
+        from ..auth.access import active_access
+        if active_access.get() is not None and not active_access.get().admin:
+            config = {'servers': []}  # Never return tool secrets to ordinary accounts.
         return reply(200, {**hub.describe(), "configured": bool(config["servers"]), "config": config})
     except ValueError as exc:
         return reply(400, {"error": str(exc)})

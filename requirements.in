@@ -2,6 +2,7 @@ fastapi>=0.162.5,<1
 uvicorn>=0.54,<1
 fastapi-offline>=1.7.7,<2
 langgraph>=1.0,<2
+-r requirements-auth.txt
 langgraph-checkpoint-sqlite>=3.0,<4
 fastembed>=0.7,<1
 pypdf>=6,<7

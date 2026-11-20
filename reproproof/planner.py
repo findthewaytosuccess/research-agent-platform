@@ -215,7 +215,8 @@ def local_chat_url(base):
         parsed.port  # Validates a malformed or out-of-range port.
     except ValueError:
         loopback = False
-    if (not loopback or parsed.scheme not in {"http", "https"} or
+    allowed = {v.strip() for v in os.getenv("LOCAL_ALLOWED_HOSTS", "").split(",") if v.strip()}
+    if (not (loopback or host in allowed) or parsed.scheme not in {"http", "https"} or
             parsed.username is not None or parsed.password is not None or parsed.query or parsed.fragment or
             parsed.path.rstrip("/") not in {"", "/v1"}):
         raise PlanError("LOCAL_BASE_URL must be a loopback HTTP(S) root or /v1 endpoint")
@@ -232,30 +233,24 @@ def _live_client(provider, *, max_tokens=1200, thinking=None, timeout_seconds=35
     if type(max_tokens) is not int or not 128 <= max_tokens <= 8192:
         raise PlanError("model output budget must be in [128, 8192]")
     headers = {"Content-Type": "application/json"}
-    if provider == "deepseek":
-        key = (os.environ.get("DEEPSEEK_API_KEY", "").strip()
-               or os.environ.get("DEEPSEEK_APIKEY", "").strip())
-        if not key:
-            raise PlanError("DEEPSEEK_API_KEY / DEEPSEEK_APIKEY is missing; no remote request was made")
-        model = os.environ.get("DEEPSEEK_MODEL") or "deepseek-flash"
-        url = "https://api.deepseek.com/chat/completions"
-        headers["Authorization"] = "Bearer " + key
-        opener = request.build_opener(NoRedirect)
-    elif provider == "local":
-        model = os.environ.get("LOCAL_MODEL_NAME", "").strip()
-        if not model:
-            raise PlanError("set LOCAL_MODEL_NAME to the model served by your local endpoint")
-        url = local_chat_url(os.environ.get("LOCAL_BASE_URL") or "http://127.0.0.1:8000/v1")
-        opener = request.build_opener(request.ProxyHandler({}), NoRedirect)
-    else:
-        raise PlanError("invalid live provider")
+    from .auth.model_gateway import connection_settings, model_slot
+    connection = connection_settings(provider)
+    provider, model, url = connection.provider, connection.model, connection.url
+    if connection.key:
+        headers["Authorization"] = "Bearer " + connection.key
+    opener = request.build_opener(request.ProxyHandler({}), NoRedirect) if provider == "local" else request.build_opener(NoRedirect)
 
+    from .auth.access import active_access
+    initiating_access = active_access.get()
     import threading
     from .authoring_loop import save
     lock=threading.Lock()
     def persist():
         if audit_path:save(Path(audit_path),respond.calls)
+    @model_slot(provider)
     def respond(messages):
+        if initiating_access is not None:
+            initiating_access.credential()  # Revalidate expiry/revocation at every model call.
         started=time.perf_counter()
         messages=list(messages)
         # JSON-mode providers require a literal JSON instruction in the prompt.

@@ -15,7 +15,7 @@ class ProjectConversations(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         url = "http://localhost:8765"
-        self.client = TestClient(create_app(out=self.root), base_url=url, headers={"Origin": url})
+        self.client = TestClient(create_app(out=self.root, auth_required=False), base_url=url, headers={"Origin": url})
         self.client.__enter__()
         self.addCleanup(self.client.__exit__, None, None, None)
         self.store = self.client.app.state.workbench.chat_store

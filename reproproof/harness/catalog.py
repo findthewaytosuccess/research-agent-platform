@@ -2,6 +2,7 @@
 
 import asyncio
 import csv
+from contextlib import closing, contextmanager
 import hashlib
 import io
 import json
@@ -104,8 +105,10 @@ class Catalog:
                 "CREATE TABLE IF NOT EXISTS datasets(id TEXT PRIMARY KEY, digest TEXT, public INT, meta TEXT)"
             )
 
+    @contextmanager
     def db(self):
-        return sqlite3.connect(self.base / "catalog.sqlite", timeout=20)
+        with closing(sqlite3.connect(self.base / "catalog.sqlite", timeout=20)) as db, db:
+            yield db
 
     def install(self, src, enabled=True):
         src = Path(src).resolve(strict=True)

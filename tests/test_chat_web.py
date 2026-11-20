@@ -18,7 +18,7 @@ class ChatWebTests(unittest.TestCase):
     def test_chat_api_persists_user_answer_and_artifacts(self):
         with TemporaryDirectory() as tmp:
             out = Path(tmp) / "runs"
-            server = WorkbenchServer(ROOT, out, 0)
+            server = WorkbenchServer(ROOT, out, 0, auth_required=False)
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             base = "http://127.0.0.1:" + str(server.server_port)
@@ -73,7 +73,7 @@ class ChatWebTests(unittest.TestCase):
             chat = store.create()
             store.append(chat["id"], "user", "pending")
             store.append(chat["id"], "assistant", "", status="pending", job_id="job-test")
-            with WorkbenchServer(ROOT, out, 0) as server:
+            with WorkbenchServer(ROOT, out, 0, auth_required=False) as server:
                 saved = server.chat_store.get(chat["id"])
                 self.assertEqual(saved["messages"][-1]["status"], "failed")
                 self.assertEqual(server.jobs, {})

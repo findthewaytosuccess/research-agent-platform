@@ -4,6 +4,7 @@ import asyncio
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -28,6 +29,11 @@ class WorkbenchPolicy:
         host = headers.get("host", "")
         port = (scope.get("server") or ("localhost", 80))[1] or 80
         allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+        public_origin = os.environ.get('REPROPROOF_PUBLIC_ORIGIN', '').rstrip('/')
+        public = urlsplit(public_origin)
+        if public.scheme == 'https' and public.netloc and public.path == '' and not public.username and not public.query and not public.fragment:
+            allowed_hosts.add(public.netloc)
+        expected_origin = public_origin if host == public.netloc else scope.get('scheme', 'http') + '://' + host
         if port == 80:
             allowed_hosts.update({"localhost", "127.0.0.1"})
 
@@ -49,10 +55,13 @@ class WorkbenchPolicy:
 
         if host not in allowed_hosts:
             return await reject(403, "仅允许本机工作台地址。")
-        if scope["method"] != "POST":
+        account = path.startswith('/api/auth/')
+        if scope["method"] not in ({'POST', 'PUT', 'PATCH', 'DELETE'} if account else {'POST'}):
             return await self.app(scope, receive, secured)
-        if headers.get("origin") != "http://" + host:
+        if (not account or headers.get('origin') is not None) and headers.get("origin") != expected_origin:
             return await reject(403, "拒绝跨来源提交。请从本机工作台页面操作。")
+        if account and path == '/api/auth/logout' and scope['method'] == 'POST' and headers.get('content-length', '0') == '0' and not headers.get('transfer-encoding'):
+            return await self.app(scope, receive, secured)
         if headers.get("content-type", "").partition(";")[0].strip() != "application/json":
             return await reject(415, "仅接受 JSON 请求。")
         limit = 16 * 1024 * 1024 + 8192 if path in {"/api/uploads", "/api/library/attach-pdf"} else 131072
@@ -91,12 +100,17 @@ class WorkbenchPolicy:
         await self.app(scope, replay, secured)
 
 
-def create_app(root=None, out=None, *, workbench=None):
+def create_app(root=None, out=None, *, workbench=None, auth_settings=None, auth_database=None,
+               auth_required=True, key_verifier=None, identity_secret=None):
     from . import authoring, chat, library, research, workspace_routes
 
     @asynccontextmanager
     async def lifespan(app):
-        if workbench is None:
+        from ..auth.access import authenticated_runtime
+        from contextlib import nullcontext
+        runtime = authenticated_runtime() if auth_required else nullcontext()
+        runtime.__enter__()
+        if workbench is None and not auth_required:
             app.state.workbench = await run_in_threadpool(
                 Workbench,
                 root or Path(__file__).resolve().parents[2],
@@ -105,8 +119,11 @@ def create_app(root=None, out=None, *, workbench=None):
         try:
             yield
         finally:
-            if workbench is None:
+            if auth_required:
+                await run_in_threadpool(app.state.workspaces.close)
+            elif workbench is None:
                 await run_in_threadpool(app.state.workbench.close)
+            runtime.__exit__(None, None, None)
 
     app = FastAPIOffline(
         title="ReproProof 科研工作台",
@@ -120,17 +137,30 @@ def create_app(root=None, out=None, *, workbench=None):
     )
     if workbench is not None:
         app.state.workbench = workbench
-    app.add_middleware(WorkbenchPolicy)
     for module in (chat, research, library, authoring, workspace_routes):
         app.include_router(module.router)
+    from ..auth.integration import install_auth, validation_response
+    install_auth(app, auth_settings, auth_database, required=auth_required,
+                 key_verifier=key_verifier, identity_secret=identity_secret)
+    app.state.auth_required = auth_required
+    if auth_required:
+        from ..auth.workspaces import Workspaces
+        app.state.workspaces = Workspaces(root or Path(__file__).resolve().parents[2],
+                                         out or (workbench.out if workbench else os.environ.get('REPROPROOF_WORKSPACE', 'runs')))
+    app.add_middleware(WorkbenchPolicy)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request, exc):
+        if request.url.path.startswith('/api/auth/'):
+            return validation_response(exc)
         return JSONResponse({"error": "请求参数无效；请检查必填项、字段类型和预算。"}, status_code=400)
 
     @app.exception_handler(ValueError)
     @app.exception_handler(TypeError)
     async def invalid_value(request, exc):
+        from ..mysql_chat_store import StorageSetupError
+        if isinstance(exc, StorageSetupError):
+            return JSONResponse({'code': 'STORAGE_NOT_INITIALIZED', 'message': str(exc)}, status_code=503)
         path = request.url.path
         explicit = (
             path.startswith(("/api/mcp/", "/api/formatting/", "/api/uploads", "/api/library/"))
@@ -154,4 +184,16 @@ def create_app(root=None, out=None, *, workbench=None):
             headers=exc.headers,
         )
 
+    original_openapi = app.openapi
+    def authenticated_openapi():
+        schema = original_openapi()
+        schemes = schema.setdefault('components', {}).setdefault('securitySchemes', {})
+        schemes.setdefault('HTTPBearer', {'type': 'http', 'scheme': 'bearer'})
+        schemes['ApplicationCookie'] = {'type': 'apiKey', 'in': 'cookie', 'name': 'reproproof_session'}
+        schema['security'] = [{'HTTPBearer': []}, {'ApplicationCookie': []}]
+        for path in ('/api/auth/register', '/api/auth/login', '/api/auth/api-key/login'):
+            if path in schema['paths']:
+                schema['paths'][path]['post']['security'] = []
+        return schema
+    app.openapi = authenticated_openapi
     return app

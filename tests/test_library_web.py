@@ -14,7 +14,7 @@ class LibraryWebTests(unittest.TestCase):
     def test_library_metadata_edit_export_and_plan_html_are_served_safely(self):
         with TemporaryDirectory() as tmp:
             out=Path(tmp)
-            server=WorkbenchServer(ROOT,out,0)
+            server=WorkbenchServer(ROOT,out,0, auth_required=False)
             thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
             base=f"http://127.0.0.1:{server.server_port}"
             def call(path,body=None):

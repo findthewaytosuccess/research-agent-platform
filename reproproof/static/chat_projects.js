@@ -117,7 +117,7 @@ const chatProjects = (() => {
     if(params.has('trash'))return show('trash',false);
     if(params.has('project'))return show(params.get('project'),false);
     if(params.has('draft_project'))return newChat(find(params.get('draft_project'))?.id||null,false);
-    const id=params.get('chat')||(remember?localStorage.getItem('reproproof-current-chat'):null);
+    const id=params.get('chat')||(remember?accountLocal.getItem('reproproof-current-chat'):null);
     if(id&&state.chats.some(c=>c.id===id))return loadChat(id,false);
     newChat(null,false);
   }

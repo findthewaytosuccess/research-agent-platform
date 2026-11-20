@@ -105,7 +105,7 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(result["exports"]["count"], 1)
 
     def test_api_filters_exports_and_empty_folders(self):
-        app = create_app(out=self.work)
+        app = create_app(out=self.work, auth_required=False)
         base = "http://127.0.0.1:8765"
         with TestClient(app, base_url=base, headers={"Origin": base}) as client:
 

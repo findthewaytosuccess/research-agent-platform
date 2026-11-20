@@ -1,6 +1,10 @@
 __pycache__/
 *.py[cod]
 .venv/
+# Local files left by the separate Java account feature branch.
+/auth-server/application-local.yml
+/auth-server/.idea/
+/auth-server/target/
 .cache/
 .data/
 .tools/

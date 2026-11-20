@@ -444,6 +444,8 @@ async function sendQuestion(event) {
   let pairedSpec;
   try { pairedSpec = window.pairedForm.read(); } catch (error) { toast(error.message,true); return; }
   const payload = { question, chat_id: state.chatId, sources: selectedFiles('sources'), cases: selectedFiles('cases'), max_actions: Number($('actions').value), max_experiments: Number($('experiments').value), mode: 'agent', provider: $('provider').value, intent_provider: $('intent-provider').value, network: $('network').checked, embedding: $('embedding').value, paper_limit: Number($('papers').value), mcp_servers: [...state.selectedServers], paper_refs: paperReferences(), collection: $('collection').value.trim() || '默认文库', reproduction_execute: !$('plan-only').checked, upload_ids: [...state.selectedUploads], source_scope: $('source-scope').value };
+  const folderId = libraryFolders.targetFor(payload.collection);
+  if (folderId) payload.folder_id = folderId;
   if (pairedSpec) payload.paired_spec = pairedSpec;
   if (state.selectedIdeaId) payload.idea_id = state.selectedIdeaId;
   Object.assign(payload,templateSelection('paper'));
@@ -528,7 +530,9 @@ async function refreshTurnChat(id){
 async function watchTurn(chat,id){
   if(watchingTurns.has(id))return;watchingTurns.add(id);
   try{while(chat===state.chatId){const j=await api('/api/jobs/'+id);if(chat!==state.chatId)break;
-    if(!['running','queued'].includes(j.status)){await refreshTurnChat(chat);break;}
+    if(!['running','queued'].includes(j.status)){
+      await refreshTurnChat(chat);libraryFolders.refresh().catch(()=>{});break;
+    }
     const message = state.messages.find(m => m.job_id === id && m.role === 'assistant');
     const article = message && $('messages').querySelector('[data-message-id="'+message.id+'"]');
     if (article) { showProgress(article, j); scrollToBottom(); }
@@ -642,7 +646,8 @@ $('save-search').onsubmit = async event => {
   button.disabled = true;
   try {
     const result = await api('/api/library/save-research', {chat_id: state.chatId, job_id: job,
-      collection: $('save-search-collection').value.trim() || '默认文库'});
+      collection: $('save-search-collection').value.trim() || '默认文库',
+      folder_id: libraryFolders.targetFor($('save-search-collection').value.trim())});
     if (form.dataset.job === job) $('save-search-status').textContent =
       result.collection + ' · 新增 ' + result.added + '，更新 ' + result.updated + '，已收录 ' + result.unchanged + '。';
     await loadLibrary();
@@ -655,24 +660,21 @@ const readingLevels = { unread: '未读', reading: '阅读中', reviewed: '已�
 const acquisitionLevels = { fulltext_acquired: '已验证正文', abstract_only: '当前仅有摘要', metadata_only: '当前仅有题录', access_failed: '全文获取暂未成功' };
 async function loadLibrary() {
   const sequence = ++state.librarySeq;
-  const selected = $('library-collection').value;
-  const query = new URLSearchParams();
-  if (selected) query.set('collection', selected);
+  const query = new URLSearchParams(libraryFolders.filter());
   if ($('library-query').value.trim()) query.set('q', $('library-query').value.trim());
   $('library-status').textContent = '正在读取文献库…';
   try {
     const data = await api('/api/library?' + query.toString());
     if (sequence !== state.librarySeq) return;
     state.libraryPapers = data.papers || [];
-    const collections = [...new Set([...(data.collections || []), ...(selected ? [selected] : [])])];
-    const select = $('library-collection'); select.replaceChildren();
-    const all = el('option', '', '全部文库'); all.value = ''; select.append(all);
-    collections.forEach(name => { const option = el('option', '', name); option.value = name; select.append(option); });
-    select.value = selected;
-    $('library-count').textContent = selected || $('library-query').value.trim() ? '·' : String(state.libraryPapers.length);
+    libraryFolders.catalog(data);
     renderLibrary();
   } catch (error) {
     if (sequence !== state.librarySeq) return;
+    if (query.has('folder_id') && error.message.includes('不存在')) {
+      await libraryFolders.refresh();
+      if (!libraryFolders.scope) return loadLibrary();
+    }
     $('library-status').textContent = '文献库暂未读取：' + error.message;
     throw error;
   }
@@ -684,6 +686,7 @@ function libraryField(labelText, control) {
 }
 function renderLibrary() {
   const container = $('library-papers'); container.replaceChildren();
+  libraryFolders.clearPicked();
   const missing = state.libraryPapers.filter(paper => paper.access_level !== 'fulltext').length;
   const filter = $('library-access').value;
   const papers = state.libraryPapers.filter(paper => filter === 'all' ||
@@ -695,7 +698,9 @@ function renderLibrary() {
   }
   for (const paper of papers) {
     const card = el('article', 'library-card');
-    const title = el('h4', '', paper.title || '未提供题名'); card.append(title);
+    const heading=el('div','project-paper-heading');
+    const title = el('h4', '', paper.title || '未提供题名');
+    heading.append(libraryFolders.checkbox(paper),title); card.append(heading);
     const meta = el('div', 'library-meta');
     meta.append(el('span', 'library-level ' + (paper.access_level || 'metadata'), evidenceLevels[paper.access_level] || '级别未知'));
     meta.append(el('span', 'library-reading', readingLevels[paper.reading_status] || '未读'));
@@ -710,7 +715,7 @@ function renderLibrary() {
     const reproduce = el('button', 'library-reproduce', '复现这篇'); reproduce.type = 'button';
     reproduce.onclick = () => {
       $('paper-refs').value = 'library:' + paper.id;
-      if (paper.collection) $('collection').value = paper.collection;
+      if (libraryFolders.current() || paper.collection) $('collection').value = libraryFolders.current()?.path || paper.collection;
       const task = $('plan-only').checked ? '本轮仅制定完整复现方案并列出证据缺口，不执行实验。' : '请先制定完整方案并检查证据与环境，再按可执行的固定流程运行实验并独立核验。';
       $('question').value = '请复现选中的论文《' + String(paper.title || '未提供题名').slice(0, 300) + '》的实验。' + task;
       updateSelections(); resizeComposer(); closeDrawer(); $('question').focus();
@@ -780,14 +785,15 @@ function renderLibrary() {
       catch (error) { status.textContent = '未保存：' + error.message; }
       finally { save.disabled = false; }
     };
-    details.append(save, status); card.append(details); container.append(card);
+    details.append(save, status);
+    libraryFolders.memberships(paper,details);
+    card.append(details); container.append(card);
   }
 }
 async function exportLibrary() {
   $('library-export').disabled = true;
   try {
-    const selected = $('library-collection').value;
-    const data = await api('/api/library/export', selected ? { collection: selected } : {});
+    const data = await api('/api/library/export', libraryFolders.filter());
     const container = $('library-export-links'); container.replaceChildren(); container.hidden = false;
     container.append(el('p', 'field-help', '已导出 ' + (data.count ?? '当前') + ' 条文献。导出范围按文库选择，搜索词不缩小导出范围。'));
     for (const file of data.exports || []) {
@@ -1108,20 +1114,23 @@ $('library-discover').onsubmit = async event => {
   if (state.busy) { toast('请等当前研究结束后再开始检索。'); return; }
   const topic = $('library-topic').value.trim();
   if (!topic) return;
-  const collection = $('library-destination').value.trim() || $('library-collection').value || '默认文库';
+  const collection = $('library-destination').value.trim() || libraryFolders.current()?.path || '默认文库';
   const button = event.currentTarget.querySelector('button');
   button.disabled = true;
   try {
     const job = await api('/api/jobs', {question: '整理文献：' + topic, mode: 'agent', provider: 'offline',
       intent_provider: 'offline', network: true, embedding: 'lexical', source_scope: 'expand',
       sources: [], cases: [], max_actions: 1, max_experiments: 0, paper_limit: 3,
-      collection});
+      collection, folder_id:libraryFolders.targetFor(collection)});
     closeDrawer(); await loadChat(job.chat_id); await loadHistory();
   } catch (error) { toast(error.message, true); }
   finally { button.disabled = false; }
 };
 $('library-query').addEventListener('input', () => { clearTimeout(loadLibrary.timer); loadLibrary.timer = setTimeout(() => loadLibrary().catch(error => toast(error.message, true)), 350); });
-$('library-collection').onchange = () => loadLibrary().catch(error => toast(error.message, true));
+$('library-collection').onchange = () => {
+  libraryFolders.setScope($('library-collection').value);
+  loadLibrary().catch(error => toast(error.message,true));
+};
 $('library-access').onchange = renderLibrary;
 $('library-refresh').onclick = () => loadLibrary().catch(error => toast(error.message, true));
 $('library-export').onclick = exportLibrary;
@@ -1150,7 +1159,7 @@ $('mcp-demo').onclick = async () => { $('mcp-demo').disabled = true; try { await
 $('mcp-save').onclick = async () => { try { const config = JSON.parse($('mcp-config').value); await api('/api/mcp/config', { config }); delete $('mcp-config').dataset.dirty; await loadMCP(); $('mcp-config-status').textContent = '服务器配置已保存。'; } catch (error) { $('mcp-config-status').textContent = '未保存：' + error.message; } };
 $('mcp-call').onclick = async () => { if (!state.tool) return; $('mcp-call').disabled = true; $('mcp-call-result').hidden = false; $('mcp-call-result').textContent = '正在调用工具…'; try { const args = JSON.parse($('mcp-arguments').value); const value = await api('/api/mcp/call', { ...state.tool, arguments: args }); $('mcp-call-result').textContent = JSON.stringify(value, null, 2); } catch (error) { $('mcp-call-result').textContent = '调用未完成：' + error.message; } finally { $('mcp-call').disabled = false; } };
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape') { if($('search-dialog').open)return;if(document.querySelector('.popover:not([hidden])'))closePopovers(true);else if(!$('drawer').hidden)closeDrawer();else{closeSidebar();$('drop-overlay').hidden=true;} }
+  if (event.key === 'Escape') { if($('search-dialog').open || $('folder-dialog').open)return;if(document.querySelector('.popover:not([hidden])'))closePopovers(true);else if(!$('drawer').hidden)closeDrawer();else{closeSidebar();$('drop-overlay').hidden=true;} }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); openSearch(); }
   if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'o') { event.preventDefault(); newChat(); }
   if (event.key === 'Tab' && !$('drawer').hidden) {
@@ -1164,7 +1173,7 @@ document.addEventListener('keydown', event => {
 async function initialize() {
   try {document.body.classList.toggle('sidebar-collapsed',localStorage.getItem('reproproof-sidebar-collapsed')==='true');}catch(_){}
   syncSidebar(); updateModel(); syncNetwork(); restoreDraft();
-  const results = await Promise.allSettled([loadCatalog(), loadHistory(), loadMCP(), loadTemplates()]);
+  const results = await Promise.allSettled([loadCatalog(), loadHistory(), loadMCP(), loadTemplates(), libraryFolders.initialize()]);
   for (const result of results) if (result.status === 'rejected') toast(result.reason.message, true);
   let previous; try { previous = new URLSearchParams(location.search).get('chat') || localStorage.getItem('reproproof-current-chat'); } catch (_) {}
   if (previous && state.chats.some(chat => chat.id === previous)) try { await loadChat(previous); } catch (error) { toast(error.message, true); }

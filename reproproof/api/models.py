@@ -46,6 +46,7 @@ class JobRequest(Payload):
     paper_refs: list[str] = Field(default_factory=list, max_length=4)
     upload_ids: list[str] = Field(default_factory=list)
     collection: str = "默认文库"
+    folder_id: Identifier | None = None
     reproduction_execute: bool = True
     plot_request: dict | None = None
     paired_spec: PairedSpec | None = None
@@ -94,11 +95,28 @@ class AttachPDF(Payload):
 class SaveResearch(Payload):
     chat_id: Identifier
     job_id: str
-    collection: str
+    collection: str = "默认文库"
+    folder_id: Identifier | None = None
 
 
 class ExportLibrary(Payload):
     collection: str | None = None
+    folder_id: Identifier | None = None
+    unfiled: bool = False
+
+
+class FolderName(Payload):
+    name: str
+
+
+class CreateFolder(FolderName):
+    parent_id: Identifier | None = None
+
+
+class FolderMembership(Payload):
+    paper_ids: list[str] = Field(min_length=1, max_length=100)
+    operation: Literal["add", "remove", "move"]
+    source_id: Identifier | None = None
 
 
 class LibraryUpdate(Payload):

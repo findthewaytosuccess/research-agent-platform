@@ -361,6 +361,7 @@ class Workbench:
                                    source_scope=arguments.get("source_scope","auto"),paired_spec=arguments.get("paired_spec"),
                                    mcp_config=self.mcp_config, mcp_servers=arguments.get("mcp_servers", []),
                                    paper_refs=arguments.get("paper_refs",[]), collection=arguments.get("collection","默认文库"),
+                                   folder_id=arguments.get("folder_id"),
                                    reproduction_execute=arguments.get("reproduction_execute",True),idea_id=arguments.get('idea_id'),manuscript_run=arguments.get('manuscript_run'),plot_request=arguments.get('plot_request'),**template_options(arguments))
             else:
                 from .research import investigate

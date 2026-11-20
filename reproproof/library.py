@@ -19,6 +19,8 @@ from urllib.parse import urlsplit
 import uuid
 
 
+from . import library_folders
+
 SCHEMA_VERSION = 1
 MAX_BATCH = 100
 MAX_TEXT_BYTES = 12 * 1024 * 1024
@@ -432,6 +434,8 @@ class LiteratureLibrary:
             if version and int(version[0]) != SCHEMA_VERSION:
                 raise LibraryError("unsupported library schema; preserve it and use a new database")
             db.execute("INSERT OR IGNORE INTO settings VALUES('schema_version',?)", (str(SCHEMA_VERSION),))
+            library_folders.initialize(db)
+        self.folders = library_folders.FolderCatalog(self._connect)
 
     def _connect(self):
         db = sqlite3.connect(self.path, timeout=30)
@@ -456,7 +460,7 @@ class LiteratureLibrary:
         return {**value, "public": value.get("public", False), "text_path": value.get("local_text_path"), "id": row["id"], "collections": collections, "collection": collections[0] if collections else None,
                 "created_at": row["created_at"], "updated_at": row["updated_at"]}
 
-    def ingest(self, papers: list, collection="默认文库"):
+    def ingest(self, papers: list, collection="默认文库", *, folder_id=None):
         collection = _collection(collection)
         if not isinstance(papers, list) or len(papers) > MAX_BATCH:
             raise LibraryError("ingest accepts at most 100 papers")
@@ -486,6 +490,8 @@ class LiteratureLibrary:
                   "database": str(self.path)}
         with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            if folder_id is not None:
+                collection = result["collection"] = library_folders.folder(db, folder_id)["path"]
             for incoming, identity in prepared:
                 matches = {}
                 for column in ("doi", "arxiv_id"):
@@ -530,7 +536,12 @@ class LiteratureLibrary:
         result["records"] = [self.get(pid) for pid in result["paper_ids"]]
         return result
 
-    def list(self, collection=None, query="", tag=None):
+    def list(self, collection=None, query="", tag=None, *, folder_id=None, unfiled=False):
+        return self._list_scope(collection, query, tag, folder_id, unfiled)[1]
+
+    def _list_scope(self, collection, query, tag, folder_id, unfiled):
+        if sum((collection is not None, folder_id is not None, unfiled)) > 1:
+            raise LibraryError("请选择单一的文库范围。")
         if collection is not None:
             collection = _collection(collection)
         query = _text(query, "query", 600, optional=True) or ""
@@ -540,15 +551,24 @@ class LiteratureLibrary:
         if collection is not None:
             sql += " JOIN collections c ON c.paper_id=p.id WHERE c.name=?"
             params.append(collection)
+        elif folder_id is not None:
+            sql = library_folders.TREE + sql + """ WHERE p.id IN (
+                SELECT c.paper_id FROM collections c JOIN subtree s ON c.name=s.path)"""
+            params.append(folder_id)
+        elif unfiled:
+            sql += " WHERE NOT EXISTS(SELECT 1 FROM collections c WHERE c.paper_id=p.id)"
         sql += " ORDER BY p.updated_at DESC,p.id"
         with closing(self._connect()) as db:
+            db.execute("BEGIN")
+            if folder_id is not None:
+                collection = library_folders.folder(db, folder_id)["path"]
             records = [self._record(db, row) for row in db.execute(sql, params)]
         if query:
             wanted = query.casefold()
             records = [r for r in records if wanted in " ".join([r["title"], r["abstract"], r["doi"] or "", r["arxiv_id"] or "", *r["authors"], *r["tags"]]).casefold()]
         if tag is not None:
             records = [r for r in records if tag in r["tags"]]
-        return records
+        return collection, records
 
     def get(self, paper_id):
         _identifier(paper_id)
@@ -665,13 +685,18 @@ class LiteratureLibrary:
                 db.execute("INSERT OR IGNORE INTO collections VALUES(?,?)", (paper_id, collection))
         return self.get(paper_id)
 
-    def export(self, dest: Path, collection=None):
-        records = self.list(collection=collection)
+    def export(self, dest: Path, collection=None, *, folder_id=None, unfiled=False):
+        collection, records = self._list_scope(collection, "", None, folder_id, unfiled)
         folder = Path(dest).resolve() / ("library-export-" + uuid.uuid4().hex)
         folder.mkdir(parents=True, exist_ok=False)
         files = {"bibtex": folder / "references.bib", "markdown": folder / "evidence-matrix.md",
                  "csv": folder / "evidence-matrix.csv", "json": folder / "library.json"}
-        files["json"].write_text(json.dumps({"schema_version": SCHEMA_VERSION, "collection": collection, "records": records}, ensure_ascii=False, indent=2), encoding="utf-8")
+        exported = {"schema_version": SCHEMA_VERSION, "collection": collection, "records": records}
+        if folder_id is not None:
+            exported.update(folder_id=folder_id, include_subfolders=True)
+        if unfiled:
+            exported["unfiled"] = True
+        files["json"].write_text(json.dumps(exported, ensure_ascii=False, indent=2), encoding="utf-8")
         files["bibtex"].write_text("\n\n".join(_bibtex(r) for r in records) + ("\n" if records else ""), encoding="utf-8")
         fields = ["id", "title", "authors", "year", "doi", "arxiv_id", "url", "access_level", "collections", "tags", "reading_status", "notes", "local_text_path", "content_sha256"]
         with files["csv"].open("w", encoding="utf-8-sig", newline="") as stream:
@@ -744,7 +769,7 @@ def documents_from_paths(paths):
     return documents
 
 
-def organize_documents(documents, library_path: Path, dest: Path, collection="默认文库"):
+def organize_documents(documents, library_path: Path, dest: Path, collection="默认文库", *, folder_id=None):
     """Store papers or an existing downloaded documents.json, then export its project."""
     if isinstance(documents, (str, Path)):
         path = Path(documents)
@@ -752,8 +777,8 @@ def organize_documents(documents, library_path: Path, dest: Path, collection="�
             raise LibraryError("documents.json is missing or exceeds 24 MiB")
         documents = json.loads(path.read_text(encoding="utf-8-sig"))
     library = LiteratureLibrary(library_path)
-    ingested = library.ingest(documents, collection)
-    exported = library.export(dest, collection)
-    return {"status": "organized", "database": str(library.path), "collection": collection,
+    ingested = library.ingest(documents, collection, folder_id=folder_id)
+    exported = library.export(dest, None if folder_id else collection, folder_id=folder_id)
+    return {"status": "organized", "database": str(library.path), "collection": ingested["collection"],
             "ingest": ingested, "exports": exported, "report": exported["markdown"],
             "scientific_status": "not_evaluated"}

@@ -110,6 +110,8 @@ def upload(server: Workspace, payload: models.Upload):
 def prepare_request(server, payload):
     """Resolve registered references and privacy before dispatching any model call."""
     value = payload.model_dump(exclude_unset=True)
+    if value.get("folder_id"):
+        value["collection"] = server.library.folders.get(value["folder_id"])["path"]
     for key in ("sources", "cases"):
         names = value[key]
         catalog = getattr(server, key)
@@ -158,7 +160,7 @@ def prepare_request(server, payload):
     if (
         type(value.get("reproduction_execute", True)) is not bool
         or not isinstance(value.get("collection", "默认文库"), str)
-        or not 1 <= len(value.get("collection", "默认文库")) <= 100
+        or not 1 <= len(value.get("collection", "默认文库")) <= 120
     ):
         raise ValueError("复现或文库选项无效。")
     mcp_servers = value.get("mcp_servers", [])

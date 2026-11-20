@@ -65,7 +65,7 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
               network=True, paper_limit=5, embedding="fastembed", max_rounds=2,
               max_actions=16, max_experiments=2, progress=None, resume=None, retry_failed=False,
               intent_provider="model", conversation=(), mcp_config=None, mcp_servers=(),
-              paper_refs=(), collection="默认文库", reproduction_execute=True,
+              paper_refs=(), collection="默认文库", reproduction_execute=True, folder_id=None,
               idea_id=None, writing_formats=('latex','docx'), diagram_engine='svg',manuscript_run=None,
               project_id=None, source_scope='auto', paired_spec=None,template_id=None,template_stage='default',submission_id='',plot_request=None,research_state=None):
     if resume:
@@ -83,6 +83,7 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
         conversation = request_data.get("conversation", [])
         mcp_config, mcp_servers = request_data.get("mcp_config"), request_data.get("mcp_servers", [])
         paper_refs, collection = request_data.get("paper_refs", []), request_data.get("collection", "默认文库")
+        folder_id = request_data.get("folder_id")
         reproduction_execute = request_data.get("reproduction_execute", True)
         idea_id=request_data.get('idea_id')
         manuscript_run=request_data.get('manuscript_run')
@@ -163,7 +164,7 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
     provider = resolve_provider(provider)
     if not isinstance(paper_refs, (list, tuple)) or len(paper_refs) > 4 or any(not isinstance(p, str) or not p.strip() or len(p)>1000 for p in paper_refs):
         raise ValueError("provide at most four explicit paper references")
-    collection = short_text(collection, 100, "collection")
+    collection = short_text(collection, 120, "collection")
     if type(reproduction_execute) is not bool:
         raise ValueError("reproduction_execute must be boolean")
     if intent_provider not in {"model", "jev", "auto", "offline"}:
@@ -201,7 +202,7 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
                         "database": str(database), "schema_version": 4, "intent_provider": intent_provider,
                         "conversation": list(conversation), "mcp_config": str(Path(mcp_config).resolve()) if mcp_config else None,
                         "mcp_servers": list(mcp_servers), "paper_refs": list(paper_refs),
-                        "collection": collection, "reproduction_execute": reproduction_execute,
+                        "collection": collection, "folder_id": folder_id, "reproduction_execute": reproduction_execute,
                         'idea_id':idea_id,'writing_formats':list(writing_formats),'diagram_engine':diagram_engine,'manuscript_run':manuscript_run,'template_id':template_id,'template_stage':template_stage,'submission_id':submission_id}
         if research_state:request_data["research_state"]=research_state
         save(dest / "request.json", request_data)
@@ -406,7 +407,7 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
 
     def organize(state):
         from .library import organize_documents
-        result = organize_documents(state.get("downloaded", []), data_out / "library.sqlite", dest, collection)
+        result = organize_documents(state.get("downloaded", []), data_out / "library.sqlite", dest, collection, folder_id=folder_id)
         save(dest / "library-result.json", result)
         return {"organized": result}
 

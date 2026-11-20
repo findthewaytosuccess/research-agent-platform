@@ -458,10 +458,32 @@ def run(out, arm, b0, workers):
                 stderr=f,
                 timeout=1600,
             )
+        missing = [name for name in ("result.json", "calls.json", "turns.json", "chat-history.sqlite")
+                   if not (w / name).is_file()]
+        if r.returncode or missing:
+            return f"{cases[i]['id']}: exit={r.returncode}, missing={','.join(missing) or '-'}"
+        result = read(w / "result.json")
+        turns = read(w / "turns.json")
+        calls = read(w / "calls.json")
+        if (not isinstance(result, dict) or result.get("case") != cases[i]["id"]
+                or not isinstance(turns, list) or len(turns) != len(cases[i]["turns"])
+                or not isinstance(calls, list) or result.get("requests") != len(calls)
+                or not (w / "chat-history.sqlite").stat().st_size):
+            return f"{cases[i]['id']}: incomplete or inconsistent run artifacts"
         print(cases[i]["id"], r.returncode, flush=True)
+        return None
+
+    def outcome(i):
+        try:
+            return one(i)
+        except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
+            return f"{cases[i]['id']}: {exc}"
 
     with concurrent.futures.ThreadPoolExecutor(workers) as pool:
-        list(pool.map(one, range(len(cases))))
+        failures = [problem for problem in pool.map(outcome, range(len(cases))) if problem]
+    if failures:
+        print("Incomplete evaluation:\n" + "\n".join(failures), file=sys.stderr, flush=True)
+    return int(bool(failures))
 
 
 if __name__ == "__main__":
@@ -481,4 +503,4 @@ if __name__ == "__main__":
     elif a.index is not None:
         worker(a.out.resolve(), a.arm, a.index, a.baseline)
     else:
-        run(a.out.resolve(), a.arm, a.baseline, a.workers)
+        raise SystemExit(run(a.out.resolve(), a.arm, a.baseline, a.workers))

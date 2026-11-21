@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 from reproproof.graph_runtime import graph_backend
+from contextlib import closing
 import sqlite3
 from tempfile import TemporaryDirectory
 import threading
@@ -27,7 +28,7 @@ class WebAgentTests(unittest.TestCase):
     def setUp(self):
         self.temporary = TemporaryDirectory()
         self.out = Path(self.temporary.name) / "runs"
-        self.server = WorkbenchServer(ROOT, self.out, 0)
+        self.server = WorkbenchServer(ROOT, self.out, 0, auth_required=False)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
         self.base = "http://127.0.0.1:" + str(self.server.server_address[1])
@@ -84,7 +85,7 @@ class WebAgentTests(unittest.TestCase):
         self.assertEqual(result["index"]["retrieval_mode"], "lexical_bm25")
         self.assertGreaterEqual(result["retrieved_chunks"], 1)
         self.assertTrue(Path(result["checkpoint"]).is_file())
-        with sqlite3.connect(result["database"]) as db:
+        with closing(sqlite3.connect(result["database"])) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM documents").fetchone()[0], 2)
             self.assertGreater(db.execute("SELECT COUNT(*) FROM chunks").fetchone()[0], 0)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM embeddings").fetchone()[0], 0)

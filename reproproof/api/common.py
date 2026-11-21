@@ -9,7 +9,10 @@ from fastapi.responses import JSONResponse, Response
 from ..web import Workbench
 
 
-def workspace(request: Request) -> Workbench:
+async def workspace(request: Request) -> Workbench:
+    if request.app.state.auth_required:
+        from starlette.concurrency import run_in_threadpool
+        return await run_in_threadpool(request.app.state.workspaces.get, request.state.access)
     return request.app.state.workbench
 
 

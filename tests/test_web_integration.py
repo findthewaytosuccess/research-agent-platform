@@ -17,7 +17,7 @@ class RealWebIntegrationTests(unittest.TestCase):
     def test_real_evidence_branches_and_budget_stop_over_http(self):
         with TemporaryDirectory() as temporary:
             out = Path(temporary) / "runs"
-            with WorkbenchServer(ROOT, out, 0) as server:
+            with WorkbenchServer(ROOT, out, 0, auth_required=False) as server:
                 thread = threading.Thread(target=server.serve_forever, daemon=True)
                 thread.start()
                 base = "http://127.0.0.1:" + str(server.server_address[1])

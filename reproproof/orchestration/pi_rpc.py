@@ -72,27 +72,21 @@ def compute(modules, data, usage_path=None):
 
 
 def run_pi(work, prompt, meter, session_id, cancel=None):
+    from ..auth.model_gateway import model_slot
+    with model_slot(meter.profile):
+        return _run_pi(work, prompt, meter, session_id, cancel)
+
+
+def _run_pi(work, prompt, meter, session_id, cancel=None):
     base, cli = installation()
     work = Path(work).resolve()
     home = work / "pi-agent"
     home.mkdir(exist_ok=True)
     projects = work / "source"
     projects.mkdir(exist_ok=True)
-    profile = meter.profile
-    if profile == "deepseek":
-        model = os.environ.get("DEEPSEEK_MODEL") or "deepseek-flash"
-        api = "https://api.deepseek.com/v1"
-        secret = os.environ.get("DEEPSEEK_API_KEY") or os.environ.get("DEEPSEEK_APIKEY")
-        if not secret:
-            raise ValueError("DeepSeek profile unavailable")
-    else:
-        from urllib.parse import urlsplit
-
-        api = os.environ.get("LOCAL_BASE_URL", "")
-        model = os.environ.get("LOCAL_MODEL_NAME", "")
-        if urlsplit(api).hostname not in {"127.0.0.1", "localhost", "::1"} or not model:
-            raise ValueError("Local model unavailable")
-        secret = os.environ.get("LOCAL_API_KEY") or "local"
+    from ..auth.model_gateway import connection_settings
+    connection = connection_settings(meter.profile)
+    model, api, secret = connection.model, connection.base_url, connection.key or "local"
     save(
         home / "models.json",
         {
@@ -226,9 +220,15 @@ def run_pi(work, prompt, meter, session_id, cancel=None):
         error = None
         calls = 0
         message = ""
+        from ..auth.access import active_access
+        access = active_access.get()
+        next_auth_check = 0.0
         try:
             command(dict(id=rid, type="prompt", message=prompt))
             while True:
+                if access is not None and time.monotonic() >= next_auth_check:
+                    access.credential()
+                    next_auth_check = time.monotonic() + 1
                 if cancel and cancel.exists():
                     raise ValueError("Project cancelled")
                 if meter.remaining() <= 1 or time.monotonic() - started > 240:

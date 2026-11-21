@@ -45,7 +45,7 @@ class StreamTests(unittest.TestCase):
             return "fixture", respond
 
         with tempfile.TemporaryDirectory() as tmp, patch("reproproof.planner._live_client", client_factory):
-            server = WorkbenchServer(Path(__file__).resolve().parents[1], Path(tmp), 0)
+            server = WorkbenchServer(Path(__file__).resolve().parents[1], Path(tmp), 0, auth_required=False)
             worker = threading.Thread(target=server.serve_forever, daemon=True)
             worker.start()
             try:
@@ -110,7 +110,7 @@ class StreamTests(unittest.TestCase):
 
         provider = ThreadingHTTPServer(("127.0.0.1", 0), Provider)
         with tempfile.TemporaryDirectory() as tmp:
-            app = WorkbenchServer(Path(__file__).resolve().parents[1], Path(tmp), 0)
+            app = WorkbenchServer(Path(__file__).resolve().parents[1], Path(tmp), 0, auth_required=False)
             for server in (provider, app):
                 threading.Thread(target=server.serve_forever, daemon=True).start()
             try:

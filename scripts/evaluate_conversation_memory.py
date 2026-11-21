@@ -292,7 +292,7 @@ def worker(out, arm, i, b0):
         )
 
     def boot():
-        server = WorkbenchServer(path, work, 0)
+        server = WorkbenchServer(path, work, 0, auth_required=False)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         if arm == "B1":

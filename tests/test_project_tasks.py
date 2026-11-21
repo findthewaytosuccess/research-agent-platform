@@ -122,7 +122,7 @@ class ResearchProjectTests(unittest.TestCase):
         self.assertIn(notes[1].name,report)
 
     def test_failed_private_library_submission_marks_history_before_execution(self):
-        server=WorkbenchServer(ROOT,self.out,0)
+        server=WorkbenchServer(ROOT,self.out,0, auth_required=False)
         threading.Thread(target=server.serve_forever,daemon=True).start()
         self.addCleanup(server.server_close);self.addCleanup(server.shutdown)
         rid=server.library.ingest([{"id":"local-one","title":"Private sample","provider":"fixture","authors":["A"],
@@ -147,7 +147,7 @@ class ResearchProjectTests(unittest.TestCase):
         self.assertEqual(seen[0][1]["mcp_servers"],[])
 
     def test_private_file_upload_and_access_normal_http(self):
-        server=WorkbenchServer(ROOT,self.out,0)
+        server=WorkbenchServer(ROOT,self.out,0, auth_required=False)
         thread=threading.Thread(target=server.serve_forever,daemon=True)
         thread.start()
         self.addCleanup(server.server_close);self.addCleanup(server.shutdown)

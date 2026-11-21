@@ -17,4 +17,4 @@ act('install',()=>manage({op:'install',path:by('path').value}));act('addData',()
 act('describe',async()=>{by('schema').textContent=JSON.stringify(await manage({op:'describe',id:by('tool').value}),null,2)});
 act('readMcp',async()=>{by('mcp').value=JSON.stringify((await api('/api/mcp')).config,null,2)});
 act('saveMcp',()=>api('/api/mcp/config',{config:JSON.parse(by('mcp').value)}));act('demoMcp',()=>api('/api/mcp/demo',{}));act('wrap',()=>manage({op:'wrap',path:by('script').value,name:by('pkg').value,description:by('desc').value,...JSON.parse(by('spec').value)}));load().catch(e=>status.textContent=e.message)
-</script></body></html>
+</script><link rel="stylesheet" href="/static/login.css"><script src="/static/session.js"></script></body></html>

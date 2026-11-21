@@ -36,6 +36,9 @@ def demo(output):
 def arguments():
     parser = argparse.ArgumentParser(description="ReproProof 通用计算科研工作台")
     cmds = parser.add_subparsers(dest="command", required=True)
+    auth = cmds.add_parser('serve-auth', help='兼容入口，启动包含账号路由的统一科研工作台')
+    auth.add_argument('--out', type=Path, default=Path('runs'))
+    auth.add_argument('--port', type=int, default=8765)
     from reproproof.analyst.entry import arguments as analyst_arguments
     analyst_arguments(cmds)
     capabilities = cmds.add_parser("research-capabilities", help="管理研究技能、数据和实验插件")
@@ -347,6 +350,10 @@ def main():
             from reproproof.evaluation import evaluate
             result = evaluate(ROOT, args.out, args.provider, args.max_actions, args.max_experiments)
             rc = 0
+        elif args.command == 'serve-auth':
+            from reproproof.web import serve
+            serve(ROOT, args.out, args.port)
+            return 0
         elif args.command == "serve":
             from reproproof.web import serve
             serve(ROOT, args.out, args.port)

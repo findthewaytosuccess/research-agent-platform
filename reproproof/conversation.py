@@ -203,7 +203,8 @@ class Conversation:
                 )
 
     def profile(self, chat, opts):
-        profile = opts.get("provider", "auto")
+        from .auth.access import provider_for
+        profile = provider_for(opts.get("provider", "auto"))
         with self.mem.db() as db:
             prior_local = db.execute(
                 "SELECT 1 FROM messages WHERE chat_id=? AND (json_extract(metadata_json,'$.result.provider')='local' OR json_extract(metadata_json,'$.result.private_input')=1) LIMIT 1",
@@ -749,6 +750,9 @@ class Conversation:
                         (jid, t["chat"]),
                     ).fetchone()[0]
                 )
+                from .auth.access import active_access
+                if active_access.get() is not None:
+                    cfg["_auth"] = active_access.get().snapshot()
                 if saved:
                     cfg["resume_checkpoint"] = saved
                 changed = db.execute(
@@ -880,6 +884,9 @@ class Conversation:
             }
             cfg["legacy_args"]["sources"] = [str(p) for p in opts.get("sources", [])]
             cfg["legacy_args"]["cases"] = [str(p) for p in opts.get("cases", [])]
+        from .auth.access import active_access
+        if active_access.get() is not None:
+            cfg["_auth"] = active_access.get().snapshot()
         with self.mem.db(True) as db:
             count = db.execute(
                 "SELECT COUNT(*) FROM cm_task WHERE status IN ('queued','running','pause_requested','paused')"
@@ -1005,6 +1012,27 @@ class Conversation:
                 return
 
     def work(self, row):
+        from .auth.access import active_access, bound
+        from .auth.service import AuthError
+        access = active_access.get()
+        snapshot = json.loads(row["config"]).get("_auth")
+        if access is None and snapshot is None:
+            return self._work(row)  # Trusted offline CLI/test task.
+        try:
+            if access is None or snapshot is None:
+                raise AuthError(401, "TASK_AUTH_EXPIRED", "任务需要重新授权")
+            restored = access.authority.restore(snapshot)
+        except AuthError:
+            with self.mem.db(True) as db:
+                db.execute("UPDATE cm_task SET status='interrupted',progress=? WHERE id=?", ("原登录授权已失效，请重新登录后恢复任务", row["id"]))
+                db.execute("UPDATE messages SET content=?,metadata_json=? WHERE id=? AND chat_id=?", ("任务授权已失效，尚未调用模型。", dump({"status":"failed"}), row["assistant_id"], row["chat"]))
+            with self.server.lock:
+                self.server.jobs[row["id"]].update(status="failed", message="任务授权已失效")
+            return
+        with bound(restored):
+            return self._work(row)
+
+    def _work(self, row):
         from .analyst import service
 
         jid = row["id"]
@@ -1025,6 +1053,9 @@ class Conversation:
             boundary()
 
         def boundary():
+            from .auth.access import active_access
+            if active_access.get() is not None:
+                active_access.get().credential()
             while True:
                 with self.mem.db(True) as db:
                     st = db.execute(

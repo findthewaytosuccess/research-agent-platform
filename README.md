@@ -74,7 +74,11 @@ SQLite 数据库在第一次运行时自动创建，无需数据库密码或额�
 
 配置、常规命令、获取状态、测试与官方依据见 [资源检索使用说明](docs/RESOURCE_SEARCH.md)；论文来源与证据字段见 [文献来源](docs/LITERATURE_SOURCES.md)。
 
+手机号用户管理已接入主线 FastAPI 工作台，统一运行 `python start.py serve`，配置与接入说明见 [用户模块整合](docs/FASTAPI_AUTH_MIGRATION.md)，请求格式见 [账号接口](docs/PHONE_AUTH_API.md)。 设置 `REPROPROOF_CHAT_BACKEND=mysql` 可将聊天和上下文保存到账号所在 MySQL，历史数据导入见 [MySQL 迁移说明](docs/MYSQL_CONVERSATION_ASSESSMENT.md)。
+
 ## 从零开始
+
+Windows 客户端、手机号/Qwen 与 DeepSeek Key 双登录、用户数据隔离及部署步骤见 [客户端与权限说明](docs/WINDOWS_CLIENT_AND_AUTH.md)。
 
 在包含 `start.py` 的项目根目录运行。Python 3.10+ 即可用标准库完成下面的离线演示。演示把两份合成方法笔记和原始 CSV 分两轮交给普通研究入口，生成可复查的 Markdown 报告并打印路径。
 

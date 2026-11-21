@@ -57,6 +57,10 @@ def validate_response(payload):
 
 
 def classify_jev(question, *, transport=None):
+    from .auth.access import active_access, model_sessions_required
+    from .auth.service import AuthError
+    if active_access.get() is not None or model_sessions_required():
+        raise AuthError(403, "MODEL_FORBIDDEN", "当前登录会话未授权独立 Jev 模型")
     question = short_text(question, 1600, "question")
     key = next((os.environ.get(name, "").strip() for name in KEY_NAMES if os.environ.get(name, "").strip()), "")
     if not key:

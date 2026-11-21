@@ -112,6 +112,78 @@
         "literal_credential_candidate"
       ],
       "reason": "Reviewed frontend documentation fixtures. Passwords are illustrative examples. The sample accessToken is the deterministic Base64URL encoding of bytes 0 through 31 and was never issued by the service."
+    },
+    {
+      "path": "desktop/package-lock.json",
+      "sha256": "8d2832bdc1e9ac2d1e2f8c92f9e8083d80c18d8adb01c645902610955234800b",
+      "allowed_rules": [
+        "literal_credential_candidate"
+      ],
+      "reason": "Reviewed npm dependency metadata: path-key is a package name and its value is the semver range ^3.1.0, not a credential. Bound to these exact lockfile bytes."
+    },
+    {
+      "path": "desktop/test/server-url.test.cjs",
+      "sha256": "ce04000e3ec4a1d67d62790081753fb28920b6523167ade9f6302238cc8249ab",
+      "allowed_rules": [
+        "credential_url"
+      ],
+      "reason": "Reviewed negative URL validation fixture: synthetic key:secret userinfo on example.com is deliberately rejected before network access. No real credentials are present."
+    },
+    {
+      "path": "docs/PHONE_AUTH_API.md",
+      "sha256": "bfc992833337bfac34dba8b023e53ef6a398dedc779904a688e503f532d00e76",
+      "allowed_rules": [
+        "literal_credential_candidate"
+      ],
+      "reason": "Reviewed frontend documentation fixtures: illustrative passwords and a deterministic Base64URL token encoding bytes 0 through 31, never issued by the service. Re-reviewed the updated exact file bytes."
+    },
+    {
+      "path": "docs/WINDOWS_CLIENT_AND_AUTH.md",
+      "sha256": "2ebae44bf73111c1094655c9fad5ad54c2d042966ffb3897b6360ba02395e2a0",
+      "allowed_rules": [
+        "literal_credential_candidate"
+      ],
+      "reason": "Reviewed documentation-only Chinese placeholders instructing users to supply their own password and API Key. No account password or provider credential is embedded."
+    },
+    {
+      "path": "reproproof/static/login.js",
+      "sha256": "706b287c5bc501f512b754ee482fbebd9919ed6fbd2ccc4af6e88d910fbdabf8",
+      "allowed_rules": [
+        "literal_credential_candidate"
+      ],
+      "reason": "Reviewed DOM autocomplete assignment: new-password and current-password are standard HTML autocomplete values, not account credentials."
+    },
+    {
+      "path": "tests/test_client_auth.py",
+      "sha256": "c3ee3a7ff6acf9fb8bacc98a00e1770d3f7bac9eda029a613d87b2a0b2cd928e",
+      "allowed_rules": [
+        "literal_credential_candidate"
+      ],
+      "reason": "Reviewed synthetic passwords, invalid key prefix, and model-isolation sentinels used by disposable authentication tests and mocked providers. No production credential is present."
+    },
+    {
+      "path": "tests/test_fastapi_auth.py",
+      "sha256": "94f1c98edb5d35c5ab7396151aa5aebe2c5f4ae769da259aebc596a762cecf03",
+      "allowed_rules": [
+        "literal_credential_candidate"
+      ],
+      "reason": "Reviewed negative authentication tests: Bearer bad and wrong-password are deliberate invalid inputs, not issued tokens or account credentials."
+    },
+    {
+      "path": "tests/test_resource_integration.py",
+      "sha256": "cea2367d1282b21663fa7be2e91c0aa31fc96f51ccaee604d6c22088e0dbfa0a",
+      "allowed_rules": [
+        "literal_credential_candidate"
+      ],
+      "reason": "Reviewed exact historical integration fixture: test-brave-value and test-openalex-value are synthetic patch.dict sentinels used to assert catalog output never discloses configuration."
+    },
+    {
+      "path": "tests/test_web_agent.py",
+      "sha256": "65df3db587eb879afd2a164c836c9a7ba2de0252801150bbed1aacc988b886d4",
+      "allowed_rules": [
+        "literal_credential_candidate"
+      ],
+      "reason": "Reviewed exact historical environment-isolation fixture: standard-test-secret-must-not-leak, alias-test-secret-must-not-leak and typesafe-test-secret-must-not-leak are synthetic patch.dict sentinels, not provider credentials."
     }
   ]
 }

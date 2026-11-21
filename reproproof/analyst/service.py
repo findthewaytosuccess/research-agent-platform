@@ -50,6 +50,9 @@ def configured(value, root):
     if isinstance(value.get("harness"),dict) and value["harness"].get("dataset"):
         from ..harness.catalog import Catalog
         private = private or not Catalog(root).datasets().get(value["harness"]["dataset"],{}).get("public")
+    from ..auth.access import active_access, provider_for
+    if active_access.get() is not None:
+        return {**value, "model_profile": provider_for(value.get("model_profile") or "auto")}
     public_service = bool(os.getenv("DEEPSEEK_API_KEY") or os.getenv("DEEPSEEK_APIKEY"))
     return {**value, "model_profile": "deepseek" if public_service and not private else "local"}
 

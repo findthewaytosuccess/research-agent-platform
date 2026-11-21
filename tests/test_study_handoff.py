@@ -219,7 +219,7 @@ class StudyTests(unittest.TestCase):
         from reproproof.conversation_binding import bind
 
         first = service.start_research(self.request, self.root, meter=self.meter(["research.study"]))
-        server = WorkbenchServer(Path(__file__).resolve().parents[1], self.root, 0)
+        server = WorkbenchServer(Path(__file__).resolve().parents[1], self.root, 0, auth_required=False)
         self.addCleanup(server.server_close)
         chat, _ = bind(server.conversation, first["session_id"], None)
 

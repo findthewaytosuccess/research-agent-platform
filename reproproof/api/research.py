@@ -217,6 +217,9 @@ def submit_deep_study(server: Workspace, payload: models.StudySubmission):
             update(message=str(a["subquestion"]) + " · " + str(a["expected"]), progress=a)
 
         try:
+            from ..auth.access import active_access
+            if active_access.get() is not None:
+                active_access.get().credential()
             with s.lock:
                 if s.jobs[jid].get("cancel_requested"):
                     s.jobs[jid].update(status="failed", message="已在启动前取消", finished=time.monotonic())

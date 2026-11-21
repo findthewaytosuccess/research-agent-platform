@@ -70,7 +70,7 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(resume(self.root, sid, cp.parent.name, rid, meter, None)["session_ref"], result["session_ref"])
 
     def http(self):
-        server = WorkbenchServer(Path(__file__).resolve().parents[1], self.root, 0)
+        server = WorkbenchServer(Path(__file__).resolve().parents[1], self.root, 0, auth_required=False)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(server.server_close)

@@ -11,6 +11,15 @@ Provider = Literal["auto", "offline", "deepseek", "local"]
 class Payload(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
+    @model_validator(mode='before')
+    @classmethod
+    def session_model_policy(cls, value):
+        from ..auth.access import active_access, normalize_payload
+        value = normalize_payload(value)
+        if active_access.get() and isinstance(value, dict) and 'provider' in cls.model_fields and 'provider' not in value:
+            value = {**value, 'provider': active_access.get().provider}
+        return value
+
 
 class ErrorResponse(BaseModel):
     error: str

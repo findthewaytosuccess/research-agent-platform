@@ -54,6 +54,9 @@ def save(path, value):
 
 
 def resolve_provider(provider):
+    from .auth.access import active_access, provider_for
+    if active_access.get() is not None:
+        return provider_for(provider)
     if provider == "auto":
         return "deepseek" if (os.getenv("DEEPSEEK_API_KEY", "").strip() or os.getenv("DEEPSEEK_APIKEY", "").strip()) else "offline"
     if provider not in {"offline", "deepseek", "local"}:
@@ -309,7 +312,7 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
     def discover(state):
         from .papers import discover_papers
         from .web_search import search_web
-        from concurrent.futures import ThreadPoolExecutor
+        from .auth.access import ContextExecutor as ThreadPoolExecutor
         round_number = state.get("rounds", 0) + 1
         query = state["intent"].get("query") or task_question(state)
         if round_number > 1:

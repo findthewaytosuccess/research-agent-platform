@@ -120,8 +120,8 @@ function resizeComposer() {
   $('character-count').textContent = node.value.length + ' / ' + node.maxLength; $('character-count').hidden = node.value.length < 1300;
   syncConversationLayout();
 }
-function saveDraft() { try { const key = 'reproproof-draft-' + (state.chatId || chatProjects.newDraftKey()); if ($('question').value) sessionStorage.setItem(key, $('question').value); else sessionStorage.removeItem(key); } catch (_) {} }
-function restoreDraft() { try { $('question').value = sessionStorage.getItem('reproproof-draft-' + (state.chatId || chatProjects.newDraftKey())) || ''; } catch (_) { $('question').value = ''; } resizeComposer(); }
+function saveDraft() { try { const key = 'reproproof-draft-' + (state.chatId || chatProjects.newDraftKey()); if ($('question').value) accountSession.setItem(key, $('question').value); else accountSession.removeItem(key); } catch (_) {} }
+function restoreDraft() { try { $('question').value = accountSession.getItem('reproproof-draft-' + (state.chatId || chatProjects.newDraftKey())) || ''; } catch (_) { $('question').value = ''; } resizeComposer(); }
 function closeSidebar() { const restore = matchMedia('(max-width: 760px)').matches && $('sidebar').contains(document.activeElement); $('sidebar').classList.remove('open'); $('sidebar-overlay').hidden = true; syncSidebar(); if (restore) $('sidebar-toggle').focus(); }
 function syncSidebar() {
   const mobile = matchMedia('(max-width: 760px)').matches;
@@ -131,7 +131,7 @@ function syncSidebar() {
 }
 function toggleSidebar() {
   if (matchMedia('(max-width: 760px)').matches) { const open = $('sidebar').classList.toggle('open'); $('sidebar-overlay').hidden = !open; syncSidebar(); if (open) $('sidebar-close').focus(); }
-  else { document.body.classList.toggle('sidebar-collapsed'); try { localStorage.setItem('reproproof-sidebar-collapsed', String(document.body.classList.contains('sidebar-collapsed'))); } catch (_) {} syncSidebar(); }
+  else { document.body.classList.toggle('sidebar-collapsed'); try { accountLocal.setItem('reproproof-sidebar-collapsed', String(document.body.classList.contains('sidebar-collapsed'))); } catch (_) {} syncSidebar(); }
 }
 let popoverTrigger = null;
 function closePopovers(restoreFocus = false) {
@@ -215,7 +215,7 @@ async function uploadFiles(providedFiles) {
   const sequence = state.chatSeq;
   let chatId = state.chatId;
   try {
-  if(!chatId){let chat=await createChatForView('新研究'); if (sequence !== state.chatSeq) return; chatId=chat.id; saveDraft(); state.chatId=chatId; saveDraft(); try{sessionStorage.removeItem('reproproof-draft-'+chatProjects.newDraftKey());localStorage.setItem('reproproof-current-chat',chatId);}catch(_){} await loadHistory();}
+  if(!chatId){let chat=await createChatForView('新研究'); if (sequence !== state.chatSeq) return; chatId=chat.id; saveDraft(); state.chatId=chatId; saveDraft(); try{accountSession.removeItem('reproproof-draft-'+chatProjects.newDraftKey());accountLocal.setItem('reproproof-current-chat',chatId);}catch(_){} await loadHistory();}
   for(const file of files){
     const encoded=await encodedAttachment(file);
     const record=await api('/api/uploads',{chat_id:chatId,name:file.name,content:encoded});
@@ -238,7 +238,7 @@ async function loadChat(id, navigation=true) {
   state.selectedIdeaId = null; state.selectedIdea = null; renderIdeaSelector();
   state.selectedManuscript = null; renderManuscriptSelector(); updateSelections();
   $('chat-title').textContent = chat.title || '研究记录'; closeSidebar(); renderMessages(); renderHistory(); restoreDraft(); $('composer-state').textContent = '根据证据回答，重要结论请核验。';
-  try { localStorage.setItem('reproproof-current-chat', state.chatId); } catch (_) {}
+  try { accountLocal.setItem('reproproof-current-chat', state.chatId); } catch (_) {}
   const pending = [...state.messages].reverse().filter(m => m.role === 'assistant' && m.job_id && !m.result && (!m.content || ['pending', 'running', 'queued'].includes(m.status)));
   for(const task of pending)watchTurn(id,task.job_id);
   showConversationState().catch(()=>{});
@@ -253,7 +253,7 @@ function newChat(projectId=null, navigation=true) {
   state.selectedIdeaId = null; state.selectedIdea = null; renderIdeaSelector();
   state.selectedManuscript = null; renderManuscriptSelector();
   $('chat-title').textContent = '新的研究'; $('paper-refs').value = ''; selectFiles('sources', []); selectFiles('cases', []); $('plan-only').checked = false; updateSelections(); renderMessages(); renderHistory(); restoreDraft(); closeSidebar(); $('composer-state').textContent = '根据证据回答，重要结论请核验。';
-  try { localStorage.removeItem('reproproof-current-chat'); } catch (_) {}
+  try { accountLocal.removeItem('reproproof-current-chat'); } catch (_) {}
   $('question').focus();
 }
 
@@ -476,16 +476,16 @@ async function sendQuestion(event) {
       turn.chat = payload.chat_id = chat.id;
       if (sequence === state.chatSeq) {
         state.chatId = chat.id; chatProjects.address('chat',chat.id,true); $('current-chat-menu').hidden=false; $('chat-title').textContent = chat.title;
-        localStorage.setItem('reproproof-current-chat',chat.id);
-        sessionStorage.removeItem('reproproof-draft-'+chatProjects.newDraftKey()); saveDraft();
+        accountLocal.setItem('reproproof-current-chat',chat.id);
+        accountSession.removeItem('reproproof-draft-'+chatProjects.newDraftKey()); saveDraft();
       }
     }
     const signature=JSON.stringify([payload,selectedTable,review]);
     const key='reproproof-pending-turn-'+turn.chat;
     let saved;
-    try { saved=JSON.parse(sessionStorage.getItem(key)||'null'); } catch {}
+    try { saved=JSON.parse(accountSession.getItem(key)||'null'); } catch {}
     payload.request_id=saved?.key===signature?saved.id:id;
-    sessionStorage.setItem(key,JSON.stringify({key:signature,id:payload.request_id}));
+    accountSession.setItem(key,JSON.stringify({key:signature,id:payload.request_id}));
     payload.dataset=selectedTable||null; payload.project_review=review;
     const receipt = await streamTurn(payload, event => {
       if (event.event === 'accepted') {
@@ -500,7 +500,7 @@ async function sendQuestion(event) {
         }
       }
     });
-    sessionStorage.removeItem(key);
+    accountSession.removeItem(key);
     activeTurn = null;
     Object.assign(turn.assistant, {streaming:false, content:receipt.reply, job_id:receipt.job_id,
       status:receipt.action === 'error' ? 'failed' : 'completed'});
@@ -617,13 +617,13 @@ function selectManuscript(item) {
 }
 async function loadCatalog() {
   state.catalog = await api('/api/catalog'); fillFiles('sources', state.catalog.sources || []); fillFiles('cases', state.catalog.cases || []);
-  $('model-status').textContent = state.catalog.deepseek_available ? 'DeepSeek 服务端密钥已配置。' : '未配置 DeepSeek 密钥；自动模式将使用离线基线。';
+  $('model-status').textContent = state.catalog.session_model ? '当前模型：' + state.catalog.session_model.id : '模型状态暂不可用';
   $('jev-status').textContent = state.catalog.jev_available ? 'Jev 服务端密钥已配置。' : 'Jev 尚未配置单独的 TypeSafe 密钥。';
   const resources = state.catalog.resource_search || {};
   $('resource-search-status').textContent = '学术来源：' + (resources.academic_providers || []).join('、') + '。' + (resources.web_search_configured ? '网页检索已配置。' : '网页检索服务尚未配置，学术检索仍可使用。') + ' 学校订阅通过浏览器访问，再导入论文。';
   $('deepseek-menu-status').textContent = state.catalog.deepseek_available ? '已配置 · 适合公开资料的研究与推理' : '需要先在服务端配置密钥';
 }
-function updateModel() { const names = { auto: '自动', deepseek: 'DeepSeek', local: '本地', offline: '离线' }; $('provider-display').textContent = names[$('provider').value]; document.querySelectorAll('[data-provider]').forEach(button=>button.setAttribute('aria-checked',String(button.dataset.provider===$('provider').value))); }
+function updateModel() { const names = { auto: '自动', deepseek: 'DeepSeek', local: '平台 Qwen', offline: '离线' }; if(window.reproSession?.user?.model) names[window.reproSession.user.model.provider] = window.reproSession.user.model.id; $('provider-display').textContent = names[$('provider').value]; document.querySelectorAll('[data-provider]').forEach(button=>button.setAttribute('aria-checked',String(button.dataset.provider===$('provider').value))); }
 function renderEvidence() {
   $('evidence-links').replaceChildren(); $('evidence-summary').replaceChildren();
   const data = state.evidence;
@@ -949,7 +949,7 @@ async function startWritingIdea() {
       const chat = await createChatForView(('撰写 ' + idea.title).slice(0, 100));
       if (state.pollToken !== token) return;
       state.chatId = chatId = chat.id; $('chat-title').textContent = chat.title;
-      try { localStorage.setItem('reproproof-current-chat', chatId); } catch (_) {}
+      try { accountLocal.setItem('reproproof-current-chat', chatId); } catch (_) {}
     }
     const user = { id: 'local-user-' + Date.now(), role: 'user', content: '基于 idea「' + idea.title + '」生成论文草稿'+($('idea-template').value ? '，使用 '+$('idea-template').value+' 模板。' : '（通用 LaTeX 与 Word）。') };
     const message = { id: 'local-assistant-' + Date.now(), role: 'assistant', content: '', status: 'pending' };
@@ -1178,7 +1178,14 @@ document.addEventListener('keydown', event => {
 });
 
 async function initialize() {
-  try {document.body.classList.toggle('sidebar-collapsed',localStorage.getItem('reproproof-sidebar-collapsed')==='true');}catch(_){}
+  const access = window.reproSession.user;
+  const model = access.model;
+  for(const option of [...$('provider').options]) option.hidden = option.disabled = option.value !== model.provider;
+  $('provider').value = model.provider;
+  for(const item of document.querySelectorAll('[data-provider]')) item.hidden = item.dataset.provider !== model.provider;
+  for(const option of [...$('intent-provider').options]) option.hidden = option.disabled = !['model','offline'].includes(option.value);
+  $('intent-provider').value='model';
+  try {document.body.classList.toggle('sidebar-collapsed',accountLocal.getItem('reproproof-sidebar-collapsed')==='true');}catch(_){}
   syncSidebar(); updateModel(); syncNetwork(); restoreDraft();
   const results = await Promise.allSettled([loadCatalog(), loadHistory(), loadMCP(), loadTemplates(), libraryFolders.initialize()]);
   for (const result of results) if (result.status === 'rejected') toast(result.reason.message, true);
@@ -1222,4 +1229,4 @@ $('paper-figure-form').onsubmit=event=>{event.preventDefault();submitPaperFigure
 $('pf-resume-button').onclick=()=>submitPaperFigure(true);
 $('pf-cancel').onclick=async()=>{try {if (!paperFigureJob) throw new Error('当前没有已提交的绘图。'); await api('/api/figures/cancel',{job_id:paperFigureJob});$('pf-status').textContent='已请求取消，其他任务与历史产物保留。';} catch(error){toast(error.message,true);}};
 Object.assign(fileLabels,{'plot_data.csv':'逐点绘图数据表','numeric-checks.json':'原始数值与图元核对','data-overview.json':'数据哈希与列概览','figure.drawio':'可编辑 draw.io 架构图','caption-checks.json':'图文口径核对','paper-checks.json':'实际论文模板检查','render.py':'同一输入重跑脚本'});
-initialize();
+window.reproSession.ready.then(() => initialize()).catch(error => toast(error.message, true));

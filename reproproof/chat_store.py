@@ -191,7 +191,7 @@ class ChatStore:
         title = _title(title)
         with closing(self._connect()) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
-            changed = connection.execute("UPDATE chats SET title=?,updated_at=? WHERE id IN (SELECT id FROM active_chats WHERE id=?)", (title, _now(), chat_id))
+            changed = connection.execute("UPDATE chats SET title=?,updated_at=? WHERE id=? AND NOT EXISTS (SELECT 1 FROM chat_placement p WHERE p.chat_id=chats.id AND p.trashed_at IS NOT NULL)", (title, _now(), chat_id))
             if changed.rowcount != 1:
                 raise ChatStoreError("chat does not exist")
             row = connection.execute("SELECT * FROM active_chats WHERE id=?", (chat_id,)).fetchone()

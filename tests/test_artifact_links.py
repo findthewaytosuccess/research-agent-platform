@@ -27,7 +27,7 @@ class ArtifactLinksTests(unittest.TestCase):
             (study/'documents.json').write_text(json.dumps([{'title':'方法A','text':'均值口径'},{'title':'方法B','text':'最好值口径'}],ensure_ascii=False),encoding='utf-8')
             (experiment/'report.md').write_text('均值2/3；最好值1/3；I1从胜变负。',encoding='utf-8')
             (study/'research.md').write_text('[方法A](documents.json) [方法B](documents.json) [核验报告](experiment/checks/run-test/report.md)',encoding='utf-8')
-            server=WorkbenchServer(ROOT,out,0);thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+            server=WorkbenchServer(ROOT,out,0, auth_required=False);thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
             try:
                 base=f'http://127.0.0.1:{server.server_port}'
                 with urlopen(base+'/artifacts/agent-test/research.md') as r:body=r.read().decode('utf-8')

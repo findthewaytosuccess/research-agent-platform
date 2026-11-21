@@ -17,7 +17,7 @@ ROOT=Path(__file__).resolve().parents[1]
 class PaperFigureWebTests(unittest.TestCase):
     def test_real_upload_queue_download_resume_and_missing_data(self):
         with tempfile.TemporaryDirectory() as tmp:
-            server=WorkbenchServer(ROOT,Path(tmp),0);thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start();base='http://127.0.0.1:'+str(server.server_address[1])
+            server=WorkbenchServer(ROOT,Path(tmp),0, auth_required=False);thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start();base='http://127.0.0.1:'+str(server.server_address[1])
             def call(path,body=None):
                 request=Request(base+path,data=json.dumps(body).encode() if body is not None else None,headers={'Origin':base,'Content-Type':'application/json'})
                 with urlopen(request,timeout=8) as response:return response.status,response.read()

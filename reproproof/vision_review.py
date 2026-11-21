@@ -38,6 +38,9 @@ REPAIRS = {
 
 def vision_configuration():
     """Return safe configuration metadata without probing a service or reading keys."""
+    from .auth.access import active_access, model_sessions_required
+    if active_access.get() is not None or model_sessions_required():
+        return {"available": False, "model": None, "reason": "当前登录会话未授权独立视觉模型，请人工确认视觉审阅。"}
     base = os.environ.get('LOCAL_VISION_BASE_URL', '').strip()
     model = os.environ.get('LOCAL_VISION_MODEL_NAME', '').strip()
     if model and (len(model) > 200 or any(ord(c) < 32 for c in model)

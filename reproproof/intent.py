@@ -127,6 +127,9 @@ def route_intent(question, provider="offline", intent_provider="model"):
     if intent_provider not in {"auto", "model", "jev", "offline"}:
         raise PlanError("unknown intent provider")
     from .jev import available, classify_jev
+    from .auth.access import active_access
+    if active_access.get() is not None and intent_provider != "offline":
+        intent_provider = "model"
     selected = intent_provider
     if selected == "auto":
         selected = "jev" if provider == "deepseek" and available() else "model"

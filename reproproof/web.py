@@ -6,7 +6,6 @@ import html
 import socket
 import json
 import re
-import sqlite3
 from pathlib import Path
 import threading
 import time
@@ -226,7 +225,7 @@ def artifact_body_html(body: str, current: Path, out: Path) -> str:
 class Workbench:
     """Persistent application services shared by all FastAPI routers."""
 
-    def __init__(self, root, out):
+    def __init__(self, root, out, *, executor=None):
         self.root, self.out = Path(root).resolve(), Path(out).resolve()
         self.sources, self.cases = {}, {}
         examples = self.root / "examples"
@@ -243,14 +242,14 @@ class Workbench:
                     continue
                 if isinstance(data, dict) and isinstance(data.get("adapter"), str):
                     self.cases[relative] = path
-        from .chat_store import ChatStore
+        from .mysql_chat_store import configured_store
         self.out.mkdir(parents=True, exist_ok=True)
-        self.chat_store = ChatStore(self.out / "chat-history.sqlite")
+        self.chat_store = configured_store(self.out / "chat-history.sqlite")
         from .chat_uploads import ChatUploads
         self.uploads=ChatUploads(self.out/"private-uploads")
         # Persist privacy before private titles/questions enter chat history.
         # A failed export or process restart must not erase this boundary.
-        with closing(sqlite3.connect(self.chat_store.path,timeout=20)) as db, db:
+        with closing(self.chat_store._connect()) as db, db:
             db.execute("CREATE TABLE IF NOT EXISTS chat_privacy(chat_id TEXT PRIMARY KEY, private_input INTEGER NOT NULL CHECK(private_input=1))")
         from .library import LiteratureLibrary
         self.library = LiteratureLibrary(self.out / "library.sqlite")
@@ -268,18 +267,19 @@ class Workbench:
                 AND NOT EXISTS(SELECT 1 FROM cm_turn t WHERE t.assistant_id=m.id)"""))
         for message in pending:
             self.chat_store.set_message(message["id"],"服务已重启，上次研究未取得最终回复。已保存的证据仍保留，可重新发送请求。",status="failed",chat_id=message["chat_id"])
-        self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="research")
+        from .auth.access import ContextExecutor
+        self.executor = executor or ContextExecutor(max_workers=2, thread_name_prefix="research")
 
     def close(self):
         self.closing.set()
         self.executor.shutdown(wait=True)
 
     def mark_private_chat(self,chat_id):
-        with closing(sqlite3.connect(self.chat_store.path,timeout=20)) as db, db:
+        with closing(self.chat_store._connect()) as db, db:
             db.execute("INSERT OR IGNORE INTO chat_privacy(chat_id,private_input) VALUES(?,1)",(chat_id,))
 
     def chat_is_private(self,chat_id):
-        with closing(sqlite3.connect(self.chat_store.path,timeout=20)) as db:
+        with closing(self.chat_store._connect()) as db:
             return db.execute("SELECT 1 FROM chat_privacy WHERE chat_id=?",(chat_id,)).fetchone() is not None
 
     def resolve_manuscript_id(self,value):
@@ -320,6 +320,9 @@ class Workbench:
         with self.lock:
             self.jobs[job_id].update(status="running", message="正在读取资料、检查候选协议并选择下一步；实际动作记录将在完成后展示。")
         try:
+            from .auth.access import active_access
+            if active_access.get() is not None:
+                active_access.get().credential()
             if arguments.get('paper_figure_job'):
                 from .paper_figures.web_api import execute
                 result=execute(self,job_id,arguments)
@@ -436,16 +439,17 @@ class Workbench:
 
 
 
-def create_app(root=None, out=None, *, workbench=None):
+def create_app(root=None, out=None, *, workbench=None, **options):
     """ASGI factory, also importable by uvicorn reproproof.web:create_app --factory."""
     from .api.app import create_app as factory
-    return factory(root, out, workbench=workbench)
+    return factory(root, out, workbench=workbench, **options)
 
 
 class WorkbenchServer(Workbench):
     """Embeddable Uvicorn host retaining the synchronous lifecycle used by existing callers."""
 
-    def __init__(self, root, out, port=8765):
+    def __init__(self, root, out, port=8765, *, auth_required=True):
+        self.auth_required = auth_required
         super().__init__(root, out)
         self._listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
@@ -467,7 +471,7 @@ class WorkbenchServer(Workbench):
         self._serving_thread = threading.current_thread()
         try:
             config = uvicorn.Config(
-                create_app(workbench=self), host=self.server_address[0], port=self.server_port,
+                create_app(workbench=self, auth_required=self.auth_required), host=self.server_address[0], port=self.server_port,
                 access_log=False, log_level="warning", proxy_headers=False, ws="none", lifespan="on",
             )
             self._uvicorn = uvicorn.Server(config)
@@ -495,10 +499,7 @@ class WorkbenchServer(Workbench):
         self.server_close()
 
 def serve(root: Path, out: Path, port: int = 8765):
-    """Run until Ctrl+C; keys stay server-side and requests choose a provider."""
-    with WorkbenchServer(root, out, port) as server:
-        print(f"ReproProof 本地工作台：http://127.0.0.1:{server.server_address[1]}", flush=True)
-        try:
-            server.serve_forever()
-        except KeyboardInterrupt:
-            pass
+    """Run the authenticated application; per-user workspaces initialize on demand."""
+    import uvicorn
+    uvicorn.run(create_app(root, out), host="127.0.0.1", port=port,
+                proxy_headers=False, ws="none")

@@ -1,0 +1,3 @@
+# Supplemental account dependencies, included by requirements.in.
+PyMySQL[rsa]>=1.1,<2
+httpx>=0.27,<1

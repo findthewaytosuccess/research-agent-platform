@@ -435,6 +435,56 @@ def deduplicate(papers, query=""):
     return sorted(unique, key=score, reverse=True)
 
 
+def _topic_terms(text):
+    text = unicodedata.normalize("NFKC", text).casefold()
+    terms = _terms(text)
+    # Keep other scripts too, e.g. Greek symbols or Cyrillic author names.
+    for word in re.findall(r"[^\W_]+", re.sub(r"[\u3400-\u9fff]", " ", text)):
+        if not word.isascii():
+            terms.add(word)
+    common = {"a", "an", "and", "the", "for", "with", "of", "in", "on", "from", "by", "to",
+              "at", "using", "as", "or", "is", "are", "study", "studies", "research", "results",
+              "method", "methods", "analysis", "review", "paper", "papers", "literature"}
+    core = terms - common
+    return {_singular(t) for t in core or terms}
+
+
+def _singular(word):
+    if len(word) > 4 and word.isascii():
+        if word.endswith("ies"):
+            return word[:-3] + "y"
+        if word.endswith("s") and not word.endswith(("ss", "us", "is")):
+            return word[:-1]
+    return word
+
+
+def screen_discovery(papers, topic):
+    """Check public search hits against the topic before fetching bodies or indexing.
+
+    For short keyword queries require all meaningful terms; longer queries can match
+    on two thirds. This is a lexical eligibility check, not a scientific verdict.
+    Explicitly selected papers and user-provided sources do not go through this path.
+    """
+    wanted = _topic_terms(topic)
+    required = len(wanted) if len(wanted) <= 4 else (2 * len(wanted) + 2) // 3
+    accepted, excluded = [], []
+    identifier = _doi(topic) or topic.strip().casefold()
+    for paper in deduplicate(papers, topic):
+        terms = _topic_terms(paper.get("title", "") + " " + (paper.get("abstract") or ""))
+        # Scale-prefixed members (e.g. nanocomposites) can satisfy their broader
+        # class. A narrower query still requires the scale-specific term.
+        terms.update(m[1] for word in tuple(terms) if (m := re.fullmatch(r"(?:nano|micro|macro)([a-z]{4,})", word)))
+        matched = wanted & terms
+        identifiers = {value.casefold() for value in (paper.get("doi"), paper.get("arxiv_id"),
+                                                       paper.get("pmcid"), paper.get("url")) if value}
+        if identifier in identifiers or (matched and len(matched) >= required):
+            accepted.append(paper)
+        else:
+            excluded.append({"id": paper["id"], "title": paper["title"], "matched_terms": sorted(matched)})
+    return accepted, {"topic": topic, "terms": sorted(wanted), "required_matches": required,
+                      "eligible": len(accepted), "excluded": excluded}
+
+
 def _search_one(provider, query, limit):
     if provider == "europepmc":
         url = PMC_ROOT + "search?" + parse.urlencode({"query": query, "format": "json", "resultType": "core", "pageSize": limit})
@@ -460,7 +510,7 @@ def _search_one(provider, query, limit):
     return papers
 
 
-def discover_papers(query: str, limit: int = 5, providers: tuple = PROVIDERS) -> dict:
+def discover_papers(query: str, limit: int = 5, providers: tuple = PROVIDERS, *, topic=None) -> dict:
     if not isinstance(query, str) or not 1 <= len(query.strip()) <= 600:
         raise PaperError("query must contain 1–600 characters")
     if type(limit) is not int or not 1 <= limit <= 12:
@@ -496,11 +546,12 @@ def discover_papers(query: str, limit: int = 5, providers: tuple = PROVIDERS) ->
                     detail["http_status"] = exc.http_status
                 errors.append(detail)
                 outcomes.append({"provider": name, "status": status, "count": 0, "attempts": attempts[name]})
+    selected, relevance = screen_discovery(papers, topic or query)
     if errors:
         status = "failed" if len(errors) == len(providers) else "partial"
     else:
-        status = "ok" if papers else "no_results"
-    return {"papers": deduplicate(papers, query)[:limit], "errors": errors,
+        status = "ok" if selected else "no_results"
+    return {"papers": selected[:limit], "relevance": relevance, "errors": errors,
             "status": status, "providers": outcomes,
             "requests": sum(attempts.values()), "query": query.strip(),
             "note": "Search coverage is limited to the selected public databases; retrieval is not a systematic-review completeness guarantee."}

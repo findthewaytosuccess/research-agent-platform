@@ -52,6 +52,20 @@ class IntentTests(unittest.TestCase):
             self.assertIsNone(result["model"])
         self.assertTrue(classify_intent("帮我调研聚合物导热文献")["query_translation_required"])
 
+    def test_review_topic_separates_output_requests_and_keeps_scientific_qualifiers(self):
+        for question, expected in [
+            ("帮我调研 polymer composites thermal conductivity 的相关文献，比较研究方法、证据及仍需验证的问题。", "polymer composites thermal conductivity"),
+            ("请帮我调研海冰厚度的相关论文，并总结证据缺口。", "海冰厚度"),
+            ("Survey papers about wind power forecasting; compare methods and evidence", "wind power forecasting"),
+            ("Find papers on wind power forecasting, compare methods, evidence and open questions.", "wind power forecasting"),
+            ("检索二维材料的相关文献，比较室温和低温实验结果。", "二维材料，比较室温和低温实验结果"),
+        ]:
+            with self.subTest(question=question):
+                self.assertEqual(classify_intent(question)["query"], expected)
+        self.assertEqual(classify_intent("帮我调研文献，比较研究方法。")["intent"], "clarify")
+        literal = "关于方法比较的研究"
+        self.assertEqual(classify_intent("整理文献：" + literal)["query"], literal)
+
     def test_negative_literature_request_does_not_trigger_search(self):
         result = classify_intent("不要查文献，计算这个表的均值")
         self.assertEqual(result["intent"], "experiment")

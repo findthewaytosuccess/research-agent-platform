@@ -314,13 +314,15 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
         from .web_search import search_web
         from .auth.access import ContextExecutor as ThreadPoolExecutor
         round_number = state.get("rounds", 0) + 1
-        query = state["intent"].get("query") or task_question(state)
+        topic = state["intent"].get("query") or task_question(state)
+        query = topic
         if round_number > 1:
-            query = " ".join(query.split()[:8] + (project_tasks.missing_facets(question,state.get("hits",[])) or ["methods","results","evidence"]))
+            facets = project_tasks.missing_facets(question, state.get("hits", [])) or ["review"]
+            query = " ".join([topic, *facets])[:600]
         # Web leads share the explicit network gate; only acquired scholarly
         # text enters the evidence index.
         with ThreadPoolExecutor(max_workers=2) as pool:
-            scholarly = pool.submit(discover_papers, query, paper_limit)
+            scholarly = pool.submit(discover_papers, query, paper_limit, topic=topic)
             web_future = pool.submit(search_web, query, min(paper_limit, 5))
             found = scholarly.result()
             try:
@@ -673,6 +675,15 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
                     relative=Path(path).relative_to(dest).as_posix()
                     lines += [f"- [{label}]({relative})"]
         from .resource_reporting import paper_access_lines, web_search_lines
+        public_review_answer = None
+        if (intent.get("intent") == "literature_review" and provider == "offline" and state.get("rounds")
+                and not state.get("pinned_ids") and state.get("tasks") == ["review"] and not state.get("error")):
+            from .resource_reporting import offline_search_answer
+            public_review_answer = offline_search_answer(
+                intent["query"], state.get("downloaded", []), state.get("hits", []),
+                state.get("synthesis", {}).get("comparisons", []), state.get("search_providers", []),
+            )
+            lines += ["", public_review_answer, ""]
         lines += web_search_lines(state.get("web_search"))
         if state.get("downloaded"):
             lines += ["", "## 文献与全文获取", ""]
@@ -771,6 +782,8 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
                   "subclaims": state.get("experiment", {}).get("subclaims", []),
                   "errors": state.get("errors", []), "graph": graph_name, "checkpoint": str(dest / "checkpoints.sqlite"),
                   "mcp": state.get("mcp"), "resolved_question": task_question(state), "organized":state.get("organized")}
+        if public_review_answer:
+            result["answer"] = public_review_answer
         if state.get("search_providers"):
             result["search_providers"] = state["search_providers"]
         tasks=state.get("tasks",[])

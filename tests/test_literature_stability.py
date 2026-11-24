@@ -14,6 +14,77 @@ from reproproof.web import chat_answer
 
 
 class LiteratureStabilityTests(unittest.TestCase):
+    def test_crossref_hits_must_match_the_topic_before_fetch_and_rag(self):
+        question = "帮我调研 polymer composites thermal conductivity 的相关文献，比较研究方法、证据及仍需验证的问题。"
+        topic = "polymer composites thermal conductivity"
+        def paper(key, title, abstract=""):
+            return papers._paper("crossref", title, [], 2024, "10.1234/"+key, "https://doi.org/10.1234/"+key, abstract)
+
+        wrong = [paper("door", "基于侧碰安全性的车门开启问题研究及其结构优化与验证", "比较研究方法、证据及仍需验证的问题。"),
+                 paper("copper", "Thermal conductivity of pure copper", "We compare two measurement methods."),
+                 paper("archive", "基于证据性的数字档案真实性验证方法研究")]
+        article = paper("matched", "Measuring the thermal conductivity of a polymer composite",
+                        "We measured the thermal conductivity of a polymer composite in two orientations.")
+        metadata = paper("citation", "Thermal conductivity of polymer composites under compression")
+        def search(source, query, limit):
+            if source == "openalex":
+                raise papers.PaperError("limited", "rate_limited", 429)
+            return [*wrong, article, metadata] if source == "crossref" else []
+        def fetch(p, folder):
+            return {**p, "text":p["abstract"]}
+        with TemporaryDirectory() as tmp, patch.object(papers, "_search_one", side_effect=search), \
+             patch.object(papers, "fetch_paper", side_effect=fetch) as fetcher, \
+             patch("reproproof.web_search.search_web", return_value={}):
+            result = run_agent(question, Path(tmp), provider="offline", network=True,
+                               embedding="lexical", paper_limit=5, max_rounds=2)
+            study = Path(result["study_dir"])
+            first = json.loads((study/"search-1.json").read_bytes())
+            self.assertEqual(first["query"],topic)
+            self.assertEqual({p["id"] for p in first["relevance"]["excluded"]},{p["id"] for p in wrong})
+            self.assertEqual({call.args[0]["id"] for call in fetcher.call_args_list},{article["id"],metadata["id"]})
+            self.assertEqual({d["id"] for d in json.loads((study/"documents.json").read_bytes())},
+                             {article["id"],metadata["id"]})
+            self.assertEqual({v["document_id"] for v in json.loads((study/"retrieval.json").read_bytes())},{article["id"]})
+            answer = chat_answer(result, study, "")
+            self.assertIn("(https://doi.org/10.1234/matched)", answer)
+            self.assertIn("题录", answer)
+            self.assertIn("摘要摘录", answer)
+            self.assertIn("OpenAlex（限流）", answer)
+            self.assertNotIn("车门", answer)
+            self.assertNotIn("车门", (study/"research.md").read_text(encoding="utf8"))
+
+    def test_unrelated_results_on_retry_never_enter_the_bibliography(self):
+        calls = []
+        def source(name, query, limit):
+            calls.append(query)
+            return [papers._paper("crossref", "Research methods and evidence review", [], 2020, None, None, "")]
+        with TemporaryDirectory() as tmp, patch.object(papers, "_search_one", side_effect=source), \
+             patch.object(papers, "fetch_paper") as fetch, patch("reproproof.web_search.search_web", return_value={}):
+            result = run_agent("调研 wind power forecasting 的相关文献，比较研究方法。", Path(tmp),
+                               provider="offline", embedding="lexical", network=True, max_rounds=2)
+            self.assertEqual(len(set(calls)), 2)
+            fetch.assert_not_called()
+            study = Path(result["study_dir"])
+            second = json.loads((study/"search-2.json").read_bytes())
+            self.assertEqual(second["relevance"]["topic"], "wind power forecasting")
+            self.assertEqual(second["status"], "no_results")
+            self.assertEqual(result["status"], "needs_evidence")
+            self.assertEqual(result["retrieved_chunks"], 0)
+            self.assertIn("没有取得", chat_answer(result, study, ""))
+            self.assertNotIn("Research methods", (study/"research.md").read_text(encoding="utf8"))
+
+    def test_offline_excerpt_uses_the_recorded_abstract_instead_of_a_pdf_byline(self):
+        from reproproof.resource_reporting import offline_search_answer
+        topic = "polymer composites thermal conductivity"
+        doc = {**papers._paper("arxiv", "Thermal conductivity in polymer nanocomposites", [], 2020, None, None,
+                               "Polymer composites are important. We measured the thermal conductivity of each sample."),
+               "access_level": "fulltext"}
+        headings = [{"document_id": doc["id"], "text": doc["title"] + " by Author Name"}]
+        self.assertEqual(papers.screen_discovery([{**doc,"abstract":""}], topic)[0][0]["id"], doc["id"])
+        answer = offline_search_answer(topic, [doc], headings, [], [])
+        self.assertIn("摘要摘录：We measured", answer)
+        self.assertNotIn("Author Name", answer)
+
     def test_exact_title_wins_over_attachment_and_similar_paper(self):
         title = "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding"
         attachment = {"type": "component", "DOI": "10.1234/attachment", "title": [title]}

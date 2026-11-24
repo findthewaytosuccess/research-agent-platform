@@ -202,7 +202,7 @@ def cited(seed, pool, forward=False):
 
 
 def discover(query, meter, remaining, store):
-    from ..papers import _search_one, deduplicate, _fetch_provider_paper
+    from ..papers import _search_one, screen_discovery, _fetch_provider_paper
     from ..paper_access import _verified_provider_result
 
     found = []
@@ -218,7 +218,8 @@ def discover(query, meter, remaining, store):
         except (ValueError, OSError) as e:
             status.append([provider, getattr(e, "status", "unavailable")])
     docs = []
-    for d in deduplicate(found, query)[:remaining]:
+    selected, _ = screen_discovery(found, query)
+    for d in selected[:remaining]:
         body = d.get("abstract") or ""
         level = "abstract" if body else "metadata"
         if (

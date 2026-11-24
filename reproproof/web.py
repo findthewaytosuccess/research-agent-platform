@@ -127,12 +127,8 @@ def chat_answer(result, study, report_text):
     if result.get("organized"):
         org=result["organized"]; counts=org.get("ingest",{})
         records = counts.get("records", [])
-        labels = {"arxiv": "arXiv", "europepmc": "Europe PMC", "crossref": "Crossref", "openalex": "OpenAlex"}
-        reasons = {"rate_limited": "限流", "connection_error": "连接中断或超时", "auth_required": "需要认证",
-                   "access_denied": "访问受限", "invalid_response": "返回数据异常"}
-        unavailable = [labels[s["provider"]] + "（" + reasons.get(s["status"], "请求失败") + "）"
-                       for s in result.get("search_providers", []) if s.get("provider") in labels and s.get("status") not in {"ok", "no_results"}]
-        notice = "本轮未能检索的来源：" + "、".join(unavailable) + "。" if unavailable else ""
+        from .resource_reporting import scholarly_source_notice
+        notice = scholarly_source_notice(result.get("search_providers", []))
         if not records:
             return "\n".join(filter(None, [result.get("stop_reason") or "本轮未取得可入库的文献。", notice]))
         full = sum(p.get("access_level") == "fulltext" for p in records)
@@ -155,6 +151,8 @@ def chat_answer(result, study, report_text):
                 lines += ["  - 独立核验指标：" + metric_summary(claim.get("metrics",{}))]
         lines += ["", "结论仅适用于本轮输入、方法和容差；完整协议与回执可在“证据”中查看。"]
         return "\n".join(lines)
+    if result.get("answer") and result.get("intent", {}).get("intent") == "literature_review":
+        return result["answer"]
     path = study / "synthesis.json"
     if path.is_file():
         synthesis = json.loads(path.read_text(encoding="utf-8"))

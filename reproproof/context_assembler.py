@@ -17,7 +17,7 @@ def estimated_input(messages):
     return len(json.dumps(messages, ensure_ascii=False).encode()) + 128
 
 
-def usage_cost(usage, input_bound, output=None):
+def usage_cost(usage, input_bound, output=None, reserved_output=None):
     actual = usage.get("total_tokens")
     if actual is None and all(
         type(usage.get(k)) is int for k in ("prompt_tokens", "completion_tokens")
@@ -25,6 +25,8 @@ def usage_cost(usage, input_bound, output=None):
         actual = usage["prompt_tokens"] + usage["completion_tokens"]
     if type(actual) is int and actual >= 0:
         return actual, "provider"
+    if output is None and reserved_output is not None:
+        return input_bound + reserved_output, "unknown"
     observed = 0 if output is None else len(encoded(output).encode())
     return input_bound + observed, "estimated_bytes"
 

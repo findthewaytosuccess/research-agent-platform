@@ -29,6 +29,10 @@
     catch (error) { status(error.message || '无法连接服务，请稍后重试。'); }
     finally { submitting = false; $('phone-submit').disabled = $('key-submit').disabled = false; }
   }
+  if (document.body.dataset.defaultLogin === 'key') {
+    $('phone-model-note').textContent = '本次服务已停用本地模型。手机号账号可使用离线工作台。';
+    tab('key');
+  }
   $('phone-tab').onclick = () => tab('phone'); $('key-tab').onclick = () => tab('key');
   for (const name of ['phone', 'key']) $(name + '-tab').onkeydown = event => { if (['ArrowLeft','ArrowRight'].includes(event.key)) { event.preventDefault(); const other = name === 'phone' ? 'key' : 'phone'; tab(other); $(other + '-tab').focus(); } };
   $('register-switch').onclick = () => {

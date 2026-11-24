@@ -7,6 +7,7 @@ import threading
 import time
 import unittest
 from unittest.mock import patch
+from types import SimpleNamespace
 from urllib.request import ProxyHandler, Request, build_opener
 import uuid
 
@@ -14,7 +15,7 @@ from reproproof.analyst.model import Meter
 from reproproof.analyst.service import start_research
 from reproproof.harness.catalog import Catalog
 from reproproof.harness.recovery import resume
-from reproproof.web import WorkbenchServer
+from reproproof.web import Workbench, WorkbenchServer
 from scripts import evaluate_conversation_memory as evaluator
 
 
@@ -149,6 +150,39 @@ class ReviewTests(unittest.TestCase):
                 return task
             time.sleep(0.02)
         self.fail(f"Expected task state in {statuses}, got {task}")
+
+    def test_controls_for_waiting_and_inflight_jobs_have_durable_receipts(self):
+        c, chat, post, _ = self.running_research()
+        active = c.mem.tasks(chat)[0]["id"]
+        waiting = c.turn(dict(chat_id=chat, request_id=uuid.uuid4().hex,
+                              question="另做一个研究", provider="local",
+                              _explicit_study={"mode":"harness", "materials":[], "corpus_mode":"provided"}))["job_id"]
+        pause = post("暂停这个排队任务", command="pause", target=waiting)
+        self.assertEqual((pause["current_status"], pause["control_applied"]), ("paused", True))
+        self.assertEqual(c.server.job_snapshot(waiting)["status"], "paused")
+        resume = post("恢复排队", command="resume", target=waiting)
+        self.assertEqual(resume["current_status"], "queued")
+        self.assertFalse(c.server.job_snapshot(waiting).get("dispatched"))
+        rid = uuid.uuid4().hex
+        stop = post("取消排队任务", command="cancel", target=waiting, request_id=rid)
+        self.assertEqual((stop["current_status"], stop["control_applied"]), ("cancelled", True))
+        self.assertEqual(post("取消排队任务", command="cancel", target=waiting, request_id=rid), stop)
+        self.assertEqual(c.mem.run_progress(chat, active)["status"], "running")
+        self.assertEqual(c.server.job_snapshot(waiting)["status"], "cancelled")
+
+        post("暂停正在执行的任务", command="pause", target=active)
+        self.wait_task(c, chat, {"paused"})
+        self.assertEqual(c.server.job_snapshot(active)["status"], "paused")
+        post("取消正在执行的任务", command="cancel", target=active)
+        self.wait_task(c, chat, {"cancelled"})
+        messages = {m["job_id"]: m for m in c.server.chat_store.get(chat)["messages"] if m.get("job_id")}
+        restarted = SimpleNamespace(lock=threading.Lock(), jobs={}, conversation=c)
+        for job in (waiting, active):
+            self.assertEqual(messages[job]["status"], "cancelled")
+            self.assertIn("取消", messages[job]["content"])
+            statuses = [e["payload"]["status"] for e in c.mem.events(chat, job) if e["kind"] == "control.confirmed"]
+            self.assertEqual(statuses, ["paused", "cancelled"])
+            self.assertEqual(Workbench.job_snapshot(restarted, job)["status"], "cancelled")
 
     def test_constraints_then_edit_http(self):
         c, chat, post, _ = self.running_research()

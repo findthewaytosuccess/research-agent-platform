@@ -33,6 +33,7 @@ SHA = re.compile(r"[a-f0-9]{64}\Z")
 _SELECTED_BODY_FIELDS = (
     "access_level", "local_text_path", "content_sha256", "provider", "url", "public",
     "license", "version", "acquisition", "raw_path", "raw_sha256", "acquired_url",
+    "parsed_sections", "available_tables", "parser_version", "table_quality",
 )
 KNOWN_FIELDS = {
     "id", "title", "authors", "year", "doi", "url", "provider", "abstract", "fulltext_url",
@@ -43,7 +44,8 @@ KNOWN_FIELDS = {
     "publication_metadata_verified", "created_at", "updated_at",
     "public", "pages", "line_map",
     "openalex_id", "oa_locations", "oa_status", "version", "venue", "cited_by_count",
-    "acquisition", "access_options", "identity_conflict",
+    "acquisition", "access_options", "identity_conflict", "has_content", "content_urls",
+    "parsed_sections", "available_tables", "parser_version", "table_quality",
 }
 
 
@@ -182,6 +184,20 @@ def _resource_details(paper, level):
     for key, maximum in (("openalex_id", 200), ("oa_status", 100), ("version", 100), ("venue", 500)):
         if key in paper:
             result[key] = _text(paper[key], key, maximum, optional=True)
+    if "has_content" in paper or "content_urls" in paper:
+        from .openalex_content import formats
+        approved = formats(paper)
+        result["has_content"] = {"grobid_xml": "grobid-xml" in approved, "pdf": "pdf" in approved}
+    if level == "fulltext" and paper.get("parser_version") == "tei-1":
+        # The registered TEI retains every cell; the library stores a bounded catalog view.
+        sections = paper.get("parsed_sections") or []
+        tables = paper.get("available_tables") or []
+        if not isinstance(sections, list) or not isinstance(tables, list):
+            raise LibraryError("Invalid TEI section or table index")
+        result.update(parser_version="tei-1", table_quality="extracted_unverified",
+                      parsed_sections=[_text(s,"section",2000,optional=True) for s in sections[:128]],
+                      available_tables=[[[str(cell)[:500] for cell in row[:32]] for row in table[:100]
+                                         if isinstance(row,list)] for table in tables[:16] if isinstance(table,list)])
     if level != "fulltext" and "version" in result:
         # Candidate versions remain in oa_locations; this field describes only
         # the selected body, never an unacquired publisher manifestation.
@@ -402,7 +418,7 @@ def _merge(previous, incoming):
     if "identity_conflict" in incoming:
         # Later metadata cannot silently clear an unresolved discovery warning.
         merged["identity_conflict"] = bool(previous.get("identity_conflict") or incoming["identity_conflict"])
-    for field in ("openalex_id", "oa_status", "venue", "cited_by_count"):
+    for field in ("openalex_id", "oa_status", "venue", "cited_by_count", "has_content"):
         if merged.get(field) is None and field in incoming:
             merged[field] = incoming[field]
     for field, maximum in (("oa_locations", 20), ("access_options", 24)):

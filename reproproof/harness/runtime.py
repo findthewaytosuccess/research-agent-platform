@@ -1,9 +1,12 @@
 """Submit a frozen table and predictions for an independent Runtime replay."""
 
 import csv
+import hashlib
 import io
 import json
 import math
+import re
+from pathlib import Path
 from collections import defaultdict
 from decimal import Decimal, localcontext
 from uuid import uuid4
@@ -15,7 +18,7 @@ from ..task_dag import finalize
 
 def replay(raw, protocol, forecasts):
     rows = list(csv.DictReader(io.StringIO(raw.decode("utf-8-sig"))))
-    cut = int(len(rows) * protocol.get("train_fraction", 0.8))
+    cut = int(len(rows) * Decimal(str(protocol.get("train_fraction", 0.8))))
     if (
         cut < 3
         or cut >= len(rows)
@@ -50,6 +53,32 @@ def replay(raw, protocol, forecasts):
             )
             for k, v in sorted(errors.items())
         }
+
+
+def reusable_forecasts(reg, previous, args, raw, instruction, tool="numeric.forecast", digest=None):
+    """Reuse only accepted numeric.forecast outputs for an explicit reporting-only change."""
+    from . import experiment
+    if not previous or not re.search(r"(?:只|仅).{0,6}(?:主指标|报告指标|评分指标)|reporting metric only", instruction, re.I):
+        return None
+    for rec in reversed(previous.get("harness", {}).get("actions", [])):
+        if rec.get("tool") != tool or rec.get("status") != "observed" or rec.get("capability_digest") != digest:
+            continue
+        with reg.db() as db:
+            obs = json.loads(reg.read(db, rec["ref"]))
+            if not obs.get("verification"):
+                continue
+            run = ledger.run(db, obs["verification"]["run_id"])
+            code_hash = hashlib.sha256(Path(experiment.__file__).read_bytes()).hexdigest()
+            if (run["status"] != "succeeded" or run["toolchain_manifest"]["files"].get("reproproof/harness/experiment.py") != code_hash):
+                continue
+            ports = run["bindings"]["T1"]["inputs"]
+            refs = {k: v["artifact_ref"] for k, v in ports.items()}
+            if json.loads(reg.read(db, refs["protocol"])) != args or reg.read(db, refs["table"]) != raw:
+                continue
+            return json.loads(reg.read(db, refs["forecasts"])), dict(
+                action="rescore", source_revision=previous["revision"], forecasts_ref=refs["forecasts"],
+                previous_metrics_ref=obs["verification"]["metrics_ref"], evaluation_scope="descriptive_rescore")
+    return None
 
 
 def verify(reg, work, raw, params, predictions, observed, remaining):

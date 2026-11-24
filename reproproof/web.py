@@ -137,8 +137,8 @@ def chat_answer(result, study, report_text):
             return "\n".join(filter(None, [result.get("stop_reason") or "本轮未取得可入库的文献。", notice]))
         full = sum(p.get("access_level") == "fulltext" for p in records)
         lines = [f"已整理文献到 **{org.get('collection','文库')}**。本轮归档 {len(records)} 篇，已有全文 {full} 篇，待补全文 {len(records) - full} 篇。", ""]
-        levels = {"fulltext": "全文", "abstract": "摘要", "metadata": "题录"}
-        lines.extend(f"- {p['title']} · {levels.get(p.get('access_level'), '待核对')}" for p in records[:12])
+        from .analyst.literature_view import reference
+        lines.extend(f"- {reference(p)}" for p in records[:12])
         lines.extend(["", f"新增 {counts.get('added',0)} 篇，更新 {counts.get('updated',0)} 篇。在文献库中可下载原文、补入 PDF 或导出引用。"])
         skipped = sum(isinstance(e, dict) and e.get("node") == "acquire_explicit" for e in result.get("errors", []))
         if skipped:
@@ -433,7 +433,7 @@ class Workbench:
         else:
             with self.conversation.mem.db() as db:r=db.execute("SELECT id,chat,sid,status,progress FROM cm_task WHERE id=?",(job_id,)).fetchone()
             if r:
-                status={"paused":"running","pause_requested":"running","cancel_requested":"running","partial":"completed","interrupted":"failed","cancelled":"failed"}.get(r["status"],r["status"])
+                status={"paused":"running","pause_requested":"running","cancel_requested":"running","partial":"completed","interrupted":"failed"}.get(r["status"],r["status"])
                 return dict(id=r["id"],chat_id=r["chat"],session_id=r["sid"],status=status,task_status=r["status"],message=r["progress"])
         return job
 

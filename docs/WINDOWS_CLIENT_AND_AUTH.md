@@ -10,7 +10,7 @@
 
 ## 从本机启动
 
-1. 保留分支 `feat/fastapi-user-auth`，安装 `.venv` 中的 Python 依赖：
+1. 在项目根目录安装 `.venv` 中的 Python 依赖。
 
 ```powershell
 .venv\Scripts\python.exe -m pip install -r requirements.in
@@ -24,7 +24,13 @@ scripts/init_application_mysql.sql
 
 脚本包含账号、应用身份和会话、旧聊天兼容表、按用户隔离的聊天表。它不会删除旧账号和聊天。日常 `reproproof_auth` 账号继续只需 SELECT、INSERT、UPDATE、DELETE；表和视图齐全后启动不再执行 DDL。此步骤不涉及 3306。
 
-3. 运行启动脚本，填写真实的模型接口和模型 ID：
+3. 按本次运行需要选择启动方式。只使用 DeepSeek 时运行下列命令。登录页首先显示 API Key 登录，Key 账号使用自己的 DeepSeek 凭据，手机号账号进入离线工作台。账号与会话仍需要上一步配置的 MySQL。
+
+```powershell
+.\scripts\start_authenticated.ps1 -NoLocalModels
+```
+
+启用平台 Qwen 时填写实际服务地址和模型 ID。
 
 ```powershell
 .\scripts\start_authenticated.ps1 `

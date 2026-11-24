@@ -184,7 +184,7 @@ class Conversation:
                         run.calls = response.calls
                         usage = (response.calls or [{}])[-1].get("usage") or {}
                         from .context_assembler import usage_cost
-                        charge["tokens"],basis=usage_cost(usage,size-kw["max_tokens"],result)
+                        charge["tokens"],basis=usage_cost(usage,size-kw["max_tokens"],result,kw["max_tokens"])
                         record=m.calls[-1] if m.calls else {}
                         self.mem.event(chat,owner,"model",dict(role=record.get("role"),subtask=record.get("subtask"),model=model,actual=charge["tokens"] if basis=="provider" else None,accounted=charge["tokens"],basis=basis,assembly=record.get("assembly"),error=(response.calls or [{}])[-1].get("error_code")))
 
@@ -446,7 +446,7 @@ class Conversation:
                 ][-16:]
                 instruction = ROUTE
                 if re.search(r"总结|汇总|回顾|summari[sz]e|recap", q, re.I):
-                    pack["published_research"] = self.mem.recent_deliveries(chat)
+                    pack["published_research"] = self.mem.recent_deliveries(chat, version=before["version"])
                     instruction += (
                         " For a research recap, start with a short standalone paragraph giving the actual "
                         "finding, its revision or source, and the most important unresolved question. "
@@ -532,7 +532,7 @@ class Conversation:
             after=self.mem.edit(chat,before["version"],t["user_id"],original_question,changes)
         except ValueError:
             if not changes or manual or opts.get("edit") or profile=="offline" or self.mem.state(chat)["version"]!=before["version"]:raise
-            with self.meter(chat,rid+".state",profile,"turn",1,10000) as repair:
+            with self.meter(chat, rid, profile, "turn.state_repair", 1, 10000) as repair:
                 fixed=repair.call("memory.edit_repair","Return {changes:[{op,kind,quote,target}]}. Repair the proposed changes only. Copy quote verbatim from the user's text. For replace/retract use the exact id and kind of the matching active item. If no unambiguous match return an empty array.",dict(message=q,active=before["items"],proposed=changes),800)
             if not fixed.get("changes"):return self.finish(t,"clarify","你想修正哪项已登记的条件？"+ "、".join(v["body"] for v in before["items"]),{})
             after=self.mem.edit(chat,before["version"],t["user_id"],original_question,fixed["changes"])
@@ -803,7 +803,15 @@ class Conversation:
                 elif op=="resume":
                     with self.server.lock:dispatched=self.server.jobs.get(jid,{}).get("dispatched",False)
                     change="running" if dispatched else "queued"
-                if change:db.execute("UPDATE cm_task SET status=? WHERE id=? AND chat=?",(change,jid,t["chat"]))
+                if change:
+                    if op == "resume":
+                        reason = "已恢复执行" if dispatched else "等待研究"
+                        db.execute("UPDATE cm_task SET status=?,progress=? WHERE id=? AND chat=?",
+                                   (change, reason, jid, t["chat"]))
+                        with self.server.lock:
+                            self.server.jobs[jid].update(status=change, message=reason)
+                    else:
+                        db.execute("UPDATE cm_task SET status=? WHERE id=? AND chat=?", (change, jid, t["chat"]))
             self.kick(t["chat"])
         msg = STATUS_LABELS
         snapshot = self.mem.run_progress(t["chat"], jid)
@@ -821,7 +829,13 @@ class Conversation:
 
         else:
             reply = msg.get(change or status, status) + "。" + snapshot["progress"]
-            receipt["control_applied"] = bool(change)
+            receipt["request_accepted"] = bool(change)
+            receipt["control_applied"] = bool(change) and (
+                (op == "pause" and status == "paused") or (op == "cancel" and status == "cancelled")
+                or (op == "resume" and status in {"running", "queued"})
+            )
+            if receipt["control_applied"]:
+                reply = msg.get(status, status) + "。" + snapshot["progress"]
         return self.finish(t, "control", reply, receipt)
 
 
@@ -968,48 +982,54 @@ class Conversation:
                 with self.server.lock:self.quick_results.pop(jid,None)
         return res
 
+    @staticmethod
+    def confirm_control(db, row, status, reason):
+        from .chat_store import _now
+        now = _now()
+        db.execute("UPDATE cm_task SET status=?,progress=? WHERE id=? AND chat=?",
+                   (status, reason, row["id"], row["chat"]))
+        db.execute("INSERT INTO cm_event(chat,owner,kind,at,payload) VALUES(?,?,?,?,?)",
+                   (row["chat"], row["id"], "control.confirmed", now, dump(dict(status=status, reason=reason))))
+        if status == "cancelled":
+            mid, chat = row["assistant_id"], row["chat"]
+            message = db.execute("SELECT metadata_json FROM messages WHERE id=? AND chat_id=?", (mid, chat)).fetchone()
+            metadata = {**json.loads(message[0]), "status": status, "job_id": row["id"]}
+            db.execute("UPDATE messages SET content=?,metadata_json=?,updated_at=? WHERE id=? AND chat_id=?",
+                       (reason, dump(metadata), now, mid, chat))
+            db.execute("UPDATE chats SET updated_at=? WHERE id=?", (now, chat))
+
     def kick(self, chat):
         with self.dispatch, self.mem.db(True) as db:
-            rows = list(
-                db.execute(
-                    "SELECT * FROM cm_task WHERE chat=? AND status IN ('queued','running','paused','pause_requested','cancel_requested') ORDER BY rowid",
-                    (chat,),
-                )
-            )
+            rows = list(db.execute(
+                "SELECT * FROM cm_task WHERE chat=? AND status IN ('queued','running','paused','pause_requested','cancel_requested') ORDER BY rowid",
+                (chat,),
+            ))
+            # Every waiting job can acknowledge control immediately. Only the queue head may start.
+            may_dispatch = not self.server.closing.is_set()
             for row in rows:
                 jid = row["id"]
                 with self.server.lock:
-                    if jid not in self.server.jobs:
-                        return
-                    job = self.server.jobs[jid]
-                    if job.get("dispatched"):
-                        return
-                    if row["status"] == "pause_requested":
-                        db.execute(
-                            "UPDATE cm_task SET status='paused' WHERE id=?", (jid,)
-                        )
-                        return
-                    if row["status"] == "paused":
-                        return
+                    job = self.server.jobs.get(jid)
+                    if job is None or job.get("dispatched"):
+                        may_dispatch = False
+                        continue
                     if row["status"] == "cancel_requested":
-                        db.execute(
-                            "UPDATE cm_task SET status='cancelled',progress='已在开始前取消' WHERE id=?",
-                            (jid,),
-                        )
-                        job.update(status="failed", message="已取消")
-                        db.execute(
-                            "UPDATE messages SET content=?,metadata_json=? WHERE chat_id=? AND id=?",
-                            (
-                                "已在启动前取消。",
-                                dump({"status": "completed", "job_id": jid}),
-                                chat,
-                                row["assistant_id"],
-                            ),
-                        )
+                        reason = "已在启动前取消。"
+                        self.confirm_control(db, row, "cancelled", reason)
+                        job.update(status="cancelled", message=reason, finished=time.monotonic())
+                        continue
+                    if row["status"] == "pause_requested":
+                        reason = "已在启动前暂停。"
+                        self.confirm_control(db, row, "paused", reason)
+                        job.update(status="paused", message=reason)
+                        may_dispatch = False
+                        continue
+                    if row["status"] == "paused" or not may_dispatch:
+                        may_dispatch = False
                         continue
                     job["dispatched"] = True
+                    may_dispatch = False
                 self.server.executor.submit(self.work, dict(row))
-                return
 
     def work(self, row):
         from .auth.access import active_access, bound
@@ -1064,9 +1084,9 @@ class Conversation:
                     if st == "cancel_requested":
                         raise StudyCancelled("已在执行边界取消")
                     if st == "pause_requested":
-                        db.execute(
-                            "UPDATE cm_task SET status='paused' WHERE id=?", (jid,)
-                        )
+                        self.confirm_control(db, row, "paused", "Worker 已停在执行边界")
+                        with self.server.lock:
+                            self.server.jobs[jid].update(status="paused", message="Worker 已停在执行边界")
                         st = "paused"
                     if st == "queued":
                         db.execute(
@@ -1075,7 +1095,7 @@ class Conversation:
                 if st != "paused":
                     return
                 if self.server.closing.is_set():
-                    raise StudyCancelled("服务关闭，任务中断")
+                    raise StudyInterrupted("服务关闭，任务中断")
                 time.sleep(0.12)
 
         status = "failed"
@@ -1210,7 +1230,8 @@ class Conversation:
                         )
                 revision = s["revision"]
                 status = "completed" if s["status"] == "completed" else "partial"
-                reply = s["findings"].get("answer") or "本次资料仍不足。"
+                from .analyst.literature_view import chat_answer as research_chat_answer
+                reply = research_chat_answer(s)
                 rel = Path(s["report"]).relative_to(self.server.out).as_posix()
                 art = [
                     dict(name="research_report.md", url="/artifacts/" + rel),
@@ -1253,31 +1274,36 @@ class Conversation:
                         session_id=sid,
                         revision=revision,
                         state_version=row["state_version"],
+                        literature_view=1,
                     ),
                 )
         except Exception as exc:
             if isinstance(exc, StudyCancelled):
                 status = "cancelled"
+            elif isinstance(exc, StudyInterrupted):
+                status = "interrupted"
             elif cfg.get("resume_checkpoint") and cfg["resume_checkpoint"][1] == "harness":
                 status = "interrupted"
                 revision = cfg["resume_checkpoint"][0]
             else:
                 status = "failed"
             reply = str(exc)[:350] or type(exc).__name__
-            self.server.chat_store.set_message(
-                row["assistant_id"], reply, status="failed", chat_id=chat
-            )
+            if status != "cancelled":
+                self.server.chat_store.set_message(row["assistant_id"], reply, status="failed", chat_id=chat)
         finally:
             with self.mem.db(True) as db:
-                db.execute(
-                    "UPDATE cm_task SET status=?,progress=?,revision=? WHERE id=?",
-                    (status, reply[:350], revision, jid),
-                )
+                if status == "cancelled":
+                    self.confirm_control(db, row, status, reply)
+                else:
+                    db.execute(
+                        "UPDATE cm_task SET status=?,progress=?,revision=? WHERE id=?",
+                        (status, reply[:350], revision, jid),
+                    )
             with self.server.lock:
                 self.server.jobs[jid].update(
                     status="completed"
                     if status in ("completed", "partial")
-                    else "failed",
+                    else "cancelled" if status == "cancelled" else "failed",
                     message=reply[:350],
                     finished=time.monotonic(),
                 )
@@ -1287,6 +1313,10 @@ class Conversation:
 
 
 class StudyCancelled(Exception):
+    pass
+
+
+class StudyInterrupted(Exception):
     pass
 
 

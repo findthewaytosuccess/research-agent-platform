@@ -24,7 +24,7 @@ def main():
         shutil.copytree(root / name, workspace / name, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     if (root / '.github').is_dir():
         shutil.copytree(root / '.github', workspace / '.github')
-    for name in ("start.py", "README.md", "CODEX_PROMPT.md", "requirements.in", "requirements.lock.txt", "requirements-authoring.txt", "mcp.servers.example.json", "mcp.figures.example.json"):
+    for name in ("start.py", "README.md", "CODEX_PROMPT.md", "requirements.in", "requirements-auth.txt", "requirements.lock.txt", "requirements-authoring.txt", "mcp.servers.example.json", "mcp.figures.example.json"):
         shutil.copyfile(root / name, workspace / name)
     # Repository safety tests need the same ignore policy and reviewed-fixture hashes.
     for name in ('.gitignore','.gitattributes','.env.example','.artifact-runtime.example.json','CONTRIBUTING.md'):

@@ -211,11 +211,18 @@ def _render(state):
             return {k: prose(x) for k, x in v.items()}
         return v
 
+    from .literature_view import collection_answer, is_collection
+    answer = state["findings"].get("answer", "资料不足。")
+    if state.get("papers") and is_collection(state["request"]) and not state.get("pilot"):
+        rendered_answer = collection_answer(answer, state["papers"], prose=prose,
+                                           escape_html=lambda text: escape(text, quote=False))
+    else:
+        rendered_answer = prose(answer)
     state = prose(state)
     lines = [
         "# " + state["request"]["question"],
         "",
-        state["findings"].get("answer", "资料不足。"),
+        rendered_answer,
         "",
         "## 方法与适用条件",
         "",
@@ -231,6 +238,8 @@ def _render(state):
         return "[出处](evidence.md#e-" + fact["evidence_id"] + ")" if fact else ""
 
     lines.extend(["[逐论文的机制、划分、评价定义、基线、预算和结果](comparison.csv)", ""])
+    if state.get("has_claim_audit"):
+        lines.extend(["[逐条主张、原文及适用条件核验](claim_support.json)", ""])
     for rel in state["comparison"]:
         lines.extend(
             [f"- **{rel['relation']}** · {rel['reason']} " + " ".join(citation(s) for s in rel["sources"])]
@@ -595,6 +604,30 @@ def _execute(req, root, sid, previous=None, instruction="", selected=None, progr
             "change": synthesis.get("changed_from_provisional"),
             "subquestions": synthesis.get("subquestion_status", []),
         }
+        from ..harness.claims import assess_claims, needs_scope_check
+        quotes = [dict(evidence=c["id"]+"."+key, evidence_id=fact["evidence_id"], quotation=fact["quote"],
+                       access_level=c["access_level"], title=c["title"])
+                  for c in s["papers"].values() for key,fact in c["facts"].items()]
+        if needs_scope_check(goal + " " + s["findings"]["answer"], quotes):
+            # Publish only reviewed statements if either the request or draft generalizes.
+            draft_claims = claims
+            claims = []
+            s["findings"].update(claims=claims, answer="关键主张的适用范围尚待核验。")
+            review = meter.call("review_claim_scope",
+                "Independently check each drafted claim against the original quotations. Check dataset, method, "
+                "comparator, metric, denominator, experimental conditions and direction. Return {claims:[{text,"
+                "conditions,evidence_refs,support_status}]}. Cite the exact evidence key. State only what follows "
+                "at the cited scope; label broader claims partial, contradicted or insufficient and explain why "
+                "in conditions. Do not convert absence of evidence into contradiction. Write in the user's language.",
+                dict(question=goal, drafts=draft_claims, quotations=quotes),1500)
+            checks = assess_claims(review.get("claims"), quotes)
+            save(dest/"claim_support.json",dict(revision=revision,claims=checks))
+            claims = [dict(text=c["text"],sources=c["evidence_refs"]) for c in checks if c["support_status"]=="supported"]
+            s["findings"]["claims"] = claims
+            s["findings"]["answer"] = "\n\n".join(c["text"]+"（"+str(c["conditions"])+"）" for c in checks
+                                                    if c["support_status"]=="supported") or "在当前证据下不能作出该比较结论。"
+            s["findings"]["gaps"].extend(dict(text=f"{c['support_status']} · {c['conditions']}", sources=c["evidence_refs"])
+                                          for c in checks if c["support_status"]!="supported")
         action(
             "compare_studies",
             goal,
@@ -799,6 +832,7 @@ def _publish(s, folder, dest, reg, pool):
                 ]
             )
     (dest / "evidence.md").write_text("\n\n".join(quotes), encoding="utf-8")
+    s["has_claim_audit"] = (dest / "claim_support.json").is_file()
     (dest / "research_report.md").write_text(_render(s), encoding="utf-8")
     inputs = sorted({f["artifact_ref"] for c in s["papers"].values() for f in c["facts"].values()})
     artifacts = {}
@@ -808,7 +842,8 @@ def _publish(s, folder, dest, reg, pool):
         ("comparison.json", ["papers.json"]),
         ("comparison.csv", ["comparison.json"]),
         ("relations.csv", ["comparison.json"]),
-        ("findings.json", ["comparison.json", "papers.json"]),
+        *(([("claim_support.json", ["papers.json"])]) if s["has_claim_audit"] else []),
+        ("findings.json", ["comparison.json", "papers.json"] + (["claim_support.json"] if s["has_claim_audit"] else [])),
         ("hypotheses.json", ["findings.json"]),
         ("experiment_protocol.json", ["hypotheses.json"]),
         (

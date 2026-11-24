@@ -4,7 +4,8 @@
     [string]$DatabaseUrl = 'mysql://127.0.0.1:3307/reproproof_auth',
     [string]$DatabaseUser = 'reproproof_auth',
     [string]$QwenBaseUrl = 'http://127.0.0.1:8000/v1',
-    [string]$QwenModel = 'qwen27b'
+    [string]$QwenModel = 'qwen27b',
+    [switch]$NoLocalModels
 )
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
@@ -36,11 +37,16 @@ try {
         $env:AUTH_IDENTITY_SECRET = [System.IO.File]::ReadAllText($identityFile).Trim()
     }
     $env:REPROPROOF_CHAT_BACKEND = 'mysql'
-    $env:LOCAL_BASE_URL = $QwenBaseUrl
-    $env:LOCAL_MODEL_NAME = $QwenModel
-    $qwenUri = [System.Uri]$QwenBaseUrl
-    if ($qwenUri.Host -notin @('localhost', '127.0.0.1', '::1')) { $env:LOCAL_ALLOWED_HOSTS = $qwenUri.Host }
-    & $pythonExecutable start.py serve --out $Workspace --port $Port
+    $serveArgs = @('start.py', 'serve', '--out', $Workspace, '--port', $Port)
+    if ($NoLocalModels) {
+        $serveArgs += '--no-local-models'
+    } else {
+        $env:LOCAL_BASE_URL = $QwenBaseUrl
+        $env:LOCAL_MODEL_NAME = $QwenModel
+        $qwenUri = [System.Uri]$QwenBaseUrl
+        if ($qwenUri.Host -notin @('localhost', '127.0.0.1', '::1')) { $env:LOCAL_ALLOWED_HOSTS = $qwenUri.Host }
+    }
+    & $pythonExecutable @serveArgs
     if ($LASTEXITCODE -ne 0) { throw "后端退出，返回码 $LASTEXITCODE" }
 } finally {
     Pop-Location

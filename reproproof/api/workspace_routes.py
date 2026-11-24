@@ -18,7 +18,10 @@ router = APIRouter(tags=["工作台与工具"])
 
 @router.get('/login', response_class=HTMLResponse, include_in_schema=False)
 def login_page():
-    return reply(200, (STATIC_DIR / 'login.html').read_text(encoding='utf-8'), 'text/html; charset=utf-8')
+    page = (STATIC_DIR / 'login.html').read_text(encoding='utf-8')
+    if os.getenv('REPROPROOF_NO_LOCAL_MODELS') == '1':
+        page = page.replace('data-default-login="phone"', 'data-default-login="key"')
+    return reply(200, page, 'text/html; charset=utf-8')
 
 
 @router.get('/static/login.js', include_in_schema=False)
@@ -39,9 +42,10 @@ def login_css():
 @router.get('/api/models')
 def current_models(request: Request):
     access = request.state.access
-    return {'models': [{'id': access.model, 'provider': access.provider,
-                        'name': ('平台 Qwen · ' if access.provider == 'local' else 'DeepSeek · ') + access.model}],
-            'defaultModel': access.model, 'loginType': access.login_type}
+    model = access.workbench_model
+    prefix = {'local': '平台 Qwen · ', 'deepseek': 'DeepSeek · ', 'offline': ''}
+    return {'models': [{**model, 'name': prefix[model['provider']] + model['id']}],
+            'defaultModel': model['id'], 'loginType': access.login_type}
 
 
 @router.get("/", response_class=HTMLResponse)
@@ -100,9 +104,10 @@ def catalog(server: Workspace):
                 "unpaywall_configured": bool(os.getenv("UNPAYWALL_EMAIL", "").strip()),
                 "institutional_access": "manual_handoff",
             },
+            "local_models_disabled": os.getenv("REPROPROOF_NO_LOCAL_MODELS") == "1",
             "jev_available": False if access else jev_available(),
             "deepseek_available": remote_available(),
-            "session_model": {'id': access.model, 'provider': access.provider} if access else None,
+            "session_model": access.workbench_model if access else None,
         },
     )
 

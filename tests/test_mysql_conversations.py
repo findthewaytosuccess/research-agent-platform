@@ -106,6 +106,62 @@ class MySQLConversationTests(unittest.TestCase):
         with memory.db() as db:
             self.assertIsNone(db.execute('SELECT 1 FROM cm_owner WHERE id=?', ('rollback',)).fetchone())
 
+    def test_pi_reservation_and_interrupted_worker_reconcile_once(self):
+        store = MySQLChatStore(self.settings, principal_id=uuid.uuid4().hex)
+        chat = store.create("Pi 预算")["id"]
+        quota = Quota(Memory(store), chat, "run", 5, 1000)
+        allocation = uuid.uuid4().hex
+        self.assertEqual(quota.external_allocation(allocation, 2, 300), (2, 300))
+        receipt = allocation + "/1"
+        quota.external_receipt(allocation, receipt, 55)
+        quota.external_receipt(allocation, receipt, 55)
+        partial = quota.mem.budget_view(chat, 5, 1000, 32000)
+        self.assertEqual((partial["calls"], partial["provider_tokens"], partial["inflight_tokens"]), (1, 55, 245))
+
+        # A worker restart reconciles its unreported remainder against the same tenant's ledger.
+        reopened = Memory(MySQLChatStore(self.settings, principal_id=store.principal_id))
+        recovered = Quota(reopened, chat, "next-run", 5, 1000)
+        with patch("reproproof.conversation_recovery.alive", return_value=False):
+            self.assertEqual(recovered.available_tokens(), 700)
+            self.assertEqual(recovered.available_tokens(), 700)
+        view = reopened.budget_view(chat, 5, 1000, 32000)
+        self.assertEqual((view["calls"], view["accounted_tokens"]), (2, 300))
+        self.assertEqual((view["unknown_reserved_tokens"], view["inflight_tokens"]), (245, 0))
+
+    def test_revision_filter_and_compound_condition_survive_reopen(self):
+        store = MySQLChatStore(self.settings, principal_id=uuid.uuid4().hex)
+        memory = Memory(store)
+        chat = store.create("指标修订")["id"]
+        first_text = "前七成数据用于训练，主指标采用MAE"
+        first, _ = memory.begin(chat, uuid.uuid4().hex, first_text, {"q": first_text})
+        original = memory.edit(chat, 0, first["user_id"], first_text,
+                               [dict(kind="constraint", quote=first_text, op="add")])
+        next_text = "主指标改为RMSE"
+        second, _ = memory.begin(chat, uuid.uuid4().hex, next_text, {"q": next_text})
+        memory.edit(chat, 1, second["user_id"], next_text, [
+            dict(kind="constraint", quote=next_text, op="replace", target=original["items"][0]["id"])
+        ])
+        # Two accepted observations and their reports remain tied to their frozen revisions.
+        for version, turn in enumerate((first, second), 1):
+            revision = "rev-" + format(version, "012x")
+            job = uuid.uuid4().hex
+            store.set_message(turn["assistant_id"], f"报告 v{version}", status="completed",
+                              result=dict(revision=revision, state_version=version))
+            with memory.db(True) as db:
+                db.execute("INSERT INTO cm_task VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                           (job, chat, "session", version, "completed", "完成", revision,
+                            turn["request"], turn["assistant_id"], "{}", 0.0))
+                db.execute("INSERT INTO cm_observation VALUES(?,?,?,?,?,?,?)",
+                           (chat, job, "session", revision, version, f"obs-{version}", 1))
+        memory = Memory(MySQLChatStore(self.settings, principal_id=store.principal_id))
+        self.assertEqual(memory.state(chat, 1), original)
+        self.assertEqual({row["body"] for row in memory.state(chat)["items"]},
+                         {"前七成数据用于训练", next_text})
+        self.assertEqual([row["answer"] for row in memory.recent_deliveries(chat, version=2)], ["报告 v2"])
+        self.assertEqual([row["answer"] for row in memory.recent_deliveries(chat, version=1)], ["报告 v1"])
+        self.assertEqual([row["ref"] for row in memory.context(chat, second["user_id"], "当前结果")["artifact_index"]],
+                         ["obs-2"])
+
     def fixture(self, path):
         store = ChatStore(path)
         memory = Memory(store)

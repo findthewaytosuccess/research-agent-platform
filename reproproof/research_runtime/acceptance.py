@@ -21,8 +21,11 @@ def prepare(reg, db, r, t, refs, work):
     h = t["handler"]
     tid = t["task_id"]
     p = r["bindings"][tid]["parameters"]
-    req = dict(handler=h, refs=refs, parameters=p)
+    visible_refs = {k: v for k, v in refs.items() if k != "labels"} if h == "python.ols.v1" else refs
+    req = dict(handler=h, refs=visible_refs, parameters=p)
     for port, reference in refs.items():
+        if h == "python.ols.v1" and port == "labels":
+            continue
         raw = reg.read(db, reference)
         if port == "bundle":
             bundles.rebuild(reg, db, reference, work / "rebuild")
@@ -42,7 +45,7 @@ def validate_result(reg, db, r, t, refs, work, proposal):
     p = r["bindings"][tid]["parameters"]
     for reference in refs.values():
         reg.read(db, reference)
-    if h == "numerical_project.v1":
+    if h in {"numerical_project.v1", "python.ols.v1"}:
         from ..orchestration.runtime import score
         fields(proposal,"predictions",BAD)
         return {**proposal,"metrics":score(proposal["predictions"],parse(reg.read(db,refs["labels"])),parse(reg.read(db,refs["methods"])))}
@@ -203,7 +206,7 @@ def accept(reg, db, r, t, attempt, refs, ready):
     def emit(slot, name, obj, extra=()):
         outputs[slot] = put(slot, name, obj if isinstance(obj, bytes) else canonical(obj), extra)
 
-    if h == "numerical_project.v1":
+    if h in {"numerical_project.v1", "python.ols.v1"}:
         emit("predictions","predictions.json",ready["predictions"])
         emit("metrics","metrics.json",ready["metrics"],[outputs["predictions"]])
     elif h in {"retrieval_ablation.v1","forecast_score.v1"}:

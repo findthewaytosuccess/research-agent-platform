@@ -3,6 +3,12 @@
   "policy": "Hash-bound reviewed fixtures. Never waive known secret environment matches, provider tokens, private keys or JWTs. Re-review on any file change.",
   "files": [
     {
+      "path": "tests/test_manuscript_export.py",
+      "sha256": "37f812e5aefe69f7e5fbed6cb35c00e6550fcef542748509d853a0c2b1ad476d",
+      "allowed_rules": ["literal_credential_candidate"],
+      "reason": "The historical export test injects the literal secret-sentinel using patch.dict and asserts that the compiler child environment omits it."
+    },
+    {
       "path": "docs/WINDOWS_CLIENT_AND_AUTH.md",
       "sha256": "c2426ebdd5b8cffd158bb1c302d6b29d571c9ecb3b3527ecfa9dabb86561e216",
       "allowed_rules": ["literal_credential_candidate"],

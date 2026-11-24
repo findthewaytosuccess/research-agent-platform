@@ -322,7 +322,8 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
         # Web leads share the explicit network gate; only acquired scholarly
         # text enters the evidence index.
         with ThreadPoolExecutor(max_workers=2) as pool:
-            scholarly = pool.submit(discover_papers, query, paper_limit, topic=topic)
+            scope = {"topic": topic} if query != topic else {}
+            scholarly = pool.submit(discover_papers, query, paper_limit, **scope)
             web_future = pool.submit(search_web, query, min(paper_limit, 5))
             found = scholarly.result()
             try:
@@ -755,7 +756,9 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
             if ex_status!="completed":
                 status=ex_status
             gaps.append(ex["stop_reason"])
-        if requested_review and required_comparison and review_status!="completed":
+        if requested_review and review_status == "partial" and status == "completed":
+            status = "partial"
+        if requested_review and required_comparison and review_status == "needs_evidence":
             status="partial" if state.get("experiment",{}).get("subclaims") else "needs_evidence"
             gaps.append("尚未形成由两份不同来源的原文共同支撑的方法比较。已有摘录和可用计算结果分别保留。")
         if "experiment" in state.get("tasks",[]) and not state.get("experiment"):

@@ -247,11 +247,12 @@ def cross_document_comparison(question, selected_count):
 def review_outcome(synthesis, hits, requires_comparison):
     if not (synthesis.get("claims") or synthesis.get("comparisons")):
         return "needs_evidence"
+    status = "partial" if synthesis.get("mode") == "partial_model_synthesis" else "completed"
     if requires_comparison:
         cited_docs={h["chunk_id"]:h["document_id"] for h in hits}
         for comparison in synthesis.get("comparisons",[]):
             documents={cited_docs.get(ev.get("chunk_id")) for ev in comparison.get("evidence",[])}
             if len(documents - {None})>=2:
-                return "completed"
+                return status
         return "needs_evidence"
-    return "completed"
+    return status

@@ -2,6 +2,7 @@
 
 import time, uuid
 from .analyst import service
+from .analyst.literature_view import chat_answer
 from .conversation_store import dump
 
 
@@ -27,18 +28,20 @@ def bind(c, sid, chat):
             chat = s.chat_store.create(st["request"]["question"][:64])["id"]
         if st["request"]["model_profile"] == "local":
             s.mark_private_chat(chat)
+        jid = uuid.uuid4().hex
         mid = s.chat_store.append(
             chat,
             "assistant",
-            st["findings"].get("answer") or "已关联研究",
+            chat_answer(st),
+            job_id=jid,
             result=dict(
                 session_id=sid,
                 revision=st["revision"],
                 provider=st["request"]["model_profile"],
+                literature_view=1,
             ),
         )["id"]
         version = c.mem.state(chat)["version"]
-        jid = uuid.uuid4().hex
         with c.mem.db(True) as db:
             db.execute("INSERT OR IGNORE INTO cm_head VALUES(?,0)", (chat,))
             db.execute(

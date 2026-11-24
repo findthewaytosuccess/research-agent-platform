@@ -42,6 +42,12 @@ class Access:
     admin: bool = False
     authority: object = field(default=None, repr=False, compare=False)
 
+    @property
+    def workbench_model(self):
+        if self.provider == 'local' and os.getenv('REPROPROOF_NO_LOCAL_MODELS') == '1':
+            return dict(provider='offline', id='离线')
+        return dict(provider=self.provider, id=self.model)
+
     def snapshot(self):
         return dict(principal_id=self.principal_id, login_type=self.login_type,
                     provider=self.provider, model=self.model, session_hash=self.session_hash,
@@ -70,7 +76,10 @@ def provider_for(requested='auto'):
         return requested
     if requested not in ('auto', access.provider):
         raise AuthError(403, 'MODEL_FORBIDDEN', '当前登录方式无权使用该模型')
-    return access.provider
+    model = access.workbench_model
+    if requested == 'local' and model['provider'] == 'offline':
+        raise AuthError(503, 'MODEL_DISABLED', '本次服务已停用本地模型，当前手机号账号可使用离线模式')
+    return model['provider']
 
 
 def remote_available():

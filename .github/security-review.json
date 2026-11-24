@@ -3,6 +3,30 @@
   "policy": "Hash-bound reviewed fixtures. Never waive known secret environment matches, provider tokens, private keys or JWTs. Re-review on any file change.",
   "files": [
     {
+      "path": "tests/test_manuscript_export.py",
+      "sha256": "37f812e5aefe69f7e5fbed6cb35c00e6550fcef542748509d853a0c2b1ad476d",
+      "allowed_rules": ["literal_credential_candidate"],
+      "reason": "The historical export test injects the literal secret-sentinel using patch.dict and asserts that the compiler child environment omits it."
+    },
+    {
+      "path": "docs/WINDOWS_CLIENT_AND_AUTH.md",
+      "sha256": "c2426ebdd5b8cffd158bb1c302d6b29d571c9ecb3b3527ecfa9dabb86561e216",
+      "allowed_rules": ["literal_credential_candidate"],
+      "reason": "The two JSON login examples contain Chinese instructions to replace the password and key. The added startup instructions describe the session-scoped model choice."
+    },
+    {
+      "path": "reproproof/static/login.js",
+      "sha256": "8f276846cc428eaa432a77b8aa8da75143d7457c61e920ca8c2dbb3cce74a02c",
+      "allowed_rules": ["literal_credential_candidate"],
+      "reason": "The matched assignment selects standard new-password or current-password autocomplete values. The login-tab update does not supply any credential."
+    },
+    {
+      "path": "tests/test_mysql_conversations.py",
+      "sha256": "b2f00d2f1befbebda2cbbec6102582ac4ca69593981a597c1fd66ef4c93a25a0",
+      "allowed_rules": ["literal_credential_candidate"],
+      "reason": "The historical registration fixture creates a random test phone account in the opt-in disposable MySQL database and repeats its synthetic password for confirmation."
+    },
+    {
       "path": "tests/test_mcp_client.py",
       "sha256": "c573528db6f8c508f8b2980713248130fbdd52d5ab0c6452320c47cd6dfa4712",
       "allowed_rules": [

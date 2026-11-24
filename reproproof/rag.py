@@ -9,6 +9,7 @@ from collections import Counter
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import re
 import sqlite3
@@ -78,7 +79,8 @@ class RagStore:
             raise ValueError("model must be a nonempty identifier")
         self.path = Path(path).resolve()
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.embedding, self.model = embedding, model
+        self.embedding = "lexical" if os.getenv("REPROPROOF_NO_LOCAL_MODELS") == "1" else embedding
+        self.model = model
         self.cache_dir = Path(cache_dir).resolve() if cache_dir else self.path.parent / "embedding-cache"
         self._embedder = embedder
         self._db = sqlite3.connect(self.path, timeout=30)

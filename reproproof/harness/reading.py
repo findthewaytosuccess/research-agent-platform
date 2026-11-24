@@ -48,6 +48,8 @@ def acquire(paper, root, folder, meter, online):
                 raw = {}
         if not raw:
             raw = fetch_paper(subject, folder)
+        if raw.get("acquisition"):
+            paper["acquisition"] = raw["acquisition"]
         if raw.get("access_level") != "fulltext":
             attempts = (
                 raw.get("acquisition_attempts")
@@ -56,7 +58,8 @@ def acquire(paper, root, folder, meter, online):
             )
             return "body_unavailable " + str(attempts or "no_verified_copy")[:220]
         text = raw.get("text") or ""
-        route = "verified_public_source"
+        route = (raw.get("acquisition") or {}).get("route") or "verified_public_source"
+        paper.update({k: raw[k] for k in ("available_tables", "parsed_sections", "parser_version", "table_quality") if k in raw})
     else:
         return "no_readable_version_in_selected_scope"
     if len(text.strip()) < 400:
@@ -115,6 +118,7 @@ def read(paper, goal, focus, meter, reg, dest, previous=None):
             "ref",
             "access_level",
             "provider",
+            "acquisition", "parsed_sections", "available_tables", "table_quality",
             "year",
         )
     }

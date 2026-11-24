@@ -123,7 +123,8 @@ def split(rows, params):
     fraction = numeric(params.get("train_fraction", 0.8))
     if not 0.1 <= fraction <= 0.95 or len(rows) > 5000:
         raise ValueError("Invalid split or series size")
-    start = int(len(values) * fraction)
+    from decimal import Decimal
+    start = int(len(values) * Decimal(str(fraction)))
     if start < 3 or start >= len(rows):
         raise ValueError("Insufficient chronological observations")
     return values, start

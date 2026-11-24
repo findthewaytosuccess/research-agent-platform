@@ -86,7 +86,7 @@ class ExportTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             root=Path(tmp);engine=root/"tectonic.exe";engine.write_bytes(b"test-only-not-executable")
             def compile_stub(command,**kwargs):
-                self.assertEqual(command[0],str(engine))
+                self.assertTrue(engine.samefile(command[0]))
                 self.assertIn("--untrusted",command)
                 self.assertNotIn("-Z",command)
                 self.assertEqual(kwargs["timeout"],120)

@@ -89,6 +89,14 @@ class Meter:
             )
 
     def _once(self, role, task, context, maximum):
+        reasoning_room = 0
+        if self.profile == "local":
+            model_id = os.getenv("LOCAL_MODEL_NAME", "").lower()
+            default = "2048" if "deepseek-r1" in model_id or "qwq" in model_id else "0"
+            reasoning_room = int(os.getenv("REPROPROOF_LOCAL_REASONING_TOKENS", default))
+            if not 0 <= reasoning_room <= 8192:
+                raise ValueError("Local reasoning reserve must be between 0 and 8192 tokens")
+            maximum = min(8192, maximum + reasoning_room)
         messages, assembly = self.assembler.assemble(
             task, context, self.window, maximum, compact=role.endswith("/context-retry")
         )
@@ -123,7 +131,7 @@ class Meter:
             max_tokens=cap,
             thinking=False,
             temperature=0.0,
-            timeout_seconds=min(75, int(self.remaining())),
+            timeout_seconds=min(180 if reasoning_room else 75, int(self.remaining())),
         )
         row = dict(
             role=role,
@@ -131,6 +139,7 @@ class Meter:
             status="attempted",
             input_bytes_bound=reserve,
             output_cap=cap,
+            requested_reasoning_reserve=reasoning_room,
         )
         if subtask_owner.get():
             row["subtask"] = subtask_owner.get()
@@ -158,7 +167,7 @@ class Meter:
                 seconds=round(time.monotonic() - start, 3),
                 error=rec.get("error_code"),
             )
-            charged, basis = usage_cost(usage, reserve, value)
+            charged, basis = usage_cost(usage, reserve, value, cap)
             row.update(accounted_tokens=charged, accounting_basis=basis)
             if row["status"] == "admission_denied":
                 row.update(accounted_tokens=0, accounting_basis="not_sent")
@@ -182,6 +191,7 @@ class Meter:
                 for c in self.calls
                 if c.get("accounting_basis") == "estimated_bytes"
             ),
+            unknown_usage_calls=sum(c.get("accounting_basis") == "unknown" for c in self.calls),
             search_requests=self.searches,
             papers_read=self.reads,
             seconds=round(time.monotonic() - self.started, 3),

@@ -695,6 +695,7 @@ def acquire_paper(paper, dest, *, legacy_fetch):
     if not verified_format and locations:
         attempts.append(_attempt(provider, "candidates_found", "Discovery OA links are candidates pending body verification."))
         try_locations(locations)
+    supplemental_content = {}
     doi = _doi(paper.get("doi"))
     if not verified_format and doi:
         try:
@@ -717,12 +718,32 @@ def acquire_paper(paper, dest, *, legacy_fetch):
                         "not_configured": "Optional OA lookup is not configured."}[status]))
                 else:
                     failure(source, PaperError("OA lookup failed", status, item.get("http_status")))
+            supplemental_content = lookup.get("openalex_content", {})
             supplemental = _prepared_locations(lookup["locations"])
             locations = _prepared_locations(locations + supplemental)
             try_locations(supplemental)
         except (ValueError, OSError, ImportError) as exc:
             failure("open_access", exc)
 
+    if not verified_format and public:
+        from .openalex_content import download, formats, parse_tei
+        import os
+        for ext, url in (formats(paper) or supplemental_content).items():
+            if not os.getenv("OPENALEX_API_KEY"):
+                attempts.append(_attempt("openalex_content", "auth_required", "Content available; OPENALEX_API_KEY required."))
+                break
+            try:
+                requests_used += 1
+                raw = download(url)
+                acquired = parse_tei(paper, folder, url, raw) if ext == "grobid-xml" else _store_checked_pdf(paper, folder, url, raw)
+                accept(acquired, ext, "openalex_content")
+                result.update({k: acquired[k] for k in ("parsed_sections","available_tables","parser_version","table_quality") if k in acquired})
+                attempts.append(_attempt("openalex_content", "fulltext_acquired", "OpenAlex body parsed and positively matched."))
+                break
+            except (ValueError, OSError) as exc:
+                failure("openalex_content", exc)
+                if getattr(exc, "status", None) in {"rate_limited", "auth_required", "access_denied"}:
+                    break
     if verified_format:
         status = "fulltext_acquired"
         reason = "已从审核过的公开来源取得并解析正文；校验不代表公式、图表或全文阅读已完成。"

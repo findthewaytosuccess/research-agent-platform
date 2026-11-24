@@ -52,6 +52,10 @@ def connection_settings(provider):
         model = access.model if access else os.getenv('DEEPSEEK_MODEL', 'deepseek-flash')
         return ModelConnection(provider, model, 'https://api.deepseek.com/chat/completions', key)
     if provider == 'local':
+        if os.getenv('REPROPROOF_NO_LOCAL_MODELS') == '1':
+            if access:
+                raise AuthError(503, 'MODEL_DISABLED', '本次工作台已停用 Qwen，可使用离线模式')
+            raise PlanError('本次服务已停用本地模型')
         model = access.model if access else os.getenv('LOCAL_MODEL_NAME', '').strip()
         if not model or not os.getenv('LOCAL_MODEL_NAME', '').strip():
             if access:

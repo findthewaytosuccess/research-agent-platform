@@ -24,7 +24,9 @@
     if (legacyLabel) { legacyLabel.querySelector('strong').textContent = session.user.displayName; legacyLabel.querySelector('small').textContent = '独立工作区 · 数据保存在服务端'; legacyLabel.querySelector('.status-dot').title = '已登录'; }
     const box = document.createElement('div'); box.className = 'account-controls';
     const title = document.createElement('strong'); title.textContent = session.user.displayName;
-    const note = document.createElement('span'); note.textContent = session.user.loginType === 'phone' ? '手机号登录 · 平台 Qwen' : 'API Key 登录 · DeepSeek';
+    const note = document.createElement('span');
+    const model = session.user.model;
+    note.textContent = session.user.loginType === 'phone' ? '手机号登录 · ' + (model.provider === 'offline' ? '离线' : '平台 Qwen') : 'API Key 登录 · DeepSeek';
     box.append(title,note,document.createElement('br'));
     if (session.user.loginType === 'phone' && document.getElementById('account-password-dialog')) {
       const password = document.createElement('button'); password.type='button'; password.textContent='修改密码';
@@ -49,7 +51,17 @@
         catch(error){output.textContent=error.message;}finally{button.disabled=false;}
       };
     }
-    const profile=document.getElementById('profile');if(profile){for(const option of [...profile.options]) option.hidden=option.disabled=option.value!==session.user.model.provider;profile.value=session.user.model.provider;}
+    const profile = document.getElementById('profile');
+    if (profile) {
+      if (model.provider === 'offline') {
+        profile.add(new Option('当前账号仅可离线使用', 'offline'));
+        document.getElementById('start').disabled = true;
+        document.getElementById('follow').disabled = true;
+        document.getElementById('progress').textContent = '当前账号可查看已有研究。使用 DeepSeek Key 登录后可启动模型研究。';
+      }
+      for (const option of profile.options) option.hidden = option.disabled = option.value !== model.provider;
+      profile.value = model.provider;
+    }
     return session.user;
   });
   session.ready.catch(() => {});

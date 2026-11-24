@@ -21,7 +21,7 @@ MAX_ABSTRACT_CHARS = 60000
 OPENALEX_ROOT = "https://api.openalex.org"
 UNPAYWALL_ROOT = "https://api.unpaywall.org"
 _SELECT = ("id,doi,title,publication_year,authorships,primary_location,locations,"
-           "open_access,best_oa_location,cited_by_count,abstract_inverted_index")
+           "open_access,best_oa_location,cited_by_count,abstract_inverted_index,has_content,content_urls")
 
 
 class SourceError(ValueError):
@@ -294,6 +294,7 @@ def search_openalex(query, limit=5):
         result.append(_paper("openalex", _text(item["title"], 2000), authors, year, doi, url,
             _abstract(item.get("abstract_inverted_index")), discovery_url=discovery_url,
             openalex_id=identifier, oa_locations=locations, is_open_access=oa.get("is_oa") is True,
+            has_content=item.get("has_content"), content_urls=item.get("content_urls"),
             oa_status=_text(oa.get("oa_status"), 100) or None,
             license=None, version=None,
             venue=_text(source.get("display_name"), 500) or None, cited_by_count=citations,
@@ -337,27 +338,30 @@ def lookup_open_access(doi):
     if not doi:
         raise SourceError("A valid DOI is required for open-access lookup.", "invalid_request")
     attempts, locations = [], []
+    content = {}
     try:
         data = _request_json("openalex", "/works/doi:" + parse.quote(doi, safe="/"))
         if not any(key in data for key in ("id", "doi", "open_access", "best_oa_location")):
             raise SourceError("OpenAlex response lacks a work record.")
         _verify_doi_identity(data, doi, "openalex")
+        from .openalex_content import formats
+        content = formats(data)
         locations = _openalex_locations(data)
         attempts.append(_attempt("openalex", locations))
     except SourceError as exc:
         attempts.append(_failed_attempt("openalex", exc))
     if _has_reviewed_location(locations):
-        return {"locations": locations, "attempts": attempts}
+        return {"locations": locations, "attempts": attempts, **({"openalex_content": content} if content else {})}
     email = os.environ.get("UNPAYWALL_EMAIL", "").strip()
     if not email:
         attempts.append({"provider": "unpaywall", "status": "not_configured",
                          "message": "Optional Unpaywall DOI lookup requires UNPAYWALL_EMAIL."})
-        return {"locations": locations, "attempts": attempts}
+        return {"locations": locations, "attempts": attempts, **({"openalex_content": content} if content else {})}
     if (len(email) > 254 or any(ord(c) < 33 or ord(c) == 127 for c in email)
             or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email)):
         attempts.append({"provider": "unpaywall", "status": "invalid_configuration",
                          "message": "Unpaywall contact email configuration is invalid."})
-        return {"locations": locations, "attempts": attempts}
+        return {"locations": locations, "attempts": attempts, **({"openalex_content": content} if content else {})}
     try:
         data = _request_json("unpaywall", "/v2/" + parse.quote(doi, safe="/"), {"email": email})
         if not any(key in data for key in ("doi", "is_oa", "best_oa_location", "oa_locations")):
@@ -371,4 +375,4 @@ def lookup_open_access(doi):
         locations = _prioritized_locations([*locations, *supplemental])
     except SourceError as exc:
         attempts.append(_failed_attempt("unpaywall", exc))
-    return {"locations": locations, "attempts": attempts}
+    return {"locations": locations, "attempts": attempts, **({"openalex_content": content} if content else {})}

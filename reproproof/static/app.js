@@ -52,18 +52,20 @@ function safeLink(raw) {
 
 // Source text is untrusted: render a small Markdown subset through DOM nodes.
 function inline(parent, text) {
-  const pattern = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\([^\s)]+\))/g;
+  const pattern = /(\\[\\\[\]*`]|`[^`\n]+`|\*\*[^*\n]+\*\*|\[(?:\\.|[^\]\\\n])+\]\([^\s)]+\))/g;
   let last = 0;
   for (const match of text.matchAll(pattern)) {
     parent.append(document.createTextNode(text.slice(last, match.index)));
     const part = match[0];
-    if (part.startsWith('`')) parent.append(el('code', '', part.slice(1, -1)));
+    if (part.startsWith('\\')) parent.append(document.createTextNode(part.slice(1)));
+    else if (part.startsWith('`')) parent.append(el('code', '', part.slice(1, -1)));
     else if (part.startsWith('**')) parent.append(el('strong', '', part.slice(2, -2)));
     else {
-      const split = part.indexOf('](');
+      const split = part.lastIndexOf('](');
+      const label = part.slice(1,split).replace(/\\([\\\[\]*`])/g, '$1');
       const href = safeLink(part.slice(split + 2, -1));
-      if (href) { const a = el('a', '', part.slice(1, split)); a.href = href; a.target = '_blank'; a.rel = 'noopener noreferrer'; parent.append(a); }
-      else parent.append(document.createTextNode(part.slice(1, split)));
+      if (href) { const a = el('a', '', label); a.href = href; a.target = '_blank'; a.rel = 'noopener noreferrer'; parent.append(a); }
+      else parent.append(document.createTextNode(label));
     }
     last = match.index + part.length;
   }
@@ -261,7 +263,9 @@ function renderMessage(message) {
   const article = el('article', 'message ' + (message.role === 'user' ? 'user' : 'assistant'));
   article.dataset.messageId = message.id || message.job_id || '';
   if (message.role === 'user') { article.append(el('div', 'user-bubble', message.content || '')); return article; }
-  const heading = el('div', 'assistant-heading'); heading.append(el('span', 'assistant-avatar', 'R'), el('span', '', 'ReproProof')); article.append(heading);
+  const heading = el('div', 'assistant-heading');
+  const avatar = el('span', 'assistant-avatar'); avatar.setAttribute('aria-hidden', 'true');
+  heading.append(avatar, el('span', '', 'ReproProof')); article.append(heading);
   const content = el('div', 'assistant-content'); article.append(content);
   if (message.streaming) {
     content.classList.add('live-reply');
@@ -548,7 +552,11 @@ async function watchTurn(chat,id){
 }
 async function showConversationState(){
   const chat=state.chatId;const data=chat?await api('/api/conversations/'+chat+'/state'):{version:0,items:[],tasks:[]};if(chat!==state.chatId)return;
-  $('memory-state').textContent='条件版本 '+data.version+(data.budget?' · 会话已计量 '+data.budget.accounted_tokens+' / '+data.budget.token_limit+' tokens':'');$('memory-tasks').replaceChildren();
+  const budget = data.budget;
+  $('memory-state').textContent = '条件版本 ' + data.version + (budget ? ' · 累计占额 ' + budget.accounted_tokens + ' / ' + budget.token_limit + ' tokens'
+    + (budget.unknown_reserved_tokens ? '（含用量未确认 ' + budget.unknown_reserved_tokens + '）' : '')
+    + (budget.inflight_tokens ? ' · 在途预留 ' + budget.inflight_tokens : '') : '');
+  $('memory-tasks').replaceChildren();
   if(data.events?.length){
     const details=el('details'),heading=el('summary','','运行轨迹与用量');details.append(heading);
     for(const event of data.events){
@@ -617,6 +625,10 @@ function selectManuscript(item) {
 }
 async function loadCatalog() {
   state.catalog = await api('/api/catalog'); fillFiles('sources', state.catalog.sources || []); fillFiles('cases', state.catalog.cases || []);
+  if (state.catalog.local_models_disabled) {
+    $('embedding').value = 'lexical';
+    $('embedding').querySelector('option[value="fastembed"]').disabled = true;
+  }
   $('model-status').textContent = state.catalog.session_model ? '当前模型：' + state.catalog.session_model.id : '模型状态暂不可用';
   $('jev-status').textContent = state.catalog.jev_available ? 'Jev 服务端密钥已配置。' : 'Jev 尚未配置单独的 TypeSafe 密钥。';
   const resources = state.catalog.resource_search || {};

@@ -17,7 +17,7 @@ SCHEMA_VERSION = 1
 MAX_CONTENT_BYTES = 1024 * 1024
 MAX_METADATA_BYTES = 1024 * 1024
 METADATA_FIELDS = frozenset({"job_id", "result", "artifacts", "report_url", "status"})
-STATUSES = frozenset({"pending", "running", "completed", "failed"})
+STATUSES = frozenset({"pending", "running", "completed", "failed", "cancelled"})
 _SECRET_FIELDS = frozenset({"api_key", "apikey", "authorization", "password", "access_token",
                             "refresh_token", "client_secret", "credentials", "secret", "secrets",
                             "headers", "env", "environment"})

@@ -129,7 +129,7 @@ class Sessions:
                     createdAt=(row['user_created'] or row['principal_created']).replace(tzinfo=timezone.utc),
                     loginType=access.login_type, displayName=row['phone'] or 'DeepSeek 用户',
                     role='admin' if access.admin else 'user',
-                    model=dict(provider=access.provider, id=access.model))
+                    model=access.workbench_model)
 
     def model_credential(self, access):
         # Recheck revocation before every call, including queued background jobs.

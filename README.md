@@ -88,6 +88,8 @@ python scripts/benchmark_transfer.py
 python start.py serve
 ```
 
+配置账号数据库后，Windows 上可运行 `.\scripts\start_authenticated.ps1 -NoLocalModels`。用 DeepSeek API Key 登录即可通过该账号的凭据调用 DeepSeek。手机号账号在此模式使用离线工作台。文献检索使用 BM25，数值实验使用 CPU。命令行研究可读取 `DEEPSEEK_API_KEY` 或 `DEEPSEEK_APIKEY`。详细步骤见[客户端与权限说明](docs/WINDOWS_CLIENT_AND_AUTH.md)。
+
 打开 <http://127.0.0.1:8765>。点击输入框的附件按钮，上传资料。在“配对比较的参数与判定条件”里选择填写本轮 CSV 比较条件，提供列名、方法名、指标方向、重复次数与阈值。平均口径和最佳口径都显示在结果中。离线精读显示可定位摘录，本地模型可以进一步提炼文献观点。私有文件采用本地处理；公有来源的扩展检索通过资料范围选项控制。
 
 ## 完整依赖与复跑

@@ -705,6 +705,10 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
         for title, key in (("文献报告的发现与方法", "claims"), ("跨文献比较与分歧", "comparisons")):
             lines += ["", "## " + title, ""]
             for claim in synthesis.get(key, []):
+                if claim.get("methods"):
+                    from .method_comparison import format_methods
+                    lines.extend([format_methods(claim), ""])
+                    continue
                 lines += ["- " + claim["statement"]]
                 for ev in claim["evidence"]:
                     h = hit_map[ev["chunk_id"]]

@@ -30,6 +30,7 @@ ARTIFACT_NAMES = {
     "verification.json", "receipt.json", "report.md", "snapshot.json",
     "manifest.json", "INCOMPLETE.txt", "discovered-papers.md", "decisions.json",
     "intent.json", "documents.json", "papers.json", "index.json", "retrieval.json", "synthesis.json",
+    "research_report.md", "method-comparison.json", "evidence.md", "comparison.csv", "claim_support.json",
     "result.json", "graph-trace.json", "progress.json", "protocol-proposal.json", "graph.mmd", "synthesis-attempts.json",
     "source.txt", "metadata.json", "mcp-results.json", "mcp-summary.json", "conversation-context.json",
     "plan.html", "report.html", "plan.md", "plan-sources.json", "reproduction-plan.json", "reproduction-sources.json",
@@ -165,6 +166,10 @@ def chat_answer(result, study, report_text):
             if synthesis.get(key):
                 lines += ["### " + heading, ""]
                 for item in synthesis[key]:
+                    if item.get("methods"):
+                        from .method_comparison import format_methods
+                        lines.extend([format_methods(item), ""])
+                        continue
                     references = []
                     for ev in item["evidence"]:
                         hit = hits.get(ev["chunk_id"], {})
@@ -174,6 +179,12 @@ def chat_answer(result, study, report_text):
                                 references.append(link)
                     lines += ["- " + item["statement"] + (" " + "、".join(references) if references else "")]
                 lines += [""]
+        if synthesis.get("method_review") and (study / "documents.json").is_file():
+            from .analyst.literature_view import reference
+            covered = {m["document_id"] for c in synthesis["comparisons"] for m in c.get("methods", [])}
+            others = [p for p in json.loads((study/"documents.json").read_bytes()) if p["id"] not in covered]
+            if others:
+                lines.extend(["### 其他已取阅文献", "", *["- " + reference(p) for p in others], ""])
         if synthesis.get("hypotheses"):
             lines += ["### 待检假设与下一步", ""]
             for h in synthesis["hypotheses"]:

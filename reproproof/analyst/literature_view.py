@@ -135,6 +135,21 @@ def is_collection(request):
 
 def chat_answer(state):
     answer = state.get("findings", {}).get("answer") or "本次资料仍不足。"
+    method_review = state.get("method_review") or {}
+    if method_review.get("comparison") and not state.get("pilot"):
+        from ..method_comparison import format_methods
+        comparison = method_review["comparison"]
+        lines = [format_methods(comparison)]
+        included = {row["document_id"] for row in comparison["methods"]}
+        others = [reference(p) for pid, p in state.get("papers", {}).items() if pid not in included]
+        if others:
+            lines.extend(["### 其他已取阅文献", "\n".join("- " + r for r in others)])
+        if method_review.get("gap"):
+            lines.append("还需核对：" + literal(method_review["gap"]))
+        if state.get("status") != "completed":
+            gaps = [g["text"] for g in state.get("findings", {}).get("gaps", []) if g.get("text")]
+            lines.append("尚未完成的核验：" + literal(" ".join(gaps) or "完整研究目标仍待复核。"))
+        return "\n\n".join(lines)
     if state.get("papers") and is_collection(state.get("request", {})) and not state.get("pilot"):
         return collection_answer(answer, state["papers"])
     return answer

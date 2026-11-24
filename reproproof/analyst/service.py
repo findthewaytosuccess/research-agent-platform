@@ -213,7 +213,13 @@ def _render(state):
 
     from .literature_view import collection_answer, is_collection
     answer = state["findings"].get("answer", "资料不足。")
-    if state.get("papers") and is_collection(state["request"]) and not state.get("pilot"):
+    method_review = state.get("method_review") or {}
+    if method_review.get("comparison") and not state.get("pilot"):
+        from ..method_comparison import format_methods
+        rendered_answer = format_methods(method_review["comparison"])
+        if method_review.get("gap"):
+            rendered_answer += "\n\n还需核对：" + prose(method_review["gap"])
+    elif state.get("papers") and is_collection(state["request"]) and not state.get("pilot"):
         rendered_answer = collection_answer(answer, state["papers"], prose=prose,
                                            escape_html=lambda text: escape(text, quote=False))
     else:
@@ -238,6 +244,8 @@ def _render(state):
         return "[出处](evidence.md#e-" + fact["evidence_id"] + ")" if fact else ""
 
     lines.extend(["[逐论文的机制、划分、评价定义、基线、预算和结果](comparison.csv)", ""])
+    if state.get("method_review"):
+        lines.extend(["[逐篇方法、原文位置与核读记录](method-comparison.json)", ""])
     if state.get("has_claim_audit"):
         lines.extend(["[逐条主张、原文及适用条件核验](claim_support.json)", ""])
     for rel in state["comparison"]:
@@ -796,6 +804,8 @@ def _execute(req, root, sid, previous=None, instruction="", selected=None, progr
 
 def _publish(s, folder, dest, reg, pool):
     revision = s["revision"]
+    if s.get("method_review"):
+        save(dest / "method-comparison.json", s["method_review"])
     save(dest / "corpus.json", pool)
     save(dest / "request.json", s["request"])
     for name, obj in (
@@ -839,6 +849,7 @@ def _publish(s, folder, dest, reg, pool):
     for file, upstream in (
         ("request.json", []),
         ("papers.json", inputs),
+        *([("method-comparison.json", ["papers.json"])] if s.get("method_review") else []),
         ("comparison.json", ["papers.json"]),
         ("comparison.csv", ["comparison.json"]),
         ("relations.csv", ["comparison.json"]),
@@ -855,6 +866,8 @@ def _publish(s, folder, dest, reg, pool):
         imported = s.get("study", {}).get("artifacts", {}).get(file)
         if imported:
             deps.append(imported["parent_ref"])
+        if file in {"findings.json","research_report.md"} and "method-comparison.json" in artifacts:
+            deps.append(artifacts["method-comparison.json"])
         if file == "hypotheses.json":
             deps.extend(item["metrics_ref"] for item in s.get("study_feedback", []))
         if file == "experiment_protocol.json" and s.get("selected_protocol_ref"):
@@ -965,6 +978,8 @@ def export_research(root, sid, revision=None):
             archive.write(folder / name, name)
         if (folder / "session.json").exists():
             archive.write(folder / "session.json", "session.json")
+        if (folder / "method-comparison.json").is_file():
+            archive.write(folder / "method-comparison.json", "method-comparison.json")
         if (folder / "relations.csv").exists():
             archive.write(folder / "relations.csv", "relations.csv")
         if state.get("harness"):

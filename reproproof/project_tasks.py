@@ -248,11 +248,15 @@ def review_outcome(synthesis, hits, requires_comparison):
     if not (synthesis.get("claims") or synthesis.get("comparisons")):
         return "needs_evidence"
     status = "partial" if synthesis.get("mode") == "partial_model_synthesis" else "completed"
-    if requires_comparison:
-        cited_docs={h["chunk_id"]:h["document_id"] for h in hits}
-        for comparison in synthesis.get("comparisons",[]):
-            documents={cited_docs.get(ev.get("chunk_id")) for ev in comparison.get("evidence",[])}
-            if len(documents - {None})>=2:
-                return status
-        return "needs_evidence"
+    comparisons = synthesis.get("comparisons", [])
+    if requires_comparison or any(c.get("methods") for c in comparisons):
+        cited_docs = {h["chunk_id"]:h["document_id"] for h in hits}
+        excerpt_pair = False
+        for comparison in comparisons:
+            documents = {cited_docs.get(ev.get("chunk_id")) for ev in comparison.get("evidence", [])}
+            if len(documents - {None}) >= 2:
+                if comparison.get("grounding", {}).get("status") != "method_excerpts_only":
+                    return status
+                excerpt_pair = True
+        return "partial" if excerpt_pair else "needs_evidence"
     return status

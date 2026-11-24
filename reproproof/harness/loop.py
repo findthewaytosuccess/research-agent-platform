@@ -382,7 +382,13 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                         if is_collection(req) and not s.get("pilot") else ""
                     )
                     from .claims import assess_claims, needs_scope_check
+                    from ..method_comparison import wants_methods, review_registered_methods
                     scoped = needs_scope_check((instruction or goal) + " " + conclusion, quotes)
+                    method_review = None
+                    if not scoped and not meta and not s.get("pilot") and wants_methods(instruction or goal) and s["papers"]:
+                        method_review = review_registered_methods(s, reg, instruction or goal, meter)
+                    elif scoped:
+                        s.pop("method_review", None)
                     if scoped:
                         presentation += (" Also return claims:[{text,conditions,evidence_refs,support_status}]. "
                                          "Each text must answer the question at a defensible scope. Check the complete statement "
@@ -395,6 +401,9 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                             goal=instruction or goal,
                             active_requirements=[v["body"] for v in snapshot.get("items",[]) if v["kind"] in ("constraint","decision")],
                             draft=conclusion,
+                            method_review=({"status":method_review["status"], "issues":method_review["issues"],
+                                            "comparison":method_review.get("comparison", {}).get("statement")}
+                                           if method_review else None),
                             study=study.context(s),
                             quotes=quotes,
                             observations=observations[-8:],
@@ -405,6 +414,14 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                     )
                     done = audit.get("complete") is True
                     conclusion = str(audit.get("answer") or conclusion)[:3000]
+                    if method_review:
+                        pair = method_review.get("comparison")
+                        conclusion = pair["statement"] if pair else "已取阅的原文还不足以核实跨论文方法比较。"
+                        if method_review.get("gap"):
+                            conclusion += "\n\n还需核对：" + method_review["gap"]
+                        if method_review["status"] != "supported":
+                            done = False
+                            audit["gap"] = " ".join(method_review["issues"]) or "需要可定位的跨论文方法证据"
                     if scoped:
                         checks = assess_claims(audit.get("claims"), quotes)
                         save(dest / "claim_support.json", dict(revision=s["revision"], claims=checks))

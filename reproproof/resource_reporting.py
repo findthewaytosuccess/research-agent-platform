@@ -98,16 +98,23 @@ def offline_search_answer(topic, documents, hits, comparisons, providers):
             notice,
         ]))
     lines = [f"检索主题：**{label}**。本轮列出 {len(documents)} 篇文献。"]
+    method_quotes = {s["document_id"]: ev["quote"] for c in comparisons
+                     for s, ev in zip(c.get("methods", []), c["evidence"])}
     wanted = _terms(topic)
     for number, doc in enumerate(documents, 1):
         lines.extend(["", f"### {number}. {reference(doc)}"])
-        excerpt = _source_excerpt(doc, hits, wanted)
+        excerpt = ("方法原文：" + re.sub(r"\[P\d+:L\d+\]\s*", "", method_quotes[doc["id"]])
+                   if doc["id"] in method_quotes else _source_excerpt(doc, hits, wanted))
         if excerpt:
             lines.extend(["", literal(excerpt)])
 
     if comparisons:
-        lines.extend(["", "### 证据比较", ""])
-        lines.extend(c["statement"] for c in comparisons)
+        excerpts_only = all(c.get("grounding", {}).get("status") == "method_excerpts_only" for c in comparisons)
+        if excerpts_only:
+            lines.extend(["", f"已定位 {len(method_quotes)} 篇论文的方法原句。跨论文的解释仍待核对，可用 DeepSeek Key 登录后继续比较。"])
+        else:
+            lines.extend(["", "### 证据比较", ""])
+            lines.extend(c["statement"] for c in comparisons)
     elif not hits:
         lines.extend(["", "目前没有可用于方法比较的检索片段。需要补入含研究方法和结果的摘要或全文。"])
     else:

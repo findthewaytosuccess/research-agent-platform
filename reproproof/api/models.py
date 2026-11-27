@@ -75,7 +75,14 @@ class JobRequest(Payload):
         return value
 
 
+class MemoryVersion(Payload):
+    project: Identifier
+    private: bool
+    revision: int = Field(ge=0)
+
+
 class TurnRequest(JobRequest):
+    memory_at: MemoryVersion | None = None
     question_limit: ClassVar[int] = 16000
     question: str = Field(description="会话消息，去除首尾空白后最多 16,000 字符。")
     chat_id: Identifier

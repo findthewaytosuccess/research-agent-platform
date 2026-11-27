@@ -423,6 +423,11 @@ def _execute(req, root, sid, previous=None, instruction="", selected=None, progr
         followup=instruction,
         selected=selected,
     )
+    snapshot = req.get("conversation_state") or {}
+    if snapshot.get("project_memory"):
+        context["project_defaults"] = [v["body"] for v in snapshot["items"] if v["kind"] == "project_rule"]
+        context["historical_project_leads"] = snapshot["project_memory"]["recalled"]
+        context["current_chat_conditions"] = [v["body"] for v in snapshot["items"] if v["kind"] in {"decision","constraint"}]
     if req["scope"]["domains"]:
         context["domains"] = req["scope"]["domains"]
 

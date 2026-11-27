@@ -182,7 +182,9 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
     instruction=req["constraints"].get("followup","")
     # The active scope is carried separately. Completed operations are history.
     prompt_goal=str(instruction or goal)
-    if snapshot:prompt_goal+="\n本轮绑定的有效要求："+json.dumps(snapshot["items"],ensure_ascii=False)
+    if snapshot:
+        prompt_goal += "\n本轮条件（project_rule 是项目默认值，本对话的明确条件优先）：" + json.dumps(snapshot["items"],ensure_ascii=False)
+
     from ..conversation_commands import requested_reads
     simple_reads=requested_reads(instruction or goal,meta["columns"]) if meta and not opts else []
     prior_records = (previous or {}).get("harness", {}).get("actions", [])
@@ -201,7 +203,14 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                         and not re.search(r"撤回|撤销|重置|恢复默认", instruction)):
                     compiled["fields"][field] = {**old, "inherited_from": previous["revision"]}
             break
-    prior_current = old_state.get("state_version") == snapshot.get("state_version")
+    prior_current = (
+        old_state.get("state_version") is not None
+        and old_state["state_version"] == snapshot.get("state_version")
+        and old_state.get("chat_id") == snapshot.get("chat_id")
+        and (previous or {}).get("request", {}).get("harness", {}).get("dataset") == dataset
+        and all((old_state.get("project_memory") or {}).get(k) == (snapshot.get("project_memory") or {}).get(k)
+                for k in ("project","private"))
+    )
     history_requested = bool(re.search(r"旧版|上一版|上次|previous revision|earlier run", instruction, re.I))
     visible_prior = prior_records if prior_current or history_requested else []
     if previous:
@@ -310,6 +319,9 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                 observation_index=[{"step":r["step"],"tool":r["tool"],"ref":r["ref"]} for r in records if r.get("ref")],
                 remaining_calls=meter.limit["model_calls"] - len(meter.calls),
             )
+            leads = (snapshot.get("project_memory") or {}).get("recalled")
+            if leads:
+                context["historical_project_leads_to_recheck"] = leads
             if s.get("study"):
                 context["literature_study"] = study.context(s)
             bound_args=None

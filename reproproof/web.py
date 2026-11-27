@@ -410,6 +410,11 @@ class Workbench:
                 result['manuscript_run']=Path(manuscript['run_dir']).relative_to(self.out).as_posix()
             if arguments.get("assistant_message_id"):
                 history_result = {k: result[k] for k in ("status", "scientific_status", "provider", "study_dir", "report", "stop_reason",'private_input','manuscript_run','project_tasks','project_id') if k in result}
+                research_state = arguments.get("research_state") or {}
+                if "project_memory" in research_state:
+                    from .project_memory import dependencies
+                    history_result["state_version"] = research_state["state_version"]
+                    history_result["project_memory_reads"] = dependencies(research_state["project_memory"])
                 formatted=result.get('formatting') or (result.get('writing') or {}).get('formatting') or (result if arguments.get('formatting_job') else None)
                 if formatted:
                     history_result['formatting']={'study_dir':formatted.get('study_dir',str(study)),'status':formatted.get('status'),

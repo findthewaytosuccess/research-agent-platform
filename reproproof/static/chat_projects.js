@@ -8,6 +8,7 @@ const chatProjects = (() => {
   const newDraftKey = () => project ? 'new-project-'+project : 'new';
   function address(key, value, replace=false) {
     const url = new URL(location.href);
+    if (key!=='chat' || value!==url.searchParams.get('chat')) url.hash='';
     for(const name of ['project','chat','trash','draft_project']) url.searchParams.delete(name);
     if(key && value) url.searchParams.set(key,value);
     if(url.href!==location.href) history[replace?'replaceState':'pushState'](null,'',url);

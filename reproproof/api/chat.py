@@ -66,6 +66,17 @@ def state(server: Workspace, chat_id: str):
     return server.conversation.state(chat_id)
 
 
+@router.get("/api/conversations/{chat_id}/project-memory")
+def project_memory(server: Workspace, chat_id: str, q: str = "", ref: str | None = None):
+    from ..project_memory import view
+    require_chat(server, chat_id)
+    if len(q) > 500 or (ref is not None and not re.fullmatch(r"[a-f0-9]{32}",ref)):
+        raise ValueError("项目记忆查询格式无效。")
+    with server.conversation.mem.db() as db:
+        db.execute("BEGIN")
+        return view(db, chat_id, query=q, read=ref)
+
+
 @router.get("/api/conversations/{chat_id}/trace")
 def trace(server: Workspace, chat_id: str, run: str | None = None):
     require_chat(server, chat_id)

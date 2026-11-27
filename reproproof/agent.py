@@ -237,7 +237,7 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
     def task_question(state):
         derived=state.get("resolved_question")
         if not research_state:return derived or question
-        return question+("\n指代说明："+derived if derived and derived!=question else "")+"\n本轮有效条件："+json.dumps(research_state["items"],ensure_ascii=False)
+        return question+("\n指代说明："+derived if derived and derived!=question else "")+"\n本轮有效条件（项目约定作默认值）："+json.dumps(research_state["items"],ensure_ascii=False)
 
     def resolve_context(state):
         if provider == "offline":

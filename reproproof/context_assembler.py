@@ -92,6 +92,16 @@ class ContextAssembler:
                 ]
             messages = envelope()
         if isinstance(data, dict) and (compact or before + output > window):
+            project = data.get("project_memory")
+            if project:
+                project = dict(project)
+                data["project_memory"] = project
+                for field in ("index", "recalled"):
+                    entries = list(project.get(field, []))
+                    project[field] = entries
+                    while entries and estimated_input(messages) + output > window:
+                        omitted.append(dict(section="project_memory."+field, source=entries.pop()["id"]))
+                        messages = envelope()
             for field in (
                 "prior_observations",
                 "observations",

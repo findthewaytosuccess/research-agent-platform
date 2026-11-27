@@ -27,7 +27,7 @@ def eligible(text):
     )
 
 
-def freeze(source, out):
+def freeze(source, out, closed_after=None):
     if out.resolve().is_relative_to(source.resolve()):
         raise ValueError("Freeze into an independent output tree")
     import pyarrow.parquet as pq
@@ -41,6 +41,12 @@ def freeze(source, out):
     used["memory"].update(history["memory"])
     used["litqa"].update(history["literature"])
     used["scifact"].update(history["ranking"])
+    if closed_after:
+        for family, cohort in read(closed_after / "sampling-freeze.json")[
+            "cohorts"
+        ].items():
+            for ids in cohort.values():
+                used[family].update(ids)
     all_ir = used["scifact"] | used["claim"]
     cohorts = {}
 
@@ -57,6 +63,10 @@ def freeze(source, out):
     # Different QASPER papers, not merely different questions from development articles.
     raw = read(ds / "qasper-test-v0.3.json")
     seen = {r["paper_id"] for r in read(ds / "qasper-inputs.json")}
+    if closed_after:
+        seen.update(
+            r["paper_id"] for r in read(closed_after / "datasets/qasper-inputs.json")
+        )
     allq = {}
     for pid, p in raw.items():
         if pid in seen:
@@ -133,7 +143,7 @@ def freeze(source, out):
             )
             seen.add(pid)
             take += 1
-            if take == 4:
+            if take == (2 if closed_after else 4):
                 break
     put("qasper", rows, keys)
     pub = read(ds / "pubmedqa-original.json")
@@ -149,7 +159,7 @@ def freeze(source, out):
                 and eligible(pub[i]["QUESTION"] + " " + " ".join(pub[i]["CONTEXTS"]))
             ],
             "pubmedqa-" + label,
-        )[:6]:
+        )[: 3 if closed_after else 6]:
             q = pub[k]
             text = "\n\n".join(q["CONTEXTS"])
             rows.append(
@@ -232,9 +242,24 @@ def freeze(source, out):
             )
             keys[k] = dict(label=label)
             n += 1
-            if n == 3:
+            if n == (2 if closed_after else 3):
                 break
     put("claim", rows, keys)
+    if closed_after:
+        write(
+            out / "sampling-freeze.json",
+            dict(
+                seed=SEED,
+                cohorts=cohorts,
+                paired=0,
+                new=sum(len(v["new"]) for v in cohorts.values()),
+                input_hashes={
+                    p.name: digest(p) for p in (out / "datasets").glob("*-inputs.json")
+                },
+            ),
+        )
+        print({k: len(v["new"]) for k, v in cohorts.items()})
+        return
     all_ir |= set(keys)
     qrels = {}
     with (old / "datasets/test.tsv").open(encoding="utf-8-sig") as stream:
@@ -351,9 +376,103 @@ def freeze(source, out):
     print({k: len(v["new"]) for k, v in cohorts.items()})
 
 
+def fresh_memory(source, out, previous):
+    if out.resolve().is_relative_to(source.resolve()):
+        raise ValueError("Use independent output")
+    stage(source, out, {k: [] for k in FAMILIES})
+    prior = read(previous / "sampling-freeze.json")["cohorts"]["memory"]
+    seen = set().union(*(set(v) for v in prior.values()))
+    for v in read(source / "sampling-freeze.json")["cohorts"]["memory"].values():
+        seen.update(v)
+    original = read(
+        source.parent
+        / "benchmark-evaluation-20261127/datasets/longmemeval_s_cleaned.json"
+    )
+    data = {r["question_id"]: r for r in original if r["question_id"] not in seen}
+    ids = []
+    for kind in sorted({r["question_type"] for r in original}):
+        ids += order(
+            [
+                k
+                for k, q in data.items()
+                if not k.endswith("_abs") and q["question_type"] == kind
+            ],
+            "independent-final-memory-" + kind,
+        )[:2]
+    ids += order(
+        [k for k in data if k.endswith("_abs")], "independent-final-memory-abs"
+    )[:2]
+    rows = []
+    keys = {}
+    for k in ids:
+        q = data[k]
+        rows.append(
+            dict(
+                id=k,
+                question=q["question"],
+                question_date=q["question_date"],
+                sessions=[
+                    dict(
+                        id=s,
+                        date=d,
+                        turns=[
+                            dict(role=t["role"], content=t["content"]) for t in turns
+                        ],
+                    )
+                    for s, d, turns in zip(
+                        q["haystack_session_ids"],
+                        q["haystack_dates"],
+                        q["haystack_sessions"],
+                    )
+                ],
+            )
+        )
+        keys[k] = dict(
+            question=q["question"],
+            answer=q["answer"],
+            question_type=q["question_type"],
+            answer_session_ids=q["answer_session_ids"],
+            abstention=k.endswith("_abs"),
+        )
+    write(out / "datasets/longmem-inputs.json", rows)
+    write(out / "datasets/longmem-judge.json", keys)
+    write(
+        out / "sampling-freeze.json",
+        dict(
+            seed=SEED,
+            cohorts={"memory": dict(paired=[], new=ids, excluded=sorted(seen))},
+            input_hashes={
+                "longmem-inputs.json": digest(out / "datasets/longmem-inputs.json")
+            },
+            paired=0,
+            new=len(ids),
+        ),
+    )
+    print("Disjoint fresh memory cases:", len(ids))
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--source", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument(
+        "--fresh-memory-after",
+        type=Path,
+        help="Exclude the first confirmation cohort and freeze an additional memory-only cohort",
+    )
+    p.add_argument(
+        "--closed-after",
+        type=Path,
+        help="Fresh provided-source QASPER, PubMedQA and claim cases after this earlier cohort",
+    )
     a = p.parse_args()
-    freeze(a.source.resolve(), a.out.resolve())
+    if a.fresh_memory_after:
+        fresh_memory(
+            a.source.resolve(), a.out.resolve(), a.fresh_memory_after.resolve()
+        )
+    else:
+        freeze(
+            a.source.resolve(),
+            a.out.resolve(),
+            a.closed_after.resolve() if a.closed_after else None,
+        )

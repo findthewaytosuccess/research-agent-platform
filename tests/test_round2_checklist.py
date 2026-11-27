@@ -68,6 +68,120 @@ def reviewer(
 
 
 class RoundTwoContracts(unittest.TestCase):
+    def test_r206_unacknowledged_external_effect_not_submitted_twice(self):
+        import json, uuid
+        from reproproof.harness.catalog import Catalog
+        from reproproof.harness.recovery import resume
+
+        class PowerLoss(BaseException):
+            pass
+
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            csv = root / "measurements.csv"
+            csv.write_text("x,y\n1,3\n2,7\n")
+            dataset = Catalog(root).dataset(csv, public=True)
+            sid, rid = uuid.uuid4().hex, uuid.uuid4().hex
+            spec = {
+                "kind": "project",
+                "description": "External counted job",
+                "input_schema": {"type": "object", "properties": {}},
+            }
+            req = dict(
+                question="Execute the selected numerical job.",
+                mode="harness",
+                model_profile="deepseek",
+                corpus_mode="provided",
+                conversation_state=dict(items=[], state_version=1, request_id=rid),
+                harness={"tools": ["project.test"], "dataset": dataset},
+            )
+            m = Meter("deepseek", {})
+            m.call = lambda *args: dict(
+                kind="tool_call", tool_id="project.test", arguments={}
+            )
+            with (
+                patch.object(Catalog, "entries", return_value={"project.test": spec}),
+                patch(
+                    "reproproof.orchestration.tasks.delegate", side_effect=PowerLoss()
+                ) as side_effect,
+            ):
+                with self.assertRaises(PowerLoss):
+                    start_research(req, root, meter=m, session_id=sid)
+                cp = next(
+                    (root / "deep-research" / sid).glob("*/harness-checkpoint.json")
+                )
+                self.assertEqual(
+                    json.loads(cp.read_bytes())["pending_effect"]["tool"],
+                    "project.test",
+                )
+                recovered = resume(root, sid, cp.parent.name, rid, m, None)
+                self.assertEqual(side_effect.call_count, 1)
+                self.assertEqual(recovered["failure"]["code"], "effect_outcome_unknown")
+
+    def test_r204_unmeasured_finite_scope_and_r212_distinct_numeric_operands(self):
+        q = "Claim: The gauge predicted future wind.\n(A) SUPPORT\n(B) CONTRADICT\n(C) NOINFO"
+        quote = "Wind was never measured in these trials."
+        output = paper_qa.resolve(
+            research_question.task(q),
+            [document(quote)],
+            finite=True,
+            call=reviewer(
+                "uncertain", stance="abstained", kind="explicit_absence", quote=quote
+            ),
+        )
+        self.assertEqual((output["stance"], output["choice"]), ("answered", "C"))
+        item = dict(value=21, quote="Pat is 21 years old", message_id="m")
+        r = dict(
+            stance="answered",
+            answer="0",
+            left="person one",
+            right="person two",
+            fields=[{**item, "name": "person one"}, {**item, "name": "person two"}],
+        )
+        _, proof = history_facts.bind(
+            "Age difference?",
+            "difference",
+            {},
+            r,
+            [
+                dict(
+                    message_id="m",
+                    text=item["quote"],
+                    start=0,
+                    time="2023-05-01",
+                    role="user",
+                )
+            ],
+            {},
+            "chat",
+        )
+        self.assertNotEqual(proof["stance"], "answered")
+
+    def test_r210_r220_candidate_scope_and_replay(self):
+        from reproproof.analyst import retrieval
+
+        docs = [
+            dict(
+                id=str(i),
+                title=f"method {i}",
+                text="strain gauge calibration " * 5 + str(i),
+            )
+            for i in range(110)
+        ]
+        index = retrieval.BM25(docs)
+        base, _ = retrieval.candidate_pool(index, "method 24", [], depth=100)
+        entity, _ = retrieval.candidate_pool(
+            index, "method 24", [], depth=110, channel="entity"
+        )
+        latent, _ = retrieval.candidate_pool(
+            index, "method 24", [], depth=110, channel="latent"
+        )
+        self.assertEqual(entity[:50], base[:50])
+        self.assertEqual(latent[:50], base[:50])
+        self.assertEqual(len(set(latent)), 110)
+        with self.assertRaises(ValueError):
+            retrieval.candidate_pool(index, "question", [], channel="outside")
+
     def test_r201_action_and_source_namespaces(self):
         entries = {
             k: dict(input_schema=v[1])

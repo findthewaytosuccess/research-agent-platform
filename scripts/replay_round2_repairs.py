@@ -126,6 +126,12 @@ def live(args):
 
     run.Budget = Ledger
     run.GROUP = Phase(run.GROUP)
+    if args.operation == "http":
+        from round2_http_acceptance import exercise
+
+        run.install_metering()
+        exercise(run, root, product)
+        return
     if args.operation in {"evidence-controls", "rank-controls"}:
         from round2_evidence_controls import evidence_controls, rank_controls
 
@@ -188,6 +194,31 @@ def live(args):
                 return live_query(owner, family, task, data, maximum)
 
             run.query_json = cached
+            native_load = run.load
+
+            def scoring_input(path):
+                path = Path(path)
+                if path.name == "message-source-map.json":
+                    if not path.is_file():
+                        key = path.parent.name.removeprefix("workspace-")
+                        record = native_load(root / "memory" / (key + ".json"))
+                        if record.get("error"):
+                            return {}
+                    mapping = native_load(path)
+                    aliases_file = root / "memory-import-aliases.json"
+                    if aliases_file.is_file():
+                        key = path.parent.name.removeprefix("workspace-")
+                        aliases = read(aliases_file).get(key, {})
+                        return {
+                            mid: {
+                                **v,
+                                "session": aliases.get(v["session"], v["session"]),
+                            }
+                            for mid, v in mapping.items()
+                        }
+                return native_load(path)
+
+            run.load = scoring_input
             score.memory()
         else:
             score.categorical(args.family)
@@ -242,6 +273,29 @@ def live(args):
 
         model.Meter = ControlledMeter
     if args.family == "memory":
+        # The supplied distributions can repeat a complete session in the same haystack.
+        # Give every occurrence a collision-free import key and retain the public ID for scoring.
+        input_path = root / "datasets/longmem-inputs.json"
+        records = read(input_path)
+        aliases = {}
+        for item in records:
+            seen = set()
+            used = {s["id"] for s in item["sessions"]}
+            for pos, s in enumerate(item["sessions"]):
+                original = s["id"]
+                if original in seen:
+                    renamed = original + "~occurrence-" + str(pos + 1)
+                    while renamed in used:
+                        renamed += "~"
+                    aliases.setdefault(item["id"], {})[renamed] = original
+                    s["id"] = renamed
+                    used.add(renamed)
+                seen.add(original)
+        write(root / "memory-import-aliases.json", aliases)
+        native_load = run.load
+        run.load = (
+            lambda path: records if Path(path) == input_path else native_load(path)
+        )
         run.memory(args.workers)
     elif args.family == "scifact":
         run.scifact(args.workers)
@@ -260,7 +314,14 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument(
         "operation",
-        choices=("prepare", "run", "score", "evidence-controls", "rank-controls"),
+        choices=(
+            "prepare",
+            "run",
+            "score",
+            "evidence-controls",
+            "rank-controls",
+            "http",
+        ),
     )
     p.add_argument("--source", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)

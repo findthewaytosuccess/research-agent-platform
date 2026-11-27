@@ -514,13 +514,21 @@ def resolve(spec, papers, *, finite, call, register=None, capacity=18000):
     checks["source_located"] = bool(citations)
     neutral = spec["relations"] and relation == "uncertain"
     gap_answer = (stance == "unanswerable" and not spec["choices"]) or neutral
+    unmeasured = verdict.get("evidence_kind") == "explicit_absence" and any(
+        re.search(
+            r"\b(?:no|without)\b[^.;]{0,80}\b(?:observations?|measurements?|data|evidence|information)\b|\b(?:not|never)\s+(?:measured|studied|evaluated|assessed|examined|reported)\b|未(?:测量|报告|研究)|没有.{0,8}数据",
+            docs[c["paper_id"]]["text"][c["context_start"] : c["context_end"]],
+            re.I,
+        )
+        for c in citations
+    )
     scope_gap = bool(
         gap_answer
         and finite
         and complete
         and reviewed
         and gap
-        and verdict.get("evidence_kind") in {"gap", "mixed", "direct"}
+        and (verdict.get("evidence_kind") in {"gap", "mixed", "direct"} or unmeasured)
     )
     if (
         neutral

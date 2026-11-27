@@ -111,6 +111,156 @@ def event_day(stated, quote, recorded):
     return None
 
 
+def age_at_birth(memory, chat, pack, before, asof):
+    """Resolve two distinct, contemporaneously reported ages; never substitute a guessed birth year."""
+    match = re.search(
+        r"how old was I when ([A-Z][\w'-]*(?: [A-Z][\w'-]*)?) was born",
+        topic(pack["current"]),
+        re.I,
+    )
+    if not match:
+        return None
+    person = re.escape(match[1])
+    patterns = {
+        "speaker": r"\bI\s+(?:just\s+|recently\s+)?turned\s+(\d{1,3})\b|\bI(?:'m| am)\s+(\d{1,3})\s*(?:years? old|[- ]year[- ]old)",
+        "other": rf"\b{person}\b(?:,\s*who)?\s+(?:is|was|turned|just turned)\s+(\d{{1,3}})\b|\b(?:as\s+)?a[n]?\s+(\d{{1,3}})[ -]year[ -]old,?\s+{person}\b",
+    }
+    found = {"speaker": [], "other": []}
+    for row in memory.field_index(
+        chat, pack["active"]["version"], before, asof, include_assistant=True
+    ):
+        for key, pattern in patterns.items():
+            if key == "speaker" and row["role"] != "user":
+                continue
+            for m in re.finditer(pattern, row["text"], re.I):
+                val = int(next(g for g in m.groups() if g is not None))
+                if val > 120 or re.search(
+                    r"\b(?:if|suppose|imagine)\s*$",
+                    row["text"][max(0, m.start() - 18) : m.start()],
+                    re.I,
+                ):
+                    continue
+                found[key].append(
+                    dict(
+                        message_id=row["message_id"],
+                        time=row["time"],
+                        role=row["role"],
+                        start=m.start() + row["start"],
+                        end=m.end() + row["start"],
+                        quote=m[0],
+                        value=val,
+                        entity="user" if key == "speaker" else match[1],
+                    )
+                )
+    if not all(found.values()):
+        return None
+    left, right = (
+        max(found[k], key=lambda x: (x["time"], x["role"] == "user"))
+        for k in ("speaker", "other")
+    )
+    if (
+        abs(
+            (
+                date.fromisoformat(left["time"][:10])
+                - date.fromisoformat(right["time"][:10])
+            ).days
+        )
+        > 90
+    ):
+        return None
+    if any(
+        len({x["value"] for x in found[k] if x["time"][:10] == item["time"][:10]}) > 1
+        for k, item in (("speaker", left), ("other", right))
+    ):
+        return None
+    value = left["value"] - right["value"]
+    if value < 0:
+        return None
+    reply = f"{value} years, based on the reported ages {left['value']} and {right['value']}."
+    refs = [left, right]
+    ids = [x["message_id"] for x in refs]
+    reply += "\n\n" + " · ".join(
+        f"[原文 {n}](/?chat={chat}#message-{mid})" for n, mid in enumerate(ids, 1)
+    )
+    return reply, dict(
+        stance="answered",
+        sources=refs,
+        read_message_ids=ids,
+        read_rounds=1,
+        field_plan={"operation": "age_at_birth", "fields": ["speaker", "other"]},
+        calculation=dict(
+            operation="difference",
+            left=left["value"],
+            right=right["value"],
+            result=value,
+        ),
+    )
+
+
+def new_suggestion(question, chat, plan, data, coverage, model):
+    user = [v for v in data if v["role"] == "user"]
+    if not user:
+        return None
+    result = model.call(
+        "memory.preference_application",
+        "Give a NEW, concrete suggestion based on original user-stated interests. Return {suggestion,why,preference_ids:[one-based integers],gap}. "
+        "Select ONLY actual user preference evidence; the suggested item need not have appeared anywhere in the history. Match stated platform, genre, style, exclusions and examples. "
+        "For scholarly topics give specific suitable research venues or reading directions. Do not invent a current publication or assert present availability without a source. Return an empty list only if no relevant user preference is present.",
+        dict(
+            question=topic(question),
+            user_preferences=[
+                {"id": i + 1, "text": v["text"]} for i, v in enumerate(user)
+            ],
+        ),
+        850,
+    )
+    chosen = result.get("preference_ids") if isinstance(result, dict) else None
+    if (
+        not isinstance(chosen, list)
+        or not chosen
+        or not all(type(i) is int and 1 <= i <= len(user) for i in chosen)
+    ):
+        return None
+    suggestion = str(result.get("suggestion") or "").strip()
+    why = str(result.get("why") or "").strip()
+    if not suggestion or not why:
+        return None
+    refs = []
+    for i in dict.fromkeys(chosen):
+        row = user[i - 1]
+        refs.append(
+            dict(
+                message_id=row["message_id"],
+                quote=row["text"],
+                time=row["time"],
+                role="user",
+                start=row["start"],
+                end=row["start"] + len(row["text"]),
+            )
+        )
+    ids = [v["message_id"] for v in refs]
+    answer = (
+        suggestion
+        + "\n\n"
+        + why
+        + "\n\n"
+        + " · ".join(
+            f"[偏好原文 {n}](/?chat={chat}#message-{mid})"
+            for n, mid in enumerate(ids, 1)
+        )
+    )
+    return answer, dict(
+        stance="answered",
+        sources=refs,
+        suggestion=suggestion,
+        rationale=why,
+        read_message_ids=[v["message_id"] for v in data],
+        field_plan=plan,
+        field_coverage=coverage,
+        read_rounds=1,
+    )
+
+
 def plan_reads(memory, chat, pack, ids, model, before_mid, kind):
     question = pack["current"]
     asof = cutoff(question)
@@ -124,6 +274,10 @@ def plan_reads(memory, chat, pack, ids, model, before_mid, kind):
             if not origin:
                 return None
             before = origin[0]
+    if kind == "difference":
+        grounded = age_at_birth(memory, chat, pack, before, asof)
+        if grounded:
+            return grounded
     previews = []
     if kind == "recommendation":
         hints = memory.field_index(
@@ -300,17 +454,25 @@ def plan_reads(memory, chat, pack, ids, model, before_mid, kind):
         required_fields=[f["name"] for f in fields],
         messages=data,
     )
-    result = model.call(
-        "memory.resolve_fields",
-        "Answer from the original turns. Questions about preferences ask for NEW suggestions unless they ask for earlier advice. "
-        "In recommendation mode cite user preferences and give a separate specific suggestion grounded in them. Avoid unverifiable current availability. "
-        "Return {answer,stance:answered|partial|abstained,entity,fields:[{name,entity,value,unit,occurred_on,message_id,quote}],events:[{key,entity,occurred_on,status:completed|planned|cancelled,message_id,quote}],"
-        "numerator:field name,denominator:field name,left:field name,right:field name,target_attribute:field name,coverage_complete:boolean,gap}. "
-        "Quote exactly including the number and subject. For counts list each distinct past event separately, even when described together; resolve relative time from its message. "
-        "Include each distinct completed occurrence, including multiple events narrated together. Include date wording in each exact quote. Resolve dates using its message date. "
-        "A scoped search can support the number of matching recorded events. Do not turn a partial list into a lifetime total. For updates collect earlier and newer values of the same entity and attribute, including superseded values. Never use current host date.",
-        context,
-        1800,
+    if kind == "recommendation":
+        suggestion = new_suggestion(question, chat, plan, data, coverage, model)
+        if suggestion:
+            return suggestion
+    result = (
+        {"stance": "partial", "fields": [], "events": []}
+        if kind == "count" and coverage.get("event_sweep", {}).get("hits")
+        else model.call(
+            "memory.resolve_fields",
+            "Answer from the original turns. Questions about preferences ask for NEW suggestions unless they ask for earlier advice. "
+            "In recommendation mode cite user preferences and give a separate specific suggestion grounded in them. Avoid unverifiable current availability. "
+            "Return {answer,stance:answered|partial|abstained,entity,fields:[{name,entity,value,unit,occurred_on,message_id,quote}],events:[{key,entity,occurred_on,status:completed|planned|cancelled,message_id,quote}],"
+            "numerator:field name,denominator:field name,left:field name,right:field name,target_attribute:field name,coverage_complete:boolean,gap}. "
+            "Quote exactly including the number and subject. For counts list each distinct past event separately, even when described together; resolve relative time from its message. "
+            "Include each distinct completed occurrence, including multiple events narrated together. Include date wording in each exact quote. Resolve dates using its message date. "
+            "A scoped search can support the number of matching recorded events. Do not turn a partial list into a lifetime total. For updates collect earlier and newer values of the same entity and attribute, including superseded values. Never use current host date.",
+            context,
+            1800,
+        )
     )
     if kind in {"difference", "ratio"}:
         answer, proof = bind(question, kind, plan, result, data, coverage, chat) or (
@@ -457,7 +619,8 @@ def bind(question, kind, plan, r, data, coverage, chat):
         if (
             left
             and right
-            and left is not right
+            and (left["message_id"], left["start"], left["end"], numeric(left))
+            != (right["message_id"], right["start"], right["end"], numeric(right))
             and (kind != "ratio" or numeric(right) != 0)
         ):
             val = (

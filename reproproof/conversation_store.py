@@ -330,10 +330,11 @@ class Memory:
                     research_state_version=result.get("state_version") if row["role"]=="assistant" else None))
             return results
 
-    def field_index(self,chat,version,before,asof,*,since=None,preferences=False):
+    def field_index(self,chat,version,before,asof,*,since=None,preferences=False,include_assistant=False):
         """Read eligible original user evidence for an explicit preferences/dated-event query."""
         from .project_memory import dependency_filter
-        where=["chat_id=?","role='user'","content<>''"];params=[chat]
+        where=["chat_id=?","content<>''"];params=[chat]
+        if not include_assistant:where.append("role='user'")
         if before is not None:where.append("sequence<?");params.append(before)
         if asof:where.append("created_at<=?");params.append(asof+"T23:59:59.999999Z")
         if since:where.append("created_at>=?");params.append(since)
@@ -352,7 +353,7 @@ class Memory:
                         a=max(0,hit.start()-40);b=min(len(raw),hit.end()+230)
                         result.append(dict(message_id=row["id"],time=row["created_at"],role="user",text=raw[a:b],start=a))
                 else:
-                    result.append(dict(message_id=row["id"],time=row["created_at"],role="user",text=raw,start=0))
+                    result.append(dict(message_id=row["id"],time=row["created_at"],role=row["role"],text=raw,start=0))
             return result
 
     def neighbors(self,chat,ids,before_mid=None):

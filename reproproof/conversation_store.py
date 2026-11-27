@@ -346,6 +346,7 @@ class Memory:
                 raw=row["content"]
                 if preferences:
                     pattern=r"\b(?:I(?:'m| am) (?:a (?:huge |big )?fan|interested|into)|I (?:really |especially )?(?:love|like|prefer|enjoy|watch|subscribe)|my (?:favorite|favourite|interest|research)|I(?:'ve| have) been (?:watching|reading|studying))\b|我(?:特别|很|比较)?(?:喜欢|偏好|关注|爱看|研究)"
+                    pattern += r"|\b(?:as an? (?:aspiring |professional |amateur )?\w+|I(?:'m| am) looking for|I'd like to|can you recommend|I recently (?:watched|read|tried)|I(?:'ve| have) been (?:binge[- ]watching|learning)|I want to learn)\b"
                     hits=list(re.finditer(pattern,raw,re.I))
                     for hit in hits[:3]:
                         a=max(0,hit.start()-40);b=min(len(raw),hit.end()+230)

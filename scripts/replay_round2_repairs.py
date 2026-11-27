@@ -126,6 +126,14 @@ def live(args):
 
     run.Budget = Ledger
     run.GROUP = Phase(run.GROUP)
+    if args.operation in {"evidence-controls", "rank-controls"}:
+        from round2_evidence_controls import evidence_controls, rank_controls
+
+        run.install_metering()
+        (evidence_controls if args.operation == "evidence-controls" else rank_controls)(
+            run, source, root
+        )
+        return
     if args.operation == "score":
         if args.family in {"memory", "scifact"}:
             # The pinned scorer also reports a paired comparison with the preceding public round.
@@ -142,7 +150,20 @@ def live(args):
         if args.family == "qasper":
             score.qasper()
         elif args.family == "scifact":
-            score.retrieval()
+            from reproproof.analyst.retrieval import score as evaluate
+
+            ranks = read(root / "scifact/rankings.json")
+            labels = read(root / "datasets/scifact-judge.json")
+            scored = evaluate(ranks, labels)
+            cohorts = read(root / "sampling-freeze.json")["cohorts"]["scifact"]
+            scored["splits"] = {}
+            for split in ("paired", "new"):
+                chosen = [v for v in ranks if v["id"] in cohorts.get(split, [])]
+                if chosen:
+                    scored["splits"][split] = evaluate(
+                        chosen, {v["id"]: labels[v["id"]] for v in chosen}
+                    )["macro"]
+            write(root / "scifact/scored.json", scored)
         elif args.family == "memory":
             live_query = run.query_json
 
@@ -237,7 +258,10 @@ def live(args):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("operation", choices=("prepare", "run", "score"))
+    p.add_argument(
+        "operation",
+        choices=("prepare", "run", "score", "evidence-controls", "rank-controls"),
+    )
     p.add_argument("--source", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--product-root", type=Path, default=PROJECT)

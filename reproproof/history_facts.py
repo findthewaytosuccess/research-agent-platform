@@ -312,6 +312,77 @@ def plan_reads(memory, chat, pack, ids, model, before_mid, kind):
         context,
         1800,
     )
+    if kind in {"difference", "ratio"}:
+        answer, proof = bind(question, kind, plan, result, data, coverage, chat) or (
+            "",
+            {},
+        )
+        if proof.get("calculation"):
+            return answer, proof
+        if not hasattr(model, "available_calls") or model.available_calls() > 0:
+            repaired = model.call(
+                "memory.bind_operands",
+                "Find two directly REPORTED numeric operands, not a computed answer. For ages seek the current ages of both people, not the age difference or guessed birth years. "
+                "Return {left:{message_id,quote,value,unit},right:{message_id,quote,value,unit}}. Each value must occur literally in its own original quote. "
+                "For a percentage, left is the numerator and right its matching denominator. State no answer if either operand is unavailable.",
+                context,
+                650,
+            )
+            if isinstance(repaired, dict) and all(
+                isinstance(repaired.get(k), dict) for k in ("left", "right")
+            ):
+                result = {
+                    **result,
+                    "fields": [{**repaired[k], "name": k} for k in ("left", "right")],
+                    "left": "left",
+                    "right": "right",
+                    "numerator": "left",
+                    "denominator": "right",
+                    "stance": "answered",
+                }
+    if (
+        kind == "count"
+        and coverage.get("event_sweep", {}).get("hits")
+        and (not hasattr(model, "available_calls") or model.available_calls() > 0)
+    ):
+        candidates = [
+            v for v in data if v["message_id"] in coverage["event_sweep"]["hits"]
+        ]
+        extraction = model.call(
+            "memory.event_register",
+            "Review every candidate in order, including multiple mentions of the same occurrence. Return {rows:[{position:one-based integer,events:[{key,entity,status:completed|planned|cancelled,occurred_on,quote}]}]}. "
+            "Supply a row for EVERY candidate; an empty events list is valid for irrelevant text. Quote actual past activity with its temporal wording. Include repeated mentions even when an earlier mention lacks a date. "
+            "Use the same normalized key for the same episode; different episodes on different dates are distinct. A calendar weekend may be left as a weekend interval, without guessing its day.",
+            dict(
+                question=topic(question),
+                records=[
+                    [i + 1, v["time"], v["text"]] for i, v in enumerate(candidates)
+                ],
+            ),
+            1800,
+        )
+        answer_rows = extraction.get("rows") if isinstance(extraction, dict) else None
+        if isinstance(answer_rows, list) and all(
+            isinstance(v, dict)
+            and type(v.get("position")) is int
+            and isinstance(v.get("events"), list)
+            for v in answer_rows
+        ):
+            positions = [v["position"] for v in answer_rows]
+            if sorted(positions) == list(range(1, len(candidates) + 1)):
+                events = [
+                    {**ev, "message_id": candidates[v["position"] - 1]["message_id"]}
+                    for v in answer_rows
+                    for ev in v["events"]
+                    if isinstance(ev, dict)
+                ]
+                result = {
+                    **result,
+                    "events": events,
+                    "coverage_complete": True,
+                    "stance": "answered",
+                }
+                coverage["event_sweep"]["classified"] = len(candidates)
     return bind(question, kind, plan, result, data, coverage, chat)
 
 
@@ -461,12 +532,35 @@ def bind(question, kind, plan, r, data, coverage, chat):
             if kind == "weekend":
                 window = weekend(anchor)
             elif type(days) is int and 0 < days <= 3650:
-                window = (anchor - timedelta(days=days - 1), anchor)
+                window = (anchor - timedelta(days=days), anchor)
+        unresolved_keys = set()
+        planned_in_window = []
         unknown = False
         for event in sorted(events, key=lambda v: v["time"]):
             day = event_day(event.get("occurred_on"), event["quote"], event["time"])
+            event_key = (
+                str(event.get("key") or event.get("entity") or "").strip().casefold()
+            )
+            if (
+                kind == "weekend"
+                and window
+                and window[0].isoformat() <= event["time"][:10] <= window[1].isoformat()
+                and event.get("status") == "planned"
+                and str(event.get("entity") or "?").casefold()
+                in event["quote"].casefold()
+            ):
+                planned_in_window.append(event)
+            if re.search(r"(?:past|last) weekend|上周末", event["quote"], re.I):
+                interval = weekend(date.fromisoformat(event["time"][:10]))
+                if window and not (
+                    window[0] <= interval[0] and interval[1] <= window[1]
+                ):
+                    continue
+                day = interval[0]
+                event = {**event, "date_interval": [d.isoformat() for d in interval]}
             if not day:
-                unknown = True
+                if event.get("status") == "completed":
+                    unresolved_keys.add(event_key)
                 continue
             if (window and not window[0] <= day <= window[1]) or (
                 asof and str(day) > asof
@@ -498,6 +592,12 @@ def bind(question, kind, plan, r, data, coverage, chat):
                     continue
                 dated[key] = event
         if kind == "count":
+            unresolved_keys -= {k[1] for k in dated}
+            unknown = (
+                unknown
+                or bool(unresolved_keys)
+                or len(events) < len(r.get("events") or [])
+            )
             sweep = coverage.get("event_sweep", {})
             complete = bool(
                 r.get("coverage_complete") is True
@@ -533,7 +633,15 @@ def bind(question, kind, plan, r, data, coverage, chat):
             stance = "answered" if len(names) == 1 else "partial"
         else:
             stance = "partial"
-            reply = "The cited events do not establish which entity matched the requested weekend."
+            if planned_in_window:
+                refs = planned_in_window
+                reply = (
+                    "The weekend conversation concerned "
+                    + ", ".join(dict.fromkeys(v["entity"] for v in refs))
+                    + ". The record describes a planned service; completion is unconfirmed."
+                )
+            else:
+                reply = "The cited events do not establish which entity matched the requested weekend."
     elif kind == "recommendation":
         refs = [v for v in facts if v["role"] == "user"]
         if not refs:

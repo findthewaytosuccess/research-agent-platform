@@ -9,7 +9,7 @@ from uuid import uuid4
 from ..research_runtime import ledger, scheduler
 from ..task_dag import finalize
 from .model import save
-from .retrieval import rank_queries, conclusion, METHODS, METRICS
+from .retrieval import default_ranker_version, rank_queries, conclusion, METHODS, METRICS
 
 PUBLIC_HASHES = {
     "corpus.json": "e11e0ba156f61edb8eb0424583657e2c1b860ead75355e233fa836e54f9fbd74",
@@ -73,9 +73,10 @@ def run(dataset, folder, reg, meter, pilot_limit, *, adaptive=False):
     folder = Path(folder)
     folder.mkdir()
     # Freeze IDs, inputs and declared evaluation before any query generation.
+    ranker_version = default_ranker_version()
     spec = dict(
         handler="retrieval_ablation.v1",
-        ranker_version=2,
+        ranker_version=ranker_version,
         queries=[q["id"] for q in queries],
         input_hashes={k: hashlib.sha256(raw).hexdigest() for k, raw in data.items()},
         documents=len(corpus),
@@ -89,8 +90,10 @@ def run(dataset, folder, reg, meter, pilot_limit, *, adaptive=False):
         primary="macro ndcg10 V2 minus V1",
         missing="zero per failed arm/query",
     )
+    if ranker_version == 3:
+        spec["unexpanded_order"] = "whole-document BM25 with Porter tokenization within the fixed 100 candidates"
     save(folder / "protocol.json", spec)
-    rankings = rank_queries(corpus, queries, meter, lambda rows: save(folder / "rankings.partial.json", rows), adaptive=adaptive)
+    rankings = rank_queries(corpus, queries, meter, lambda rows: save(folder / "rankings.partial.json", rows), adaptive=adaptive, version=ranker_version)
     from .presentation import cost_rows
     import shutil
 

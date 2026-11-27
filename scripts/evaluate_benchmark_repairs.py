@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+from contextlib import nullcontext
 import hashlib
 import json
 import random
@@ -190,8 +191,11 @@ def history_question(q):
 def import_history(memory, store, q):
     chat = store.create("Public cold-history replay")["id"]
     lookup = {}
+    occurrences = {}
     with memory.db(True) as db:
         for s in q["sessions"]:
+            occurrence = occurrences.get(s["id"], 0)
+            occurrences[s["id"]] = occurrence + 1
             stamp = s["date"].replace("/", "-").replace(" (", " ").split(" (")[0]
             # Match the supplied adapter's stable chronological prefix even for weekday annotations.
             import re
@@ -206,9 +210,15 @@ def import_history(memory, store, q):
                     + ":00+00:00"
                 )
             for i, t in enumerate(s["turns"]):
-                mid = uuid.uuid5(
-                    uuid.NAMESPACE_URL, q["id"] + "/" + s["id"] + "/" + str(i)
-                ).hex
+                # Preserve first-occurrence IDs. Repeated public sessions still have distinct
+                # dated turns, but resolve to the same canonical session when scored.
+                name = q["id"] + "/" + s["id"] + "/" + str(i)
+                if occurrence:
+                    name += "/occurrence/" + str(occurrence)
+                mid = uuid.uuid5(uuid.NAMESPACE_URL, name).hex
+                # A retry in the same database gets a fresh, isolated cold chat.
+                if db.execute("SELECT 1 FROM messages WHERE id=?", (mid,)).fetchone():
+                    mid = uuid.uuid5(uuid.UUID(chat), name).hex
                 lookup[mid] = s["id"]
                 db.execute(
                     "INSERT INTO messages(id,chat_id,role,content,metadata_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
@@ -235,19 +245,21 @@ def run(source, out, arm):
     corpus = load(source / "datasets/scifact-corpus.json")
     index = retrieval.BM25(corpus)
     results = {}
-    for q in load(out / "inputs/scifact.json"):
-        first, _ = index.rank(q["question"], 100)
-        if hasattr(retrieval, "candidate_pool") and arm != "before":
-            ranked, _ = retrieval.candidate_pool(
-                index, q["question"], q["cached_expansions"]
-            )
-        else:
-            top = retrieval.fuse(
-                [first[:50], *[index.rank(t)[0] for t in q["cached_expansions"]]]
-            )
-            # The frozen ranker passed 50 candidates. The original-query depth-100 list is stored separately.
-            ranked = top
-        results[q["id"]] = dict(ranking=ranked, original100=first)
+    document_order = arm != "before" and getattr(retrieval, "default_ranker_version", lambda: 1)() == 3
+    with (retrieval.document_index(corpus) if document_order else nullcontext()) as doc_db:
+        for q in load(out / "inputs/scifact.json"):
+            first, _ = index.rank(q["question"], 100)
+            if hasattr(retrieval, "candidate_pool") and arm != "before":
+                ranked, _ = retrieval.candidate_pool(
+                    index, q["question"], q["cached_expansions"], **({"document_db": doc_db} if doc_db is not None else {})
+                )
+            else:
+                top = retrieval.fuse(
+                    [first[:50], *[index.rank(t)[0] for t in q["cached_expansions"]]]
+                )
+                # The frozen ranker passed 50 candidates. The original-query depth-100 list is stored separately.
+                ranked = top
+            results[q["id"]] = dict(ranking=ranked, original100=first)
     save(runfolder / "retrieval.json", results)
     store = ChatStore(runfolder / "cold.sqlite")
     memory = Memory(store)

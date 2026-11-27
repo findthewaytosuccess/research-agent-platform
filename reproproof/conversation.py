@@ -425,6 +425,12 @@ class Conversation:
                 ),
                 {},
             )
+        from .count_answer import count_question
+        from .history_answer import wants_read
+        from .literature_answer import selected_sources_only
+        has_papers = any(opts.get(k) for k in ("paper_refs", "sources", "upload_ids"))
+        paper_count_request = (not opts.get("dataset") and not wants_read(q) and
+                              (has_papers or re.search(r"论文|文献|证据|\b(?:paper|evidence)\b", q, re.I)) and count_question(q))
         if manual:
             if manual not in {"status", "pause", "resume", "cancel"}:
                 raise ValueError("无效控制")
@@ -456,6 +462,11 @@ class Conversation:
             decision = dict(action="research", operation="continue", changes=[], target=opts.get("target"))
         elif self.explicit_table_read(q,opts):
             decision=dict(action="research",operation="continue" if len({x["sid"] for x in tasks})==1 else "start",changes=[],target=None)
+        elif paper_count_request:
+            if has_papers or (opts.get("network") and opts.get("source_scope") != "selected" and not selected_sources_only(q)):
+                decision = dict(action="research", operation="start", changes=[])
+            else:
+                decision = dict(action="clarify", reply="请提供记录该数量的论文或摘要。", changes=[])
         elif profile == "offline":
             decision = offline(q, tasks, before)
         else:

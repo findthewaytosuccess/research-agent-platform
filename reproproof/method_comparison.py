@@ -3,7 +3,7 @@
 import hashlib
 import re
 
-from .evidence_grounding import assess_statement
+from .evidence_grounding import assess_statement, source_sentences
 from .papers import _terms, same_publication
 
 
@@ -31,10 +31,6 @@ def wants_methods(question):
     return bool(compare and methods and not other_goal and not negative)
 
 
-_BOUNDARY = re.compile(r"[。！？!?]|[.](?=\s|$)")
-_ABBREVIATION = re.compile(
-    r"(?:\b(?:e\.g|i\.e|et al|approx|fig|eq|vs|dr|prof)|\b[A-Z])\.$", re.I
-)
 _AUTHOR_METHOD = re.compile(
     r"\b(?:we|this (?:study|article|paper)|the authors)\s+(?:also\s+)?(?:use[ds]?|appl\w+|measur\w+|"
     r"present\w*|introduc\w+|investigat\w+|collect\w+|estimat\w+|train\w*|implement\w*|"
@@ -52,30 +48,6 @@ _INDIRECT = re.compile(
 _PAGE = re.compile(r"\[P\d+:L\d+\]\s*")
 
 
-def _sentences(hit):
-    text = hit["text"]
-    start = 0
-    complete_start = hit.get("begins_at_boundary", hit.get("char_start") == 0)
-    for match in _BOUNDARY.finditer(text):
-        end = match.end()
-        if end == len(text) and hit.get("ends_mid_token"):
-            continue
-        if match.group() == "." and _ABBREVIATION.search(
-            text[max(start, end - 15) : end]
-        ):
-            continue
-        raw = text[start:end]
-        quote = raw.strip()
-        if (
-            complete_start
-            and 16 <= len(quote) <= 600
-            and not re.search(r"(?im)^\s*(?:references|参考文献)\s*$", text[:end])
-        ):
-            yield start + len(raw) - len(raw.lstrip()), quote
-        start = end
-        complete_start = True
-
-
 def method_sources(question, hits):
     if not wants_methods(question):
         return {}
@@ -86,7 +58,7 @@ def method_sources(question, hits):
             continue
         doc = hit["document_id"]
         rows = by_paper.setdefault(doc, {})
-        for offset, quote in _sentences(hit):
+        for offset, quote in source_sentences(hit):
             start = hit.get("char_start", 0) + offset
             position = (start, quote)
             if position in rows:

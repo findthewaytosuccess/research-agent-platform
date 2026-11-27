@@ -58,6 +58,45 @@ def library_topic(question):
     return match[1].strip() if match else None
 
 
+# Only remove clauses made entirely of instructions for the answer. A clause naming
+# a material, population, comparison, year or other scientific qualifier stays in the query.
+_REVIEW_INSTRUCTION = re.compile(
+    r"(?:请|并|再|同时|然后|重点|分别|也|请你|帮我)*"
+    r"(?:比较|总结|综述|归纳|分析|梳理|指出|找出|说明|列出|提供|给出)"
+    r"(?:研究|实验|测量|方法|证据|结果|发现|不足|限制|局限|差异|分歧|强弱|质量|缺口|问题|"
+    r"仍需|有待|待|需要|尚需|验证|核验|后续|下一步|方案|方向|假设|原文|来源|引用|链接|"
+    r"采用|使用|不同|条件|异同|优缺点|结论|及其|以及|及|与|和|的|中|各自|哪些|可检验|[、，,]|\s)+"
+)
+_EN_REVIEW_INSTRUCTION = re.compile(
+    r"(?:and\s+)?(?:compare|summari[sz]e|list|identify|discuss)\s+"
+    r"(?:(?:the|research|experimental|methods?|evidence|results?|gaps?|limitations?|open|remaining|"
+    r"questions?|and|their|next|steps?|sources?|links?|citations?)\b[\s,]*)+", re.I,
+)
+
+
+def review_topic(question):
+    text = re.sub(r"^(?:请问|请|麻烦)?\s*(?:帮我|为我)?\s*(?:调研|检索|查找|搜集|收集|搜索|综述)(?:一下)?\s*",
+                  "", question.strip())
+    text = re.sub(r"^(?:please\s+)?(?:find|collect|search(?:\s+for)?|survey|review)\s+"
+                  r"(?:the\s+)?(?:relevant\s+)?(?:papers?|studies|literature|articles?)\s+(?:about|on|for|regarding)\s+",
+                  "", text, flags=re.I)
+    text = re.sub(r"^(?:关于|有关)\s*", "", text)
+    # Keep punctuation inside topic names, including chemical names written with commas.
+    parts = re.split(r"([，,；;。\n]+|(?<=文献)(?=并)|(?<=论文)(?=并))", text)
+    kept = []
+    for i in range(0, len(parts), 2):
+        clause = parts[i].strip().rstrip("？！!?.").strip()
+        if i and (_REVIEW_INSTRUCTION.fullmatch(clause) or _EN_REVIEW_INSTRUCTION.fullmatch(clause)):
+            tail = "".join(parts[i:]).strip().rstrip("。？！!?.").strip()
+            if _REVIEW_INSTRUCTION.fullmatch(tail) or _EN_REVIEW_INSTRUCTION.fullmatch(tail):
+                break
+            continue
+        clause = re.sub(r"\s*(?:的)?(?:相关)?(?:文献|论文)\s*$", "", clause).strip()
+        if clause:
+            kept.extend([parts[i-1] if kept else "", clause])
+    return "".join(kept).strip()
+
+
 def _offline(question):
     text = question.casefold()
     # Only task verbs/categories are used; there is no discipline/tool routing.
@@ -97,6 +136,8 @@ def _offline(question):
     query = re.sub(r"(?:的)?(?:相关)?(?:文献|论文)[。？！!?]*$", "", query).strip()
     if topic:
         query = topic
+    elif intent == "literature_review":
+        query = review_topic(question)
     if intent == "literature_review" and (not query or query in {"一下", "相关"}):
         intent, reason, confidence = "clarify", "缺少要调研的具体主题。", 0.3
     return {"intent": intent, "query": query[:600], "reason": reason, "confidence": confidence,

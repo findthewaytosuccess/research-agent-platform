@@ -97,7 +97,16 @@
 
   <section class="composer-zone" aria-label="输入研究问题">
     <button id="scroll-bottom" class="scroll-bottom icon-button" aria-label="回到最新消息" title="回到最新消息" hidden><svg class="icon"><use href="#i-arrow"/></svg></button>
-    <details id="conversation-memory" class="study-options"><summary>当前研究与记忆</summary><p id="memory-state">新会话尚无研究条件。</p><div id="memory-tasks"></div><label>用于研究的数据表<select id="conversation-table"><option value="">无</option></select></label><label><input type="checkbox" id="conversation-review">项目独立审查</label><label>找回本会话原话<input id="conversation-query" placeholder="关键词或消息 ID"></label><button id="conversation-find" type="button">查找原文</button><div id="memory-matches"></div></details>
+<details id="conversation-memory" class="study-options"><summary>当前研究与记忆</summary><p id="memory-state">新会话尚无研究条件。</p><div id="memory-tasks"></div>
+      <details id="project-memory-panel" hidden><summary>项目记忆</summary>
+        <div id="project-memory-rules"></div>
+        <button type="button" id="project-memory-add">添加项目约定</button>
+        <label><input type="checkbox" id="project-memory-auto">自动索引本项目的决定与研究回执</label>
+        <label>查找项目记忆<input id="project-memory-query" placeholder="主题或关键词"></label>
+        <button type="button" id="project-memory-find">查找条目</button>
+        <div id="project-memory-notes"></div>
+      </details>
+      <label>用于研究的数据表<select id="conversation-table"><option value="">无</option></select></label><label><input type="checkbox" id="conversation-review">项目独立审查</label><label>找回本会话原话<input id="conversation-query" placeholder="关键词或消息 ID"></label><button id="conversation-find" type="button">查找原文</button><div id="memory-matches"></div></details>
     <form id="composer" class="composer">
       <div id="selection-chips" class="selection-chips" hidden></div>
       <label class="sr-only" for="question">研究问题</label>

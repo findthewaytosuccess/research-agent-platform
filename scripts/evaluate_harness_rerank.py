@@ -49,7 +49,7 @@ def evaluate(src, questions_file, dest):
     full = Meter("deepseek", {"model_calls": 40, "total_tokens": 180000})
     slim = Meter("deepseek", {"model_calls": 20, "total_tokens": 100000})
     ranks = rank_queries(
-        corpus, queries, full, lambda rows: save(dest / "full.json", rows)
+        corpus, queries, full, lambda rows: save(dest / "full.json", rows), version=1
     )
     index = BM25(corpus)
     observed = []

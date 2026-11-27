@@ -237,7 +237,7 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
     def task_question(state):
         derived=state.get("resolved_question")
         if not research_state:return derived or question
-        return question+("\n指代说明："+derived if derived and derived!=question else "")+"\n本轮有效条件："+json.dumps(research_state["items"],ensure_ascii=False)
+        return question+("\n指代说明："+derived if derived and derived!=question else "")+"\n本轮有效条件（项目约定作默认值）："+json.dumps(research_state["items"],ensure_ascii=False)
 
     def resolve_context(state):
         if provider == "offline":
@@ -253,6 +253,18 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
                   "model_calls": list(respond.calls)}
         save(dest / "conversation-context.json", record)
         return {"resolved_question": resolved, "context": record}
+
+    from .literature_answer import selected_sources_only
+    selected_only = source_scope=="selected" or selected_sources_only(question)
+
+    from .literature_answer import options as offered_options
+    literature_choices=offered_options(question)
+
+    def may_expand_sources(state):
+        selected = bool(state.get("pinned_ids") or paper_refs or sources or prior.get("documents"))
+        explicit = bool(re.search(r"扩展(?:检索|搜索)|扩搜|补充(?:检索|查找)|search for (?:additional|other)",question,re.I))
+        return bool(network and not selected_only and not private_input and
+                    (not selected or source_scope=="expand" or explicit))
 
     def classify(state):
         from .intent import route_intent
@@ -300,12 +312,18 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
                 intent={**intent,'intent':'paper_writing','reason':'先从所选idea生成文稿，再进入skill排版检查。'}
         if intent["intent"] == "literature_organize" and not intent.get("query") and not sources and not paper_refs:
             intent={**intent,"query_preparation_required":True}
+        from .literature_answer import options,question_stem
+        if options(question) and evidence_question and not (sources or paper_refs or refs_from_question or prior.get("documents")):
+            intent = {**intent,"intent":"literature_review","query":question_stem(question)[:600],"query_preparation_required":True}
+            tasks=list(dict.fromkeys(["review",*tasks]))
         save(dest / "intent.json", intent)
         return {"intent": intent, "tasks": tasks}
 
     def prepare_query(state):
         from .intent import prepare_search_query
-        intent = prepare_search_query(task_question(state), state["intent"], provider)
+        from .literature_answer import options,question_stem
+        request=question_stem(question) if options(question) else task_question(state)
+        intent = prepare_search_query(request, state["intent"], provider)
         save(dest / "intent.json", intent)
         return {"intent": intent}
 
@@ -314,13 +332,29 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
         from .web_search import search_web
         from .auth.access import ContextExecutor as ThreadPoolExecutor
         round_number = state.get("rounds", 0) + 1
-        query = state["intent"].get("query") or task_question(state)
-        if round_number > 1:
-            query = " ".join(query.split()[:8] + (project_tasks.missing_facets(question,state.get("hits",[])) or ["methods","results","evidence"]))
+        topic = state["intent"].get("query") or task_question(state)
+        query = topic
+        from .literature_answer import options,question_stem,SEARCH_INSTRUCTION
+        choice_question=bool(options(question))
+        if choice_question and round_number>1 and provider!="offline":
+            from .planner import live_client
+            _,plan=live_client(provider,max_tokens=180,thinking=False)
+            proposed=plan([{"role":"system","content":SEARCH_INSTRUCTION},
+                           {"role":"user","content":json.dumps(dict(question=question_stem(question),previous=topic,
+                            missing=(state.get("synthesis",{}).get("decision") or {}).get("gap"),
+                            candidate_titles=[p["title"] for p in state.get("papers",[])][:8]))}]).get("query")
+            if isinstance(proposed,str) and proposed.strip() and len(proposed)<=600:
+                query=proposed.strip()
+        elif round_number > 1:
+            facets = project_tasks.missing_facets(question, state.get("hits", [])) or ["review"]
+            query = " ".join([topic, *facets])[:600]
         # Web leads share the explicit network gate; only acquired scholarly
         # text enters the evidence index.
         with ThreadPoolExecutor(max_workers=2) as pool:
-            scholarly = pool.submit(discover_papers, query, paper_limit)
+            scope = {"topic": topic} if query != topic and not choice_question else {}
+            if choice_question:
+                scope["probe_topic"]=question_stem(question)
+            scholarly = pool.submit(discover_papers, query, paper_limit, **scope)
             web_future = pool.submit(search_web, query, min(paper_limit, 5))
             found = scholarly.result()
             try:
@@ -344,14 +378,19 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
     def fetch(state):
         from .papers import fetch_paper
         pinned_ids=set(state.get("pinned_ids", []))
-        downloaded=[p for p in state.get("downloaded",[]) if p["id"] in pinned_ids]
+        downloaded=[p for p in state.get("downloaded",[]) if literature_choices or p["id"] in pinned_ids]
+        full={p["id"] for p in downloaded if p.get("access_level")=="fulltext"}
         for p in state.get("papers", []):
-            if p["id"] in pinned_ids:
+            if p["id"] in pinned_ids or p["id"] in full:
                 continue
             item = fetch_paper(p, dest / "papers")
             if provider == "deepseek" and item.get("public") is False:
                 raise ValueError("取得的论文未标为公开来源，请使用 local/offline 处理；未发送正文。")
-            downloaded.append(item)
+            if literature_choices:
+                from .analyst.service import merge_document
+                merge_document(downloaded,item)
+            else:
+                downloaded.append(item)
             emit("fetch", "paper_saved", title=p["title"], access_level=item["access_level"])
         save(dest / "documents.json", downloaded)
         return {"downloaded": downloaded}
@@ -510,7 +549,29 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
 
     def summarize(state):
         from .synthesis import synthesize
-        synthesis = synthesize(review_prompt(state), state.get("hits", []), provider, audit_path=dest / "synthesis-attempts.json")
+        from .literature_answer import options, decision, INSTRUCTION
+        choices = options(question)
+        if choices:
+            passages = {h["chunk_id"]: h["text"] for h in state.get("hits", [])
+                        if h.get("access_level") != "metadata" and h.get("text")}
+            proposed = {}
+            calls = []
+            if passages and provider == "offline":
+                proposed = {"stance":"abstained","gap":"已取阅来源，离线模式尚未核验哪个选项得到原文支持。"}
+            if passages and provider != "offline":
+                from .planner import live_client
+                _, respond = live_client(provider,max_tokens=650,thinking=False)
+                proposed = respond([{"role":"system","content":INSTRUCTION},
+                                    {"role":"user","content":json.dumps(dict(question=question,options=choices,passages=passages),ensure_ascii=False)}])
+                calls = respond.calls
+            choice = decision(choices, proposed, passages,{h["chunk_id"]:h.get("url") for h in state.get("hits",[])})
+            synthesis = dict(mode="literature_choice",decision=choice,model_calls=calls,hypotheses=[],comparisons=[],
+                             gaps=[choice["gap"]] if choice["gap"] else [],claims=[])
+            if choice["stance"] == "answered":
+                synthesis["claims"].append(dict(statement=choices[choice["choice"]],evidence=[
+                    dict(chunk_id=v["source"],quote=v["quote"]) for v in choice["evidence"]]))
+        else:
+            synthesis = synthesize(review_prompt(state), state.get("hits", []), provider, audit_path=dest / "synthesis-attempts.json")
         save(dest / "synthesis.json", synthesis)
         return {"synthesis": synthesis}
 
@@ -673,6 +734,15 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
                     relative=Path(path).relative_to(dest).as_posix()
                     lines += [f"- [{label}]({relative})"]
         from .resource_reporting import paper_access_lines, web_search_lines
+        public_review_answer = None
+        if (intent.get("intent") == "literature_review" and provider == "offline" and state.get("rounds")
+                and not state.get("pinned_ids") and state.get("tasks") == ["review"] and not state.get("error")):
+            from .resource_reporting import offline_search_answer
+            public_review_answer = offline_search_answer(
+                intent["query"], state.get("downloaded", []), state.get("hits", []),
+                state.get("synthesis", {}).get("comparisons", []), state.get("search_providers", []),
+            )
+            lines += ["", public_review_answer, ""]
         lines += web_search_lines(state.get("web_search"))
         if state.get("downloaded"):
             lines += ["", "## 文献与全文获取", ""]
@@ -693,6 +763,10 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
         for title, key in (("文献报告的发现与方法", "claims"), ("跨文献比较与分歧", "comparisons")):
             lines += ["", "## " + title, ""]
             for claim in synthesis.get(key, []):
+                if claim.get("methods"):
+                    from .method_comparison import format_methods
+                    lines.extend([format_methods(claim), ""])
+                    continue
                 lines += ["- " + claim["statement"]]
                 for ev in claim["evidence"]:
                     h = hit_map[ev["chunk_id"]]
@@ -721,7 +795,11 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
         if intent.get("intent") == "clarify":
             gaps = gaps + [intent.get("reason") or "请明确研究主题与要完成的工作。"]
         elif not synthesis and not state.get("experiment") and not state.get("draft") and not state.get("error") and not state.get("mcp", {}).get("handled") and not state.get("organized"):
-            gaps = gaps + ["没有可取阅的资料；联网已关闭或尚未提供本地材料。请开启公开检索或补充文献。"]
+            reason = ("本轮已尝试学术检索，未取得可读来源。" if state.get("rounds") else
+                      "来源范围限于所选材料，请提供可读的文献。" if selected_only else
+                      "联网检索已关闭，没有可取阅的本地资料。" if not network else
+                      "当前路由未取得可读资料。")
+            gaps.append(reason)
         status = "completed" if synthesis or state.get("experiment") or state.get("mcp", {}).get("handled") or state.get("organized") else "needs_evidence"
         if state.get("organized") and not state["organized"]["ingest"]["paper_ids"]:
             status="needs_evidence"
@@ -744,7 +822,9 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
             if ex_status!="completed":
                 status=ex_status
             gaps.append(ex["stop_reason"])
-        if requested_review and required_comparison and review_status!="completed":
+        if requested_review and review_status == "partial" and status == "completed":
+            status = "partial"
+        if requested_review and required_comparison and review_status == "needs_evidence":
             status="partial" if state.get("experiment",{}).get("subclaims") else "needs_evidence"
             gaps.append("尚未形成由两份不同来源的原文共同支撑的方法比较。已有摘录和可用计算结果分别保留。")
         if "experiment" in state.get("tasks",[]) and not state.get("experiment"):
@@ -762,6 +842,15 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
             lines += [f"- {error['node']}：{error['error']}"]
         links=[f"[{label}]({name})" for label,name in (("检索片段","retrieval.json"),("论文与来源","documents.json"),("完整图轨迹","graph-trace.json")) if (dest/name).is_file()]
         lines += ["", " · ".join(links), ""]
+        from .literature_answer import options, decision
+        choices = options(question)
+        choice = synthesis.get("decision") if choices else None
+        if choices:
+            choice = choice or decision(choices,{}, {})
+            if choice["stance"] != "answered":
+                status = "needs_evidence"
+            public_review_answer = choice["text"]
+            lines.extend(["","## 最终答复","",public_review_answer])
         (dest / "research.md").write_text("\n".join(lines), encoding="utf-8")
         result = {"schema_version": 4, "study_dir": str(dest), "report": str(dest / "research.md"),
                   "provider": provider, "intent": intent, "status": status, "scientific_status": "pending_verification",
@@ -771,6 +860,8 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
                   "subclaims": state.get("experiment", {}).get("subclaims", []),
                   "errors": state.get("errors", []), "graph": graph_name, "checkpoint": str(dest / "checkpoints.sqlite"),
                   "mcp": state.get("mcp"), "resolved_question": task_question(state), "organized":state.get("organized")}
+        if public_review_answer:
+            result["answer"] = public_review_answer
         if state.get("search_providers"):
             result["search_providers"] = state["search_providers"]
         tasks=state.get("tasks",[])
@@ -797,7 +888,20 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
                 "review_pending":requested_review and review_status!="completed","experiment_pending":"experiment" in tasks and ex_status!="completed",
                 "status":status,"tasks":stages,"documents":project_tasks.documents_summary(state.get("downloaded",[])),
                 "cases":[str(p) for p in cases],"paired_spec":paired_spec,"private":bool(private_input or provider=="local")}
-        result.update(status=status,project_tasks=stages,project_id=project_id,private_input=record["private"])
+        if choice:
+            result["decision"] = choice
+            if choice["stance"] != "answered":
+                status = "needs_evidence"
+                record.update(status=status,review_pending=requested_review)
+                for stage in stages:
+                    if stage["task"]=="review":
+                        stage.update(status=status,reason=choice["gap"])
+        result.update(status=status,project_tasks=stages,project_id=project_id,private_input=record["private"],
+                      workflow_status="report_written",goal_status=(status if choice and choice["stance"]=="answered" and status!="completed"
+                                                                  else choice["stance"] if choice else status),
+                      evidence_funnel=dict(search_rounds=state.get("rounds",0),candidates=len(state.get("papers",[])),
+                          readable=sum(bool(x.get("text")) and x.get("access_level")!="metadata" for x in state.get("downloaded",[])),
+                          passages=len(state.get("hits",[])),supported_claims=len(synthesis.get("claims",[]))))
         save(dest / "result.json", result)
         record["artifact_hashes"]=project_tasks.artifact_hashes(dest,("synthesis.json","retrieval.json","result.json","documents.json"))
         save(dest/"project-tasks.json",record)
@@ -839,6 +943,8 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
                 return "acquire_explicit"
             if sources:
                 return "local_documents"
+            if selected_only:
+                return "report"
             return "prepare_query" if state["intent"].get("query_preparation_required") else ("discover" if network else "report")
         if mcp_servers and "mcp" not in state:
             return "mcp_tools"
@@ -846,16 +952,16 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
             return "protocol" if "experiment" in state.get("tasks",[]) else "report"
         if target in {"literature_review","evidence_review"} and (sources or prior.get("documents")):
             return "local_documents"
-        if state["intent"].get("query_preparation_required") and ((target == "literature_review" and network) or sources):
+        if state["intent"].get("query_preparation_required") and ((target in {"literature_review","evidence_review"} and network and not selected_only) or sources):
             return "prepare_query"
-        if target=="literature_review" and network and source_scope!="selected":
+        if target in {"literature_review","evidence_review"} and network and not selected_only:
             return "discover"
         if "experiment" in state.get("tasks",[]):
             return "protocol"
         return "local_documents" if sources else "report"
     graph.add_conditional_edges("classify_intent", route)
     graph.add_conditional_edges("mcp_tools", lambda s: "report" if s.get("error") or s.get("mcp", {}).get("handled") else route(s))
-    graph.add_conditional_edges("prepare_query", lambda s: "report" if s.get("error") else ("discover" if s["intent"]["intent"] in {"literature_review","literature_organize"} and network else "local_documents"))
+    graph.add_conditional_edges("prepare_query", lambda s: "report" if s.get("error") else ("discover" if s["intent"]["intent"] in {"literature_review","evidence_review","literature_organize"} and network and not selected_only else "local_documents"))
     for origin in ("fetch","local_documents","acquire_explicit"):
         graph.add_conditional_edges(origin,lambda s:"report" if s.get("error") else ("organize_library" if s["intent"]["intent"]=="literature_organize" else "index_documents"))
     graph.add_conditional_edges("organize_library", lambda s:"report")
@@ -866,15 +972,23 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
     for origin, target in [("discover", "fetch"),
                            ("index_documents", "retrieve"), ("execute", "report")]:
         graph.add_conditional_edges(origin, lambda state, target=target: "report" if state.get("error") else target)
-    graph.add_conditional_edges("synthesize",lambda s:"protocol" if not s.get("error") and "experiment" in s.get("tasks",[]) else "report")
+    def after_synthesis(state):
+        choice=state.get("synthesis",{}).get("decision")
+        if (not state.get("error") and choice and choice["stance"]!="answered"
+                and may_expand_sources(state) and state.get("rounds",0)<max_rounds):
+            return "discover"
+        return "protocol" if not state.get("error") and "experiment" in state.get("tasks",[]) else "report"
+    graph.add_conditional_edges("synthesize",after_synthesis)
     def after_retrieve(state):
         if state.get("error"):
             return "report"
         selected=bool(state.get("pinned_ids") or paper_refs or sources or prior.get("documents"))
-        insists_selected=bool(re.search(r"只(?:分析|精读|看|读|用|基于)|不要(?:联网|扩搜|扩展)|only (?:read|use)",question,re.I))
+        insists_selected=selected_sources_only(question)
         asks_expansion=bool(re.search(r"扩展(?:检索|搜索)|扩搜|补充(?:检索|查找)|search for (?:additional|other)",question,re.I))
         only_selected=source_scope=="selected" or insists_selected or (selected and source_scope=="auto" and not asks_expansion)
         if only_selected:
+            return "synthesize"
+        if literature_choices and state.get("hits"):
             return "synthesize"
         enough = len({h["document_id"] for h in state.get("hits", [])}) >= 2
         if project_tasks.missing_facets(question,state.get("hits",[])):

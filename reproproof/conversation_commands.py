@@ -210,6 +210,15 @@ def exact_reply(c, t, name, q, before, tasks, target):
             + "："
             + ("；".join(active) or "尚未登记约束")
         )
+        defaults = [v["body"] for v in before["items"] if v["kind"]=="project_rule"]
+        if defaults:
+            reply = f"当前条件 v{before['version']}。项目默认：" + "；".join(defaults)
+            if active:
+                reply += "。本会话明确条件优先：" + "；".join(active)
+            from .conversation_protocol import compile_conditions
+            metric = compile_conditions(before)["fields"]["primary_metric"]
+            if metric["parse_status"] == "resolved":
+                reply += "。当前主指标：" + metric["value"]
         if re.search("撤销|取消", q):
             with c.mem.db() as db:
                 gone = [

@@ -92,6 +92,16 @@ class ContextAssembler:
                 ]
             messages = envelope()
         if isinstance(data, dict) and (compact or before + output > window):
+            project = data.get("project_memory")
+            if project:
+                project = dict(project)
+                data["project_memory"] = project
+                for field in ("index", "recalled"):
+                    entries = list(project.get(field, []))
+                    project[field] = entries
+                    while entries and estimated_input(messages) + output > window:
+                        omitted.append(dict(section="project_memory."+field, source=entries.pop()["id"]))
+                        messages = envelope()
             for field in (
                 "prior_observations",
                 "observations",
@@ -109,7 +119,8 @@ class ContextAssembler:
                         keep.append(row)
                         continue
                     ref = row.get("ref") or row.get("message_id") or row.get("id") or row.get("message")
-                    if ref and (i < len(rows) - 2 or len(encoded(row)) > 1600):
+                    low_priority = i >= 2 if field=="recall" else i < len(rows)-2
+                    if ref and (low_priority or (field!="recall" and len(encoded(row)) > 1600)):
                         record = {
                             k: row[k]
                             for k in (
@@ -148,7 +159,7 @@ class ContextAssembler:
                     if not isinstance(rows, list):
                         continue
                     while rows and estimated_input(messages) + output > window:
-                        row = rows.pop(0)
+                        row = rows.pop(-1 if field=="recall" else 0)
                         omitted.append(
                             {
                                 "section": field,

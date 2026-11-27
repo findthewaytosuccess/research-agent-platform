@@ -9,6 +9,7 @@ import uuid
 from .chat_store import _content, _now, _identifier
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS chat_privacy(chat_id TEXT PRIMARY KEY, private_input INT NOT NULL);
 CREATE TABLE IF NOT EXISTS cm_owner(id TEXT PRIMARY KEY,pid INTEGER);
 CREATE TABLE IF NOT EXISTS cm_event(seq INTEGER PRIMARY KEY AUTOINCREMENT,chat TEXT NOT NULL,owner TEXT NOT NULL,kind TEXT NOT NULL,at TEXT NOT NULL,payload TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS cm_event_run ON cm_event(chat,owner,seq);
@@ -101,20 +102,33 @@ class Memory:
                 chat=chat, request=request, user_id=user, assistant_id=assistant
             ), True
 
-    def state(self, chat, version=None):
+    @staticmethod
+    def _state(db, chat, version=None):
+        row = db.execute("SELECT version FROM cm_head WHERE chat=?", (chat,)).fetchone()
+        v = (row[0] if row else 0) if version is None else version
+        items = [dict(r) for r in db.execute(
+            "SELECT id,kind,body,source,born,replaces FROM cm_item WHERE chat=? AND born<=? "
+            "AND (ended IS NULL OR ended>?) ORDER BY born,rowid", (chat,v,v))]
+        return dict(version=v,items=items)
+
+    def current(self, chat, query=None):
+        from . import project_memory
+        def snapshot(db):
+            return self._state(db,chat), project_memory.model_context(db,chat,query) if query is not None else None
         with self.db() as db:
-            row = db.execute(
-                "SELECT version FROM cm_head WHERE chat=?", (chat,)
-            ).fetchone()
-            v = (row[0] if row else 0) if version is None else version
-            items = [
-                dict(r)
-                for r in db.execute(
-                    "SELECT id,kind,body,source,born,replaces FROM cm_item WHERE chat=? AND born<=? AND (ended IS NULL OR ended>?) ORDER BY born,rowid",
-                    (chat, v, v),
-                )
-            ]
-            return dict(version=v, items=items)
+            db.execute("BEGIN")
+            if not any(project_memory.rule_changes(db,chat)):
+                return snapshot(db)
+        with self.db(True) as db:
+            project_memory.sync_rules(db,chat)
+            return snapshot(db)
+
+    def state(self, chat, version=None):
+        if version is None:
+            return self.current(chat)[0]
+        with self.db() as db:
+            db.execute("BEGIN")
+            return self._state(db,chat,version)
 
     def edit(self, chat, version, mid, question, changes):
         if not changes:
@@ -122,6 +136,8 @@ class Memory:
         if not isinstance(changes, list) or len(changes) > 16:
             raise ValueError("无效的状态增量")
         with self.db(True) as db:
+            from .project_memory import sync_rules
+            sync_rules(db,chat)
             src = db.execute(
                 "SELECT content FROM messages WHERE id=? AND chat_id=? AND role='user'",
                 (mid, chat),
@@ -212,19 +228,28 @@ class Memory:
             counts=dict(rows)
         return dict(calls=spent[0],accounted_tokens=spent[1],call_limit=call_limit,token_limit=token_limit,inflight_tokens=held[1],provider_tokens=counts.get("provider",0),estimated_tokens=counts.get("estimated_bytes",0),unknown_reserved_tokens=counts.get("unknown",0),window_bytes=window)
 
-    def recent_deliveries(self, chat, limit=3, *, version=None):
+    def recent_deliveries(self, chat, limit=3, *, version=None, for_context=False):
         """Read the assistant's published answer for each run in this chat only."""
         with self.db() as db:
             rows = db.execute(
                 """SELECT t.id AS run, t.revision, t.state_version, t.status,
-                          m.id AS message, substr(m.content, 1, 2000) AS answer
+                          m.id AS message, m.metadata_json, substr(m.content, 1, 2000) AS answer
                    FROM cm_task t JOIN messages m
                      ON m.id=t.assistant_id AND m.chat_id=t.chat AND m.role='assistant'
                    WHERE t.chat=? AND t.status IN ('completed','partial')
                      AND (? IS NULL OR t.state_version=?)
                    ORDER BY t.rowid DESC LIMIT ?""", (chat, version, version, limit),
             )
-            return [dict(row) for row in rows]
+            from .project_memory import dependency_filter
+            eligible = dependency_filter(db, chat)
+            published = []
+            for row in rows.fetchall():
+                entry = dict(row)
+                result = json.loads(entry.pop("metadata_json")).get("result") or {}
+                deps = result.get("project_memory_reads")
+                if not for_context or not deps or eligible(deps):
+                    published.append(entry)
+            return published
 
     def run_progress(self, chat, job):
         """Take one consistent snapshot of the run, its frozen inputs and its receipts."""
@@ -265,69 +290,75 @@ class Memory:
                 )
             ]
 
-    def recall(self, chat, query, limit=5, mid=None, since=None, until=None, task=None):
+    def recall(self, chat, query, limit=5, mid=None, since=None, until=None, task=None,
+               current_version=None, before_sequence=None, span_size=1100):
+        from . import memory_retrieval
+        from .project_memory import dependency_filter
         with self.db() as db:
-            rows = db.execute(
-                "SELECT id,sequence,role,metadata_json,content,created_at FROM messages WHERE chat_id=? AND content<>'' "
-                + ("AND id=?" if mid else "")
-                + " ORDER BY sequence DESC",
-                (chat, mid) if mid else (chat,),
-            )
+            conditions=["chat_id=?", "content<>''"]
+            params=[chat]
+            for column, op, value in (("id","=",mid),("created_at",">=",since),("created_at","<=",until),
+                                      ("sequence","<",before_sequence)):
+                if value is not None:
+                    conditions.append(column+op+"?")
+                    params.append(value)
             if task:
-                bound = db.execute(
-                    "SELECT assistant_id,request FROM cm_task WHERE id=? AND chat=?",
-                    (task, chat),
-                ).fetchone()
+                bound=db.execute("SELECT t.assistant_id,u.user_id FROM cm_task t JOIN cm_turn u ON u.chat=t.chat "
+                                 "AND u.request=t.request WHERE t.id=? AND t.chat=?",(task,chat)).fetchone()
                 if not bound:
                     return []
-                user = db.execute(
-                    "SELECT user_id FROM cm_turn WHERE request=? AND chat=?",
-                    (bound[1], chat),
-                ).fetchone()
-                allowed = {bound[0], user[0] if user else None}
-            else:
-                allowed = None
-            wanted = terms(query)
-            matches = []
-            for r in rows:
-                if allowed is not None and r["id"] not in allowed:
-                    continue
-                if (
-                    since
-                    and r["created_at"] < since
-                    or until
-                    and r["created_at"] > until
-                ):
-                    continue
-                score = len(wanted & terms(r["content"])) + (
-                    4 if query and query.casefold() in r["content"].casefold() else 0
-                )
-                if not score and not (mid or task or since or until):
-                    continue
-                text, start = excerpt(r["content"], query, 550)
-                historic = [
-                    dict(x)
-                    for x in db.execute(
-                        "SELECT id,ending FROM cm_item WHERE chat=? AND source=? AND ended IS NOT NULL",
-                        (chat, r["id"]),
-                    )
-                ]
-                matches.append(
-                    (
-                        score,
-                        r["sequence"],
-                        dict(
-                            message_id=r["id"],
-                            role=r["role"],
-                            text=text,
-                            start=start,
-                            time=r["created_at"],
-                            historical=historic,
-                            research_state_version=(json.loads(r["metadata_json"]).get("result") or {}).get("state_version") if r["role"] == "assistant" else None,
-                        ),
-                    )
-                )
-            return [r[2] for r in sorted(matches, key=lambda x: (-x[0], -x[1]))[:limit]]
+                conditions.append("id IN (?,?)")
+                params.extend((bound[0],bound[1]))
+            rows=db.execute("SELECT id,sequence,role,metadata_json,content,created_at FROM messages WHERE "+
+                            " AND ".join(conditions)+" ORDER BY sequence DESC",params).fetchall()
+            if current_version is not None:
+                ended=self._ended_sources(db,chat,current_version)
+                eligible=dependency_filter(db,chat)
+                rows=[r for r in rows if not self._historical(r,ended,current_version,eligible)]
+            as_of = memory_retrieval.cutoff(query)
+            if as_of:
+                rows = [r for r in rows if r["created_at"][:10] <= as_of]
+            selected=memory_retrieval.select(rows,query,limit,bool(mid or task or since or until))
+            results=[]
+            for row,weights,group in selected:
+                text,start=memory_retrieval.passage(row["content"],weights,span_size)
+                historic=[dict(x) for x in db.execute(
+                    "SELECT id,ending FROM cm_item WHERE chat=? AND source=? AND ended IS NOT NULL",(chat,row["id"]))]
+                result=json.loads(row["metadata_json"]).get("result") or {}
+                results.append(dict(message_id=row["id"],role=row["role"],text=text,start=start,end=start+len(text),
+                    length=len(row["content"]),time=row["created_at"],session=group,historical=historic,
+                    research_state_version=result.get("state_version") if row["role"]=="assistant" else None))
+            return results
+
+    def neighbors(self,chat,ids,before_mid=None):
+        """Locate adjacent original messages within the same dated source session."""
+        from .memory_retrieval import session
+        found=[]
+        with self.db() as db:
+            bound = db.execute("SELECT sequence FROM messages WHERE chat_id=? AND id=?",(chat,before_mid)).fetchone() if before_mid else None
+            if before_mid and not bound:return []
+            for mid in ids:
+                anchor=db.execute("SELECT sequence,created_at,metadata_json,content FROM messages WHERE chat_id=? AND id=?",(chat,mid)).fetchone()
+                if not anchor:continue
+                for op,order in (("<","DESC"),(">","ASC")):
+                    row=db.execute("SELECT id,sequence,created_at,metadata_json,content FROM messages WHERE chat_id=? AND sequence"+op+
+                                   "? ORDER BY sequence "+order+" LIMIT 1",(chat,anchor["sequence"])).fetchone()
+                    if row and (not bound or row["sequence"]<bound[0]) and row["content"] and session(row)==session(anchor):
+                        found.append(row["id"])
+        return list(dict.fromkeys(found))
+
+    @staticmethod
+    def _ended_sources(db,chat,version):
+        return {r[0] for r in db.execute("SELECT DISTINCT source FROM cm_item WHERE chat=? AND ended<=?",(chat,version))}
+
+    @staticmethod
+    def _historical(row, ended, version, eligible=None):
+        metadata = json.loads(row["metadata_json"])
+        result = metadata.get("result") or {}
+        deps = result.get("project_memory_reads")
+        return (metadata.get("project_memory_command") or row["id"] in ended
+                or result.get("state_version") not in (None,version)
+                or (deps and (eligible is None or not eligible(deps))))
 
     def summary(self, chat):
         with self.db() as db:
@@ -344,6 +375,7 @@ class Memory:
     def compact(self, chat, active, until, meter, threshold):
         old = self.summary(chat)
         with self.db() as db:
+            ended = self._ended_sources(db,chat,active)
             rows = list(
                 db.execute(
                     "SELECT sequence,id,role,content,metadata_json FROM messages WHERE chat_id=? AND sequence>? AND sequence<? ORDER BY sequence",
@@ -358,6 +390,8 @@ class Memory:
                 break
             result = json.loads(r["metadata_json"]).get("result") or {}
             t = r["content"]
+            if self._historical(r, ended, active):
+                t = "历史来源 " + r["id"] + "（按消息 ID 可回查）"
             if r["role"] == "assistant" and result.get("revision") and result.get("state_version") != active:
                 t = "历史实验工件 " + str(result["revision"]) + "，可按其原始条件查询。"
             batch.append(
@@ -401,19 +435,26 @@ class Memory:
         return self.summary(chat)
 
     def context(self, chat, mid, question, meter=None, threshold=8500, capacity=32000):
-        active = self.state(chat)
+        active, project = self.current(chat,question)
         summary = self.summary(chat)
         summary_error = None
         with self.db() as db:
             seq = db.execute(
                 "SELECT sequence FROM messages WHERE chat_id=? AND id=?", (chat, mid)
             ).fetchone()[0]
+            ended = self._ended_sources(db,chat,active["version"])
+            from .project_memory import dependency_filter
+            eligible = dependency_filter(db,chat)
             recent = list(
                 db.execute(
-                    "SELECT id,role,metadata_json,content FROM messages WHERE chat_id=? AND sequence<? AND content<>'' ORDER BY sequence DESC LIMIT 12",
+                    "SELECT id,role,metadata_json,content,created_at FROM messages WHERE chat_id=? AND sequence<? AND content<>'' ORDER BY sequence DESC LIMIT 12",
                     (chat, seq),
                 )
             )
+            from .memory_retrieval import cutoff
+            as_of = cutoff(question)
+            recent = [r for r in recent if (not as_of or r["created_at"][:10] <= as_of)
+                      and not self._historical(r,ended,active["version"],eligible)]
         if meter:
             try:
                 summary = self.compact(chat, active["version"], seq, meter, threshold)
@@ -422,7 +463,7 @@ class Memory:
         pack = dict(
             current=question,
             active=active,
-            summary=summary["data"] if summary.get("state_version") == active["version"] else {},
+            summary=summary["data"] if not as_of and summary.get("state_version") == active["version"] else {},
             summary_version=summary["version"],
             summary_cursor=summary["cursor"],
             tasks=self.tasks(chat)[-12:],
@@ -430,6 +471,11 @@ class Memory:
             recall=[],
             summary_error=summary_error,
         )
+        if project:
+            if as_of:
+                project = {**project, **{key:[r for r in project[key] if r["created_at"][:10]<=as_of]
+                                         for key in ("index","recalled")}}
+            pack["project_memory"] = project
         with self.db() as db:
             pack["artifact_index"]=[dict(r) for r in db.execute("SELECT sid,revision,step,ref,state_version FROM cm_observation WHERE chat=? AND state_version=? ORDER BY rowid DESC LIMIT 12",(chat,active["version"]))]
         compact_q = (
@@ -447,8 +493,7 @@ class Memory:
                     if v["message_id"] != mid
                 ]
                 + [
-                    v for v in self.recall(chat, compact_q, 7) if v["message_id"] != mid and
-                    v.get("research_state_version") in (None, active["version"])
+                    v for v in self.recall(chat, compact_q, 7, current_version=active["version"],before_sequence=seq)
                 ],
             ),
             (
@@ -460,7 +505,7 @@ class Memory:
                         text=excerpt(r["content"], compact_q, 480)[0],
                         length=len(r["content"]),
                     )
-                    for r in recent if (json.loads(r["metadata_json"]).get("result") or {}).get("state_version") in (None, active["version"])
+                    for r in recent
                 ],
             ),
         ):

@@ -123,7 +123,7 @@ def dialect(sql):
         return (f"(CASE JSON_TYPE({expression}) WHEN 'NULL' THEN NULL "
                 f"WHEN 'BOOLEAN' THEN IF(JSON_UNQUOTE({expression})='true',1,0) "
                 f"ELSE JSON_UNQUOTE({expression}) END)")
-    sql = re.sub(r"json_extract\((\w+),'([^']+)'\)", scalar, sql, flags=re.I)
+    sql = re.sub(r"json_extract\(((?:\w+\.)?\w+),'([^']+)'\)", scalar, sql, flags=re.I)
     sql = re.sub(r'\browid\b', '_storage_order', sql, flags=re.I)
     sql = re.sub(r'ON CONFLICT\(chat_id\) DO UPDATE SET (\w+)=excluded\.\1',
                  r'ON DUPLICATE KEY UPDATE \1=VALUES(\1)', sql, flags=re.I)

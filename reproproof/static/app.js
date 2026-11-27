@@ -44,6 +44,7 @@ function toast(text, error = false) {
   toast.timer = setTimeout(() => { $('toast').hidden = true; }, 4200);
 }
 function safeLink(raw) {
+  if (typeof raw==='string' && /^\/\?chat=[0-9a-f]{32}#message-[0-9a-f]{32}$/.test(raw)) return raw;
   if(typeof raw==='string' && /^\/deep-research\?session=[0-9a-f]{32}(&[a-z]+=[a-z0-9-]+)*$/.test(raw))return raw;
   if (typeof raw !== 'string') return null;
   if (raw.startsWith('/artifacts/') && !raw.includes('\\')) return raw;
@@ -244,7 +245,9 @@ async function loadChat(id, navigation=true) {
   const pending = [...state.messages].reverse().filter(m => m.role === 'assistant' && m.job_id && !m.result && (!m.content || ['pending', 'running', 'queued'].includes(m.status)));
   for(const task of pending)watchTurn(id,task.job_id);
   showConversationState().catch(()=>{});
-  scrollToBottom(true);
+  const sourceMessage=/^#message-([0-9a-f]{32})$/.exec(location.hash);
+  const origin=sourceMessage && document.getElementById('message-'+sourceMessage[1]);
+  if (origin) origin.scrollIntoView({block:'center'}); else scrollToBottom(true);
 }
 function newChat(projectId=null, navigation=true) {
   saveDraft(); state.chatSeq++; if($('search-dialog').open)$('search-dialog').close(); closePopovers(); closeDrawer();
@@ -256,12 +259,15 @@ function newChat(projectId=null, navigation=true) {
   state.selectedManuscript = null; renderManuscriptSelector();
   $('chat-title').textContent = '新的研究'; $('paper-refs').value = ''; selectFiles('sources', []); selectFiles('cases', []); $('plan-only').checked = false; updateSelections(); renderMessages(); renderHistory(); restoreDraft(); closeSidebar(); $('composer-state').textContent = '根据证据回答，重要结论请核验。';
   try { accountLocal.removeItem('reproproof-current-chat'); } catch (_) {}
+  $('project-memory-panel').hidden=true;
+  if ($('conversation-memory').open) showConversationState().catch(e=>toast(e.message,true));
   $('question').focus();
 }
 
 function renderMessage(message) {
   const article = el('article', 'message ' + (message.role === 'user' ? 'user' : 'assistant'));
   article.dataset.messageId = message.id || message.job_id || '';
+  if (message.id) article.id='message-'+message.id;
   if (message.role === 'user') { article.append(el('div', 'user-bubble', message.content || '')); return article; }
   const heading = el('div', 'assistant-heading');
   const avatar = el('span', 'assistant-avatar'); avatar.setAttribute('aria-hidden', 'true');
@@ -550,6 +556,97 @@ async function watchTurn(chat,id){
     await new Promise(r=>setTimeout(r,900));}}
   catch(e){if(chat===state.chatId)$('composer-state').textContent=e.message}finally{watchingTurns.delete(id);}
 }
+function renderProjectMemory(chat, memory, update, button) {
+  const panel=$('project-memory-panel'), rules=$('project-memory-rules'), notes=$('project-memory-notes');
+  const generation=(panel.renderGeneration || 0)+1;
+  panel.renderGeneration=generation;
+  const scopeKey=memory ? [chat,memory.project,memory.private,memory.revision].join('/') : '';
+  if(panel.memoryScope!==scopeKey) {
+    panel.memoryScope=scopeKey;
+    panel.selectedNote=null;
+    $('project-memory-query').value='';
+  }
+  rules.replaceChildren(); notes.replaceChildren();
+  panel.hidden=!memory;
+  if (!memory) return;
+  const at={project:memory.project,private:memory.private,revision:memory.revision};
+  const run=q=>update(q,{memory_at:at});
+  function editRule(name, value) {
+    const title=name || prompt('约定名称，例如“主指标”')?.trim();
+    if (!title) return;
+    const body=prompt('适用于本项目的默认约定',value || '')?.trim();
+    if (body) run('/memory set '+title+' = '+body);
+  }
+  function origin(entry) {
+    return button('查看原话',async()=>{
+      try {
+        await loadChat(entry.chat);
+        if (state.chatId===entry.chat) {
+          document.querySelector('[data-message-id="'+CSS.escape(entry.source)+'"]')?.scrollIntoView({block:'center'});
+        }
+      } catch(e) { toast(e.message,true); }
+    });
+  }
+  for(const [name,rule] of Object.entries(memory.rules)) {
+    const row=el('p','',name+' · '+rule.text+' ');
+    if (rule.source_visible) row.append(origin(rule));
+    row.append(button('编辑',()=>editRule(name,rule.text)),button('撤销',()=>run('/memory unset '+name)));
+    rules.append(row);
+  }
+  $('project-memory-add').onclick=()=>editRule();
+  const toggle=$('project-memory-auto'); toggle.checked=memory.auto;
+  toggle.onchange=()=>run('/memory auto '+(toggle.checked?'on':'off'));
+  const endpoint='/api/conversations/'+chat+'/project-memory';
+  let searchVersion=0;
+  const rows=new Map();
+  function renderNotes(index) {
+    if (panel.renderGeneration!==generation) return;
+    if (!index.some(entry=>entry.id===panel.selectedNote)) panel.selectedNote=null;
+    const next=[];
+    for (const entry of index) {
+      // Keep the same DOM node across a search response so an in-flight read can finish.
+      let row=rows.get(entry.id);
+      if (!row) {
+        row=el('p');
+        const detail=el('span');
+        const readDetail=async()=>{
+          if (panel.selectedNote!==entry.id) {
+            for (const sibling of rows.values()) sibling.lastElementChild.replaceChildren();
+          }
+          panel.selectedNote=entry.id;
+          try {
+            const response=await api(endpoint+'?ref='+encodeURIComponent(entry.id));
+            if(state.chatId!==chat || panel.renderGeneration!==generation ||
+               panel.selectedNote!==entry.id || !row.isConnected) return;
+            const item=response.detail;
+            detail.replaceChildren(el('span','',item.text+' · 条件 v'+item.state_version+' · '+item.created_at+' '),origin(item));
+            if(item.type==='research'){
+              const a=el('a','','打开研究版本');
+              a.href='/deep-research?session='+encodeURIComponent(item.sid)+'&revision='+encodeURIComponent(item.revision)+'&chat='+encodeURIComponent(item.chat);
+              detail.append(a);
+            }
+            detail.append(button('从项目记忆隐藏',()=>run('/memory forget '+entry.id)));
+          } catch(e) { if (panel.renderGeneration===generation) toast(e.message,true); }
+        };
+        row.append(button((entry.type==='research'?'研究回执':'历史决定')+' · '+entry.text,readDetail),detail);
+        rows.set(entry.id,row);
+        if (panel.selectedNote===entry.id) readDetail();
+      }
+      next.push(row);
+    }
+    notes.replaceChildren(...next);
+    for (const [id,row] of rows) if (!row.isConnected) rows.delete(id);
+  }
+  renderNotes(memory.index);
+  $('project-memory-find').onclick=async()=>{
+    const seq=++searchVersion;
+    try {
+      const result=await api(endpoint+'?q='+encodeURIComponent($('project-memory-query').value));
+      if (state.chatId===chat && seq===searchVersion && result?.project===at.project && result.revision===at.revision)
+        renderNotes(result.index);
+    } catch(e) {toast(e.message,true);}
+  };
+}
 async function showConversationState(){
   const chat=state.chatId;const data=chat?await api('/api/conversations/'+chat+'/state'):{version:0,items:[],tasks:[]};if(chat!==state.chatId)return;
   const budget = data.budget;
@@ -565,9 +662,17 @@ async function showConversationState(){
     }
     $('memory-tasks').append(details);
   }
-  async function update(message,extra){try{await api('/api/turns',{question:message,chat_id:chat,request_id:crypto.randomUUID().replaceAll('-',''),sources:[],cases:[],max_actions:1,max_experiments:0,provider:$('provider').value,mode:'agent',network:false,...extra});await refreshTurnChat(chat)}catch(e){toast(e.message,true)}}
+  async function update(message,extra){
+    if (state.chatId !== chat) return;
+    try {
+      const receipt=await api('/api/turns',{question:message,chat_id:chat,request_id:crypto.randomUUID().replaceAll('-',''),sources:[],cases:[],max_actions:1,max_experiments:0,provider:$('provider').value,mode:'agent',network:false,...extra});
+      if (receipt.action === 'error') toast(receipt.reply,true);
+      if (state.chatId === chat) await refreshTurnChat(chat);
+    } catch(e) { toast(e.message,true); }
+  }
   function button(label,fn){const b=el('button','',label);b.type='button';b.onclick=fn;return b}
-  for(const v of data.items){const p=el('p','',v.body+' ');p.append(button('查看原话',()=>document.querySelector('[data-message-id="'+CSS.escape(v.source)+'"]')?.scrollIntoView({block:'center'})),button('修正',()=>{const q=prompt('更新这项研究条件',v.body);if(q?.trim())update(q.trim(),{edit:[{op:'replace',kind:v.kind,quote:q.trim(),target:v.id}]})}),button('撤销',()=>{const q='撤销条件：'+v.body;update(q,{edit:[{op:'retract',kind:v.kind,quote:q,target:v.id}]})}));$('memory-tasks').append(p)}
+  renderProjectMemory(chat,data.project_memory,update,button);
+  for(const v of data.items.filter(item=>item.kind!=="project_rule")){const p=el('p','',v.body+' ');p.append(button('查看原话',()=>document.querySelector('[data-message-id="'+CSS.escape(v.source)+'"]')?.scrollIntoView({block:'center'})),button('修正',()=>{const q=prompt('更新这项研究条件',v.body);if(q?.trim())update(q.trim(),{edit:[{op:'replace',kind:v.kind,quote:q.trim(),target:v.id}]})}),button('撤销',()=>{const q='撤销条件：'+v.body;update(q,{edit:[{op:'retract',kind:v.kind,quote:q,target:v.id}]})}));$('memory-tasks').append(p)}
   for(const t of data.tasks){const p=el('p','',t.status+' · '+t.progress.slice(0,100)+' ');if(['queued','running','paused','pause_requested'].includes(t.status)){const paused=t.status.startsWith('pause');p.append(button(paused?'继续':'暂停',()=>update(paused?'继续研究':'暂停研究',{target:t.id,command:paused?'resume':'pause'})),button('取消',()=>update('取消研究',{target:t.id,command:'cancel'})))}if(t.revision){const a=el('a','','打开研究版本');a.href='/deep-research?session='+t.sid+'&revision='+t.revision+'&chat='+chat;p.append(a)}$('memory-tasks').append(p)}
 }
 document.querySelector('a[href="/deep-research"]')?.addEventListener('click',e=>{if(state.chatId){e.preventDefault();location.href='/deep-research?chat='+state.chatId}});

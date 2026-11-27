@@ -16,15 +16,18 @@ def identity(paper):
     return paper.get("arxiv_id") or paper.get("doi") or paper["id"]
 
 
+def mirror_path(paper,root):
+    ar=paper.get("arxiv_id") or ""
+    return Path(root)/"public-mirror"/(ar+".json") if re.fullmatch(r"\d{4}\.\d{4,5}(v\d+)?",ar) else None
+
+
 def acquire(paper, root, folder, meter, online):
     if paper["access_level"] == "fulltext":
         return "already_readable"
     if not paper.get("public"):
         return "private_no_public_lookup"
     ar = paper.get("arxiv_id") or ""
-    mirror = None
-    if re.fullmatch(r"\d{4}\.\d{4,5}(v\d+)?", ar):
-        mirror = Path(root) / "public-mirror" / (ar + ".json")
+    mirror = mirror_path(paper,root)
     if mirror and mirror.is_file():
         body = json.loads(mirror.read_bytes())
         if (

@@ -201,8 +201,8 @@ def cited(seed, pool, forward=False):
     ]
 
 
-def discover(query, meter, remaining, store):
-    from ..papers import _search_one, deduplicate, _fetch_provider_paper
+def discover(query, meter, remaining, store, *, probe_topic=None):
+    from ..papers import _search_one, screen_discovery, _fetch_provider_paper, acquisition_leads
     from ..paper_access import _verified_provider_result
 
     found = []
@@ -212,13 +212,21 @@ def discover(query, meter, remaining, store):
             break
         meter.consume("search_requests")
         try:
-            batch = _search_one(provider, query, remaining)
+            batch = _search_one(provider, query, min(24,max(remaining,remaining*3)))
             found += batch
             status.append([provider, len(batch)])
         except (ValueError, OSError) as e:
             status.append([provider, getattr(e, "status", "unavailable")])
     docs = []
-    for d in deduplicate(found, query)[:remaining]:
+    from .model import save
+    selected, screening = screen_discovery(found, query)
+    receipt = dict(query=query,provider_responses=status,raw_results=len(found),eligible=len(selected),
+                   excluded=screening.get("excluded",[])[:12],access_attempts=[])
+    if probe_topic and len(selected)<remaining:
+        leads=acquisition_leads(found,selected,probe_topic,min(2,remaining-len(selected)))
+        selected.extend(leads)
+        receipt["provisional_ids"]=[p["id"] for p in leads]
+    for d in selected[:remaining]:
         body = d.get("abstract") or ""
         level = "abstract" if body else "metadata"
         if (
@@ -232,9 +240,11 @@ def discover(query, meter, remaining, store):
                 if _verified_provider_result(native, d):
                     body = native["text"]
                     level = "fulltext"
-            except (ValueError, OSError):
-                pass
+            except (ValueError, OSError) as exc:
+                receipt["access_attempts"].append(dict(id=d["id"],status=getattr(exc,"status",type(exc).__name__)))
         docs.append({**d, "text": body, "access_level": level, "public": True})
+    receipt["returned"]=[{"id":p["id"],"access_level":p["access_level"]} for p in docs]
+    save(Path(store)/"paper-discovery.json",receipt)
     return docs, status
 
 

@@ -30,6 +30,23 @@ class SynthesisTests(unittest.TestCase):
         payload["comparisons"][0]["evidence"].append({"chunk_id": "b", "quote": "independent sample batches"})
         self.assertEqual(len(validate_synthesis(payload, self.hits)["comparisons"]), 1)
 
+    def test_repair_keeps_verified_rows_without_publishing_unsupported_numbers(self):
+        from reproproof.project_tasks import review_outcome
+        valid = self.payload()
+        valid["comparisons"] = [{"statement": "两篇论文分别描述了测量和校准。",
+                                 "evidence": [{"chunk_id":"a","quote":self.hits[0]["text"]},
+                                              {"chunk_id":"b","quote":self.hits[1]["text"]}]}]
+        invalid = {"statement":"The measured value is 999 K.", "evidence":valid["claims"][0]["evidence"]}
+        response = {**valid, "claims":[*valid["claims"], invalid]}
+        result = synthesize("Compare the methods", self.hits, "deepseek", respond=lambda _: response)
+        self.assertEqual(result["mode"], "partial_model_synthesis")
+        self.assertEqual(len(result["comparisons"]), 1)
+        self.assertEqual(result["claims"], validate_synthesis(valid, self.hits)["claims"])
+        self.assertEqual(result["rejected_rows"][0]["index"], 1)
+        self.assertEqual(review_outcome(result, self.hits, True), "partial")
+        with self.assertRaises(ValueError):
+            synthesize("test", self.hits, "deepseek", respond=lambda _: {**valid, "claims":[invalid], "comparisons":[]})
+
     def test_metadata_cannot_be_promoted_and_offline_is_labelled(self):
         self.hits[0]["access_level"] = "metadata"
         with self.assertRaises(ValueError):

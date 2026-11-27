@@ -219,3 +219,7 @@ body.tool-page{height:auto;min-height:100dvh;overflow:auto;background:#fff;color
 .assistant-avatar::before{content:'R';user-select:none}
 .assistant-content h3 a{color:inherit;text-decoration:underline;text-decoration-color:#aaa;text-underline-offset:3px}
 .assistant-content h3 a:hover{text-decoration-color:currentColor}
+#project-memory-panel{max-height:min(38vh,24rem);overflow:auto;overflow-wrap:anywhere}
+#project-memory-panel label{display:inline-flex;align-items:center;gap:.4rem;margin:.3rem .5rem}
+#project-memory-panel button,#project-memory-panel a{margin:.15rem .25rem .15rem 0}
+#project-memory-notes p>span:not(:empty){display:block;margin:.25rem 0 .65rem}

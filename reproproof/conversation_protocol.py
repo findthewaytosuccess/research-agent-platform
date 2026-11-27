@@ -128,6 +128,14 @@ def compile_conditions(state, instruction=""):
                     )
                 )
 
+            # A reference to registered fields delegates to the frozen ledger. Remove only
+            # the bounded reference phrase for ambiguity checks. Explicit values still parse.
+            field_name = r"(?:训练比例|训练占比|主指标|主要指标)"
+            mention = re.sub(
+                rf"(?:沿用|按(?:照)?|使用|采用)(?:本|当前|已有|该)?项目(?:约定|已登记|登记|已设定|既定)?的?{field_name}"
+                rf"(?:\s*(?:和|与|及|、)\s*{field_name})*(?=$|\s|报告|评估|核验|计算|执行|运行|进行)",
+                "", clause,
+            )
             split_ratios = list(_split_fractions(clause))
             for fraction, problem in split_ratios:
                 if problem:
@@ -137,7 +145,7 @@ def compile_conditions(state, instruction=""):
                 else:
                     record("train_fraction", fraction)
             if not split_ratios and re.search(
-                r"训练(?:比例|占比|集比例|集占)|划分比例|train(?:ing)? fraction", clause, re.I
+                r"训练(?:比例|占比|集比例|集占)|划分比例|train(?:ing)? fraction", mention, re.I
             ):
                 record("train_fraction", None, "ambiguous", "请明确训练比例")
             if re.search(
@@ -170,7 +178,7 @@ def compile_conditions(state, instruction=""):
                     re.split(r"改为|改用|换成|替换为|改成", clause)[-1]
                 )
             ]
-            if _ROLE.search(clause) or (
+            if _ROLE.search(mention) or (
                 names
                 and re.search(r"不用|不要|排除|改用|改为|评估|评分|评价指标", clause)
             ):
@@ -241,6 +249,13 @@ def compile_conditions(state, instruction=""):
                 else None
             ),
         )
+    shared = [dict(item, kind="constraint") for item in state.get("items", []) if item["kind"] == "project_rule"]
+    if shared:
+        project_fields = compile_conditions({"items": shared})["fields"]
+        for key, field in fields.items():
+            inherited = project_fields[key]
+            if field["parse_status"] == "unspecified" and inherited["parse_status"] != "unspecified":
+                fields[key] = {**inherited, "scope": "project"}
     return dict(
         revision=state.get("state_version", state.get("version")),
         effective_scope="forecast",

@@ -1,4 +1,5 @@
 """Render resource leads separately from acquired scholarly evidence."""
+import re
 from urllib.parse import quote
 
 from .web_search import safe_result_url
@@ -47,6 +48,80 @@ def web_search_lines(result):
         if error.get("status") != "not_configured":
             lines.append("- " + _label(error.get("message")))
     return lines
+
+
+def scholarly_source_notice(outcomes):
+    labels = {"arxiv": "arXiv", "europepmc": "Europe PMC", "crossref": "Crossref", "openalex": "OpenAlex"}
+    reasons = {"rate_limited": "限流", "connection_error": "连接中断或超时", "auth_required": "需要认证",
+               "access_denied": "访问受限", "invalid_response": "返回数据异常"}
+    unavailable = [labels[s["provider"]] + "（" + reasons.get(s["status"], "请求失败") + "）"
+                   for s in outcomes if s.get("provider") in labels and s.get("status") not in {"ok", "no_results"}]
+    return "本轮未能检索的来源：" + "、".join(unavailable) + "。" if unavailable else ""
+
+
+def _source_excerpt(document, hits, wanted):
+    from .papers import _terms
+    if document["access_level"] == "metadata":
+        return None
+    abstract = document.get("abstract")
+    passages = [abstract] if abstract else [h["text"] for h in hits if h["document_id"] == document["id"]]
+    sentences = []
+    for passage in passages:
+        text = " ".join(re.sub(r"\[P\d+:L\d+\]", " ", passage).split())
+        for sentence in re.split(r"(?<=[。！？])|(?<=[.!?])\s+", text):
+            if len(sentence) >= 16 and not sentence.casefold().startswith(document["title"].casefold()):
+                sentences.append(sentence)
+    if not sentences:
+        return None
+
+    def rank(sentence):
+        method = re.search(r"\b(?:using|used|measured|measurements?|experiment(?:s|al)?|simulat(?:ed|ions?)|"
+                           r"investigat(?:e|ed)|tested|evaluated|compared|predicted|presents?|found)\b|采用|测量|实验|模拟|观察到",
+                           sentence, re.I)
+        return bool(method), len(wanted & _terms(sentence))
+
+    excerpt = max(sentences, key=rank)
+    label = "摘要" if abstract or document["access_level"] == "abstract" else "全文"
+    return label + "摘录：" + excerpt[:320] + ("…" if len(excerpt) > 320 else "")
+
+
+def offline_search_answer(topic, documents, hits, comparisons, providers):
+    """Present topic-screened papers with excerpts from recorded abstracts or retrieved passages."""
+    from .analyst.literature_view import literal, reference
+    from .papers import _terms
+
+    notice = scholarly_source_notice(providers)
+    label = literal(topic)
+    if not documents:
+        return "\n\n".join(filter(None, [
+            f"本轮没有取得与「{label}」匹配的文献。可以换用同义检索词，或提供已知论文的 DOI。",
+            notice,
+        ]))
+    lines = [f"检索主题：**{label}**。本轮列出 {len(documents)} 篇文献。"]
+    method_quotes = {s["document_id"]: ev["quote"] for c in comparisons
+                     for s, ev in zip(c.get("methods", []), c["evidence"])}
+    wanted = _terms(topic)
+    for number, doc in enumerate(documents, 1):
+        lines.extend(["", f"### {number}. {reference(doc)}"])
+        excerpt = ("方法原文：" + re.sub(r"\[P\d+:L\d+\]\s*", "", method_quotes[doc["id"]])
+                   if doc["id"] in method_quotes else _source_excerpt(doc, hits, wanted))
+        if excerpt:
+            lines.extend(["", literal(excerpt)])
+
+    if comparisons:
+        excerpts_only = all(c.get("grounding", {}).get("status") == "method_excerpts_only" for c in comparisons)
+        if excerpts_only:
+            lines.extend(["", f"已定位 {len(method_quotes)} 篇论文的方法原句。跨论文的解释仍待核对，可用 DeepSeek Key 登录后继续比较。"])
+        else:
+            lines.extend(["", "### 证据比较", ""])
+            lines.extend(c["statement"] for c in comparisons)
+    elif not hits:
+        lines.extend(["", "目前没有可用于方法比较的检索片段。需要补入含研究方法和结果的摘要或全文。"])
+    else:
+        lines.extend(["", "当前为离线摘录模式。比较各研究的方法、测试条件和证据缺口，可用 DeepSeek Key 登录后继续调研。"])
+    if notice:
+        lines.extend(["", notice])
+    return "\n".join(lines)
 
 
 def paper_access_lines(paper):

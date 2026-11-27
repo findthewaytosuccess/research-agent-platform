@@ -30,6 +30,7 @@ ARTIFACT_NAMES = {
     "verification.json", "receipt.json", "report.md", "snapshot.json",
     "manifest.json", "INCOMPLETE.txt", "discovered-papers.md", "decisions.json",
     "intent.json", "documents.json", "papers.json", "index.json", "retrieval.json", "synthesis.json",
+    "research_report.md", "method-comparison.json", "evidence.md", "comparison.csv", "claim_support.json",
     "result.json", "graph-trace.json", "progress.json", "protocol-proposal.json", "graph.mmd", "synthesis-attempts.json",
     "source.txt", "metadata.json", "mcp-results.json", "mcp-summary.json", "conversation-context.json",
     "plan.html", "report.html", "plan.md", "plan-sources.json", "reproduction-plan.json", "reproduction-sources.json",
@@ -70,9 +71,11 @@ def chat_answer(result, study, report_text):
     """Keep audit details in artifacts; show task-level answers in the conversation."""
     from .project_tasks import metric_summary
     tasks=result.get("project_tasks") or []
+    if result.get("decision") and len(tasks)<=2:
+        return result["decision"]["text"]
     labels={"review":"资料取证","experiment":"实验核验","report":"研究报告"}
     if len(tasks)>2:
-        lines=["**研究任务进度**"]
+        lines=([result["decision"]["text"],""] if result.get("decision") else [])+["**研究任务进度**"]
         for task in tasks:
             lines.append("- "+labels.get(task["task"],task["task"])+" · "+task["status"]+(" · "+task["reason"] if task.get("reason") else ""))
         lines.extend(["","**报告摘录**"])
@@ -127,12 +130,8 @@ def chat_answer(result, study, report_text):
     if result.get("organized"):
         org=result["organized"]; counts=org.get("ingest",{})
         records = counts.get("records", [])
-        labels = {"arxiv": "arXiv", "europepmc": "Europe PMC", "crossref": "Crossref", "openalex": "OpenAlex"}
-        reasons = {"rate_limited": "限流", "connection_error": "连接中断或超时", "auth_required": "需要认证",
-                   "access_denied": "访问受限", "invalid_response": "返回数据异常"}
-        unavailable = [labels[s["provider"]] + "（" + reasons.get(s["status"], "请求失败") + "）"
-                       for s in result.get("search_providers", []) if s.get("provider") in labels and s.get("status") not in {"ok", "no_results"}]
-        notice = "本轮未能检索的来源：" + "、".join(unavailable) + "。" if unavailable else ""
+        from .resource_reporting import scholarly_source_notice
+        notice = scholarly_source_notice(result.get("search_providers", []))
         if not records:
             return "\n".join(filter(None, [result.get("stop_reason") or "本轮未取得可入库的文献。", notice]))
         full = sum(p.get("access_level") == "fulltext" for p in records)
@@ -155,6 +154,8 @@ def chat_answer(result, study, report_text):
                 lines += ["  - 独立核验指标：" + metric_summary(claim.get("metrics",{}))]
         lines += ["", "结论仅适用于本轮输入、方法和容差；完整协议与回执可在“证据”中查看。"]
         return "\n".join(lines)
+    if result.get("answer") and result.get("intent", {}).get("intent") == "literature_review":
+        return result["answer"]
     path = study / "synthesis.json"
     if path.is_file():
         synthesis = json.loads(path.read_text(encoding="utf-8"))
@@ -167,6 +168,10 @@ def chat_answer(result, study, report_text):
             if synthesis.get(key):
                 lines += ["### " + heading, ""]
                 for item in synthesis[key]:
+                    if item.get("methods"):
+                        from .method_comparison import format_methods
+                        lines.extend([format_methods(item), ""])
+                        continue
                     references = []
                     for ev in item["evidence"]:
                         hit = hits.get(ev["chunk_id"], {})
@@ -176,6 +181,12 @@ def chat_answer(result, study, report_text):
                                 references.append(link)
                     lines += ["- " + item["statement"] + (" " + "、".join(references) if references else "")]
                 lines += [""]
+        if synthesis.get("method_review") and (study / "documents.json").is_file():
+            from .analyst.literature_view import reference
+            covered = {m["document_id"] for c in synthesis["comparisons"] for m in c.get("methods", [])}
+            others = [p for p in json.loads((study/"documents.json").read_bytes()) if p["id"] not in covered]
+            if others:
+                lines.extend(["### 其他已取阅文献", "", *["- " + reference(p) for p in others], ""])
         if synthesis.get("hypotheses"):
             lines += ["### 待检假设与下一步", ""]
             for h in synthesis["hypotheses"]:
@@ -400,7 +411,12 @@ class Workbench:
             if manuscript:
                 result['manuscript_run']=Path(manuscript['run_dir']).relative_to(self.out).as_posix()
             if arguments.get("assistant_message_id"):
-                history_result = {k: result[k] for k in ("status", "scientific_status", "provider", "study_dir", "report", "stop_reason",'private_input','manuscript_run','project_tasks','project_id') if k in result}
+                history_result = {k: result[k] for k in ("status", "scientific_status", "workflow_status", "goal_status", "decision", "evidence_funnel", "provider", "study_dir", "report", "stop_reason",'private_input','manuscript_run','project_tasks','project_id') if k in result}
+                research_state = arguments.get("research_state") or {}
+                if "project_memory" in research_state:
+                    from .project_memory import dependencies
+                    history_result["state_version"] = research_state["state_version"]
+                    history_result["project_memory_reads"] = dependencies(research_state["project_memory"])
                 formatted=result.get('formatting') or (result.get('writing') or {}).get('formatting') or (result if arguments.get('formatting_job') else None)
                 if formatted:
                     history_result['formatting']={'study_dir':formatted.get('study_dir',str(study)),'status':formatted.get('status'),

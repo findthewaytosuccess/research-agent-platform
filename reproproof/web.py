@@ -411,7 +411,7 @@ class Workbench:
             if manuscript:
                 result['manuscript_run']=Path(manuscript['run_dir']).relative_to(self.out).as_posix()
             if arguments.get("assistant_message_id"):
-                history_result = {k: result[k] for k in ("status", "scientific_status", "workflow_status", "goal_status", "decision", "evidence_funnel", "provider", "study_dir", "report", "stop_reason",'private_input','manuscript_run','project_tasks','project_id') if k in result}
+                history_result = {k: result[k] for k in ("status", "scientific_status", "execution_status","workflow_status", "goal_status", "decision", "evidence_funnel", "provider", "study_dir", "report", "stop_reason",'private_input','manuscript_run','project_tasks','project_id') if k in result}
                 research_state = arguments.get("research_state") or {}
                 if "project_memory" in research_state:
                     from .project_memory import dependencies

@@ -81,8 +81,7 @@ def supported_option(option, quote):
         rf"\s*({number})\s*[-–—]\s*({number})\s*({units})?\s*", option, re.I
     )
     if not bounds:
-        assess_statement(option, [quote])
-        return
+        return assess_statement(option, [quote])
     lower, upper, unit = bounds.groups()
     factors = {"km/h": 1 / 3.6, "m/s": 1, "cm/s": 0.01, "mm/s": 0.001}
     for match in re.finditer(rf"(?<![\w.])({number})\s*({units})?(?!\w)", quote, re.I):
@@ -101,6 +100,9 @@ def supported_option(option, quote):
 def decision(choices, proposed, passages, source_urls=None):
     if not isinstance(proposed, dict):
         proposed = {}
+    from .source_spans import locate
+    from .research_question import task as describe
+    categorical=bool(describe("\n".join(f"({k}) {v}" for k,v in choices.items()))["relations"])
     stance = proposed.get("stance")
     letter = proposed.get("choice")
     source, quote = proposed.get("source"), proposed.get("quote")
@@ -119,14 +121,17 @@ def decision(choices, proposed, passages, source_urls=None):
             and source in passages
             and isinstance(quote, str)
             and len(quote.strip()) >= 8
-            and quote in passages[source]
+            and locate(passages[source],quote) is not None
         ):
             stance = "partial"
     elif stance not in {"abstained", "partial", "contradictory"}:
         stance = "invalid"
     if stance == "answered":
         try:
-            supported_option(choices[letter], quote)
+            original=passages[source];a,b=locate(original,quote);quote=original[a:b]
+            check=supported_option(choices[letter], quote)
+            if categorical or (check and check.get("requires_review") and not re.fullmatch(r"[\d.,]+(?:\s*[%])?",choices[letter])):
+                stance="partial";gap="已定位引文；尚缺对该问题、选项含义和适用条件的独立核验。"
         except ValueError as exc:
             stance = "contradictory" if "方向" in str(exc) else "partial"
             gap = str(exc)

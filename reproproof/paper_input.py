@@ -45,6 +45,8 @@ def _read_pdf_bytes(url):
     """Callers supply a canonical URL from a registered public repository."""
     req = request.Request(url, headers={"User-Agent": "ReproProof-reproduction/0.5", "Accept": "application/pdf"})
     try:
+        from .provider_health import outbound
+        outbound()
         with request.build_opener(NoRedirect).open(req, timeout=25) as response:
             raw = _read_body(response, MAX_PDF)
     except error.HTTPError as exc:

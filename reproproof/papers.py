@@ -83,13 +83,18 @@ def _read_url(url):
                                       "Accept-Encoding": "identity",
                                       "Accept": "application/json, application/xml, text/html"})
     try:
+        from .provider_health import outbound
+        outbound()
         with request.build_opener(NoRedirect).open(req, timeout=TIMEOUT) as response:
             return _read_body(response, MAX_BYTES)
     except error.HTTPError as exc:
         code = exc.code
         exc.close()
         status = {401: "auth_required", 403: "access_denied", 404: "not_found", 429: "rate_limited"}.get(code, "access_failed")
-        raise PaperError(f"Public source returned HTTP {code}; no redirect or login followed", status, code) from None
+        from .provider_health import retry_seconds
+        failure=PaperError(f"Public source returned HTTP {code}; no redirect or login followed", status, code)
+        failure.retry_after=retry_seconds(exc.headers.get("Retry-After") if exc.headers else None)
+        raise failure from None
     except (OSError, HTTPException):
         raise PaperError("Public source connection failed or timed out", "connection_error") from None
 
@@ -543,16 +548,15 @@ def discover_papers(query: str, limit: int = 5, providers: tuple = PROVIDERS, *,
     depth=min(24,limit*3) if probe_topic else limit
     attempts = dict.fromkeys(providers, 0)
 
+    from .provider_health import gateway,scope
+    gates=gateway(_search_one);audience=scope()
     def search(name):
-        # Each worker owns one source. Retry only an interrupted, read-only query.
-        attempts[name] = 1
-        try:
-            return _search_one(name, query.strip(), depth)
+        def sent():attempts[name]+=1
+        def query_once():return gates.query(name,query.strip(),depth,_search_one,scope=audience,before_send=sent)[0]
+        try:return query_once()
         except ValueError as exc:
-            if getattr(exc, "status", None) != "connection_error":
-                raise
-        attempts[name] = 2
-        return _search_one(name, query.strip(), depth)
+            if getattr(exc,"status",None)!="connection_error" or not getattr(exc,"sent",True):raise
+        return query_once()
 
     with ThreadPoolExecutor(max_workers=len(providers)) as pool:
         pending = [(name, pool.submit(search, name)) for name in providers]
@@ -566,8 +570,9 @@ def discover_papers(query: str, limit: int = 5, providers: tuple = PROVIDERS, *,
                 detail = {"provider": name, "status": status, "error": f"{type(exc).__name__}: {exc}"}
                 if getattr(exc, "http_status", None) is not None:
                     detail["http_status"] = exc.http_status
+                if getattr(exc,"retry_after",None) is not None:detail["retry_after"]=exc.retry_after
                 errors.append(detail)
-                outcomes.append({"provider": name, "status": status, "count": 0, "attempts": attempts[name]})
+                outcomes.append({"provider": name, "status": status, "count": 0, "attempts": attempts[name],"retry_after":getattr(exc,"retry_after",None)})
     selected, relevance = screen_discovery(papers, topic or query)
     if probe_topic and len(selected)<limit:
         leads=acquisition_leads(papers,selected,probe_topic,min(2,limit-len(selected)))

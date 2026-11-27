@@ -13,10 +13,13 @@ function scope(){return {domains:$('domain').value?[$('domain').value]:[],year_f
 function show(s){$('mode').value=s.request.mode;$('mode').onchange();if(s.request.harness?.dataset)$('table').value=s.request.harness.dataset;let box=$('results');box.replaceChildren();$('next').hidden=false;$('hyp').replaceChildren(new Option('继续整个问题',''));$('export').href='/api/deep/'+sid+'/export?revision='+encodeURIComponent(s.revision);
 el('h2',s.request.question,box);
 if(s.workflow_status==='report_written' && s.goal_status){
-  const goals={answered:'已回答',completed:'目标已完成',abstained:'证据不足，已弃答',partial:'部分完成',needs_evidence:'仍缺证据',contradictory:'证据或答复存在矛盾',invalid:'答复格式未通过核验'};
+  const goals={failed:'执行失败',unknown:'旧版本未登记目标核验',unanswerable:'已审阅资料未提供答案',answered:'已回答',completed:'目标已完成',abstained:'证据不足，已弃答',partial:'部分完成',needs_evidence:'仍缺证据',contradictory:'证据或答复存在矛盾',invalid:'答复格式未通过核验'};
   el('p','报告已生成 · '+(goals[s.goal_status]||s.goal_status),box).className='muted';
 }
 el('p',s.findings.answer||'本轮证据不足',box);el('p',s.usage.model_calls+' 次模型调用 · '+s.usage.charged_tokens+' tokens · '+s.usage.seconds+' 秒',box).className='muted';
+if(s.usage.query_rounds!=null){el('p','查询 '+s.usage.query_rounds+' 轮 · 后端实际发出 '+(s.usage.discovery_requests||0)+' 次检索 · 学术接入层记录 '+(s.usage.provider_http_requests||0)+' 次 HTTP 请求 · 正文获取 '+(s.usage.fulltext_attempts||0)+' 次 · 阅读 '+s.usage.papers_read+' 次',box).className='muted';}
+if(s.execution_status==='failed' && s.decision?.failure){el('p','执行失败 · '+s.decision.failure.code,box);}
+
 let sub=el('details',null,box);el('summary','研究子问题与行动（'+s.actions.length+'）',sub);for(const q of s.brief.subquestions||[])el('p',q,sub);for(const a of s.actions)el('p',a.action+' · '+a.expected+' · '+a.reason,sub);
 function cites(keys,parent){for(let key of keys||[]){let i=key.lastIndexOf('.'),c=s.papers[key.slice(0,i)],f=c?.facts[key.slice(i+1)];if(!f)continue;let a=el('a','出处 · '+c.title,parent);a.href='#e-'+f.evidence_id;a.onclick=()=>{let n=$('e-'+f.evidence_id);if(n){n.open=true;n.parentElement.open=true}};parent.append(' ')}}
 if(s.findings.claims?.length||s.findings.gaps?.length){el('h3','研究判断与待补证据',box);for(const x of [...(s.findings.claims||[]),...(s.findings.gaps||[])]){let p=el('p',x.text,box);cites(x.sources,p)}}

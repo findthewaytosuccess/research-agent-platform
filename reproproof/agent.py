@@ -549,27 +549,31 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
 
     def summarize(state):
         from .synthesis import synthesize
-        from .literature_answer import options, decision, INSTRUCTION
-        choices = options(question)
-        if choices:
-            passages = {h["chunk_id"]: h["text"] for h in state.get("hits", [])
-                        if h.get("access_level") != "metadata" and h.get("text")}
-            proposed = {}
-            calls = []
-            if passages and provider == "offline":
-                proposed = {"stance":"abstained","gap":"已取阅来源，离线模式尚未核验哪个选项得到原文支持。"}
-            if passages and provider != "offline":
-                from .planner import live_client
-                _, respond = live_client(provider,max_tokens=650,thinking=False)
-                proposed = respond([{"role":"system","content":INSTRUCTION},
-                                    {"role":"user","content":json.dumps(dict(question=question,options=choices,passages=passages),ensure_ascii=False)}])
-                calls = respond.calls
-            choice = decision(choices, proposed, passages,{h["chunk_id"]:h.get("url") for h in state.get("hits",[])})
-            synthesis = dict(mode="literature_choice",decision=choice,model_calls=calls,hypotheses=[],comparisons=[],
-                             gaps=[choice["gap"]] if choice["gap"] else [],claims=[])
-            if choice["stance"] == "answered":
-                synthesis["claims"].append(dict(statement=choices[choice["choice"]],evidence=[
-                    dict(chunk_id=v["source"],quote=v["quote"]) for v in choice["evidence"]]))
+        from . import paper_qa,research_question
+        spec=research_question.task(question)
+        docs=state.get("downloaded",[])
+        if spec["choices"] or (provider!="offline" and "experiment" not in state.get("tasks",[]) and
+                               research_question.paper_fact(spec,question,bool(docs))):
+            calls=[]
+            if provider=="offline":
+                choice=paper_qa.result(spec,"abstained",gap="已取阅的资料尚未经过语义核验。")
+            else:
+                from .planner import live_client,ModelCallError
+                def evaluate(role,system,fields,maximum):
+                    _,respond=live_client(provider,max_tokens=maximum,thinking=False)
+                    try:return respond([{"role":"system","content":system},{"role":"user","content":json.dumps(fields,ensure_ascii=False)}])
+                    finally:calls.extend(respond.calls)
+                try:
+                    choice=paper_qa.resolve(spec,docs,finite=not may_expand_sources(state),call=evaluate)
+                except (ValueError,OSError) as exc:
+                    choice=paper_qa.result(spec,"failed",gap=str(exc)[:250],failure={"code":getattr(exc,"code","execution_error")})
+            synthesis=dict(mode="literature_qa",decision=choice,model_calls=calls,hypotheses=[],comparisons=[],
+                gaps=[choice["gap"]] if choice["gap"] else [],claims=[])
+            for citation in choice["citations"]:
+                hit=next((h for h in state.get("hits",[]) if h["document_id"]==citation["paper_id"] and citation["quote"] in h["text"]),None)
+                if hit and choice["stance"]=="answered":
+                    synthesis["claims"].append(dict(statement=choice["answer"]["text"],evidence=[
+                        dict(chunk_id=hit["chunk_id"],quote=citation["quote"])]))
         else:
             synthesis = synthesize(review_prompt(state), state.get("hits", []), provider, audit_path=dest / "synthesis-attempts.json")
         save(dest / "synthesis.json", synthesis)
@@ -844,11 +848,17 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
         lines += ["", " · ".join(links), ""]
         from .literature_answer import options, decision
         choices = options(question)
-        choice = synthesis.get("decision") if choices else None
-        if choices:
-            choice = choice or decision(choices,{}, {})
-            if choice["stance"] != "answered":
-                status = "needs_evidence"
+        choice = synthesis.get("decision")
+        if choice or choices:
+            from . import paper_qa,research_question
+            if choice is None:
+                fail=state.get("error")
+                choice=paper_qa.result(research_question.task(question),"failed" if fail else "abstained",
+                     gap=str(fail or "No readable evidence was available."),failure={"code":"execution_error"} if fail else None)
+            if choice["stance"] not in {"answered","unanswerable"}:
+                status = "partial" if choice["stance"]=="failed" else "needs_evidence"
+            elif "experiment" not in state.get("tasks",[]):
+                status = "completed";review_status="completed"
             public_review_answer = choice["text"]
             lines.extend(["","## 最终答复","",public_review_answer])
         (dest / "research.md").write_text("\n".join(lines), encoding="utf-8")
@@ -890,8 +900,9 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
                 "cases":[str(p) for p in cases],"paired_spec":paired_spec,"private":bool(private_input or provider=="local")}
         if choice:
             result["decision"] = choice
-            if choice["stance"] != "answered":
-                status = "needs_evidence"
+            result["execution_status"]=choice.get("execution_status","unknown")
+            if choice["stance"] not in {"answered","unanswerable"}:
+                status = "partial" if choice["stance"]=="failed" else "needs_evidence"
                 record.update(status=status,review_pending=requested_review)
                 for stage in stages:
                     if stage["task"]=="review":

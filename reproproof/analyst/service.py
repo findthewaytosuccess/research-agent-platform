@@ -107,11 +107,18 @@ def request(value):
     ):
         raise ValueError("Invalid materials")
     cfg = req.get("harness", {})
-    if not isinstance(cfg,dict) or type(cfg.get("project_review",True)) is not bool or set(cfg)-{"tools","skills","servers","dataset","adaptive_rerank","project_review"}:
+    if not isinstance(cfg,dict) or type(cfg.get("project_review",True)) is not bool or set(cfg)-{"tools","skills","servers","dataset","adaptive_rerank","project_review","retrieval_policy"}:
         raise ValueError("Invalid research capabilities configuration")
     for key in ("tools","skills","servers"):
         if not isinstance(cfg.get(key,[]),list) or len(cfg.get(key,[]))>20 or any(not isinstance(v,str) for v in cfg.get(key,[])):
             raise ValueError("Invalid capability selection")
+    policy=cfg.get("retrieval_policy",{})
+    if (not isinstance(policy,dict) or set(policy)-{"candidate_channel","candidate_depth","visible_limit","snippet_chars","strategy"}
+        or policy.get("candidate_channel","baseline") not in ("baseline","entity","latent")
+        or policy.get("strategy","model") not in ("model","fused")
+        or any(type(policy.get(k,v)) is not int or not lo<=policy.get(k,v)<=hi for k,v,lo,hi in
+            (("candidate_depth",100,50,200),("visible_limit",32,1,50),("snippet_chars",520,80,1200)))):
+        raise ValueError("Invalid retrieval policy")
     if type(cfg.get("adaptive_rerank",False)) is not bool:
         raise ValueError("Invalid adaptive rerank selection")
     if req["corpus_mode"] == "provided" and req["mode"] != "harness" and not (req["materials"] or req.get("corpus_ref")):
@@ -150,10 +157,16 @@ def _root(root, sid):
     return Path(root).resolve() / "deep-research" / sid
 
 
+def result_view(saved):
+    if saved.get("result_schema_version",1)>=2:return saved
+    return {**saved,"legacy_goal_status":saved.get("goal_status"),"goal_status":"unknown",
+            "execution_status":"unknown","evidence_checks":{"label_supported":None}}
+
+
 def get_research(root, sid):
     folder = _root(root, sid)
     ptr = load(folder / "latest.json")
-    return load(folder / ptr["revision"] / "research_summary.json")
+    return result_view(load(folder / ptr["revision"] / "research_summary.json"))
 
 
 def _short_cards(cards):
@@ -731,7 +744,7 @@ def _execute(req, root, sid, previous=None, instruction="", selected=None, progr
             )
             if ready == "ready" and req["mode"] == "research_and_pilot":
                 s["pilot"] = pilot.run(
-                    req["pilot_dataset"], dest / "pilot", reg, meter, req["budget"]["pilot_queries"], **({"adaptive": True} if req.get("harness",{}).get("adaptive_rerank") else {})
+                    req["pilot_dataset"], dest / "pilot", reg, meter, req["budget"]["pilot_queries"], **({"adaptive": True} if req.get("harness",{}).get("adaptive_rerank") else {}), **({"retrieval_policy":req["harness"]["retrieval_policy"]} if req.get("harness",{}).get("retrieval_policy") else {})
                 )
                 chosen["pilot_update"] = s["pilot"]["update"]
                 if chosen["pilot_update"]["priority"] == "lower":
@@ -810,7 +823,9 @@ def _execute(req, root, sid, previous=None, instruction="", selected=None, progr
 def _publish(s, folder, dest, reg, pool):
     revision = s["revision"]
     s["workflow_status"] = "report_written"
-    s.setdefault("goal_status",s["status"])
+    s.setdefault("execution_status","failed" if s.get("errors") and not s.get("findings") else "completed")
+    s.setdefault("goal_status","partial" if s.get("findings",{}).get("gaps") else "unknown")
+    s["result_schema_version"]=2
     if s.get("method_review"):
         save(dest / "method-comparison.json", s["method_review"])
     save(dest / "corpus.json", pool)

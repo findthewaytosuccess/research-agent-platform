@@ -6,8 +6,9 @@ from .reading import read
 
 
 class ChildBudget:
-    def __init__(self, parent, limit):
+    def __init__(self, parent, limit, diagnostic_path=None):
         self.parent = parent
+        self.diagnostic_path=diagnostic_path
         self.limit = limit
         self.start = len(parent.calls)
 
@@ -24,11 +25,13 @@ class ChildBudget:
         try:
             return self.parent._once("literature." + role, task, context, maximum)
         except ModelCallError as exc:
-            if remaining < 2 or exc.code not in ("invalid_json", "output_truncated"):
+            if self.diagnostic_path and getattr(exc,"diagnostic",None):
+                self.diagnostic_path.write_text(json.dumps(exc.diagnostic,ensure_ascii=False),encoding="utf8")
+            if remaining < 2 or exc.code not in ("invalid_json", "output_truncated","schema_error"):
                 raise
             return self.parent._once(
                 "literature." + role + "/repair",
-                task + " Return compact valid JSON.",
+                task + " Repair structure only. Return exactly one JSON object of the requested schema. No Markdown or final-answer line.",
                 context,
                 maximum,
             )
@@ -38,7 +41,7 @@ def delegate_read(paper, goal, focus, meter, reg, attempt, previous):
     from ..analyst.model import Meter, subtask_owner
 
     child = (
-        ChildBudget(meter, 2)
+        ChildBudget(meter,2,attempt/("reader-"+hashlib.sha256(paper["id"].encode()).hexdigest()[:16]+".failure.json") if paper.get("public") else None)
         if isinstance(meter, Meter) and "call" not in vars(meter)
         else meter
     )

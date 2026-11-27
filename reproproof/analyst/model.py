@@ -19,6 +19,7 @@ class BudgetError(ValueError):
 
 DEFAULTS = dict(
     search_requests=12,
+    query_rounds=12,fulltext_acquisitions=12,provider_http_requests=240,
     papers_to_read=10,
     model_calls=80,
     total_tokens=200000,
@@ -27,6 +28,7 @@ DEFAULTS = dict(
 )
 MAXIMUM = dict(
     search_requests=60,
+    query_rounds=60,fulltext_acquisitions=60,provider_http_requests=1000,
     papers_to_read=30,
     model_calls=160,
     total_tokens=600000,
@@ -56,6 +58,11 @@ class Meter:
         self.denied_requests = []
         self.tokens = 0
         self.searches = 0
+        self.search_rounds=0
+        self.discovery_requests=0
+        self.wire_requests=0
+        self.fulltext_attempts=0
+        self.provider_events=[]
         self.reads = 0
         self.window = int(os.environ.get("REPROPROOF_CONTEXT_BYTES", "64000"))
         self.assembler = ContextAssembler()
@@ -78,7 +85,7 @@ class Meter:
                 return self._once(role + "/transport-retry", task, context, maximum)
             if exc.code == "context_overflow":
                 return self._once(role + "/context-retry", task, context, maximum)
-            if exc.code not in ("invalid_json", "output_truncated"):
+            if exc.code not in ("invalid_json","output_truncated","schema_error"):
                 raise
             return self._once(
                 role + "/format-repair",
@@ -149,8 +156,19 @@ class Meter:
         start = time.monotonic()
         try:
             value = respond(messages)
-            if not isinstance(value, dict):
-                raise ValueError("model_object_required")
+            base=role.split("/",1)[0].split(".")[-1]
+            valid=isinstance(value,dict)
+            if valid and base=="locate_evidence":
+                facts=value.get("facts")
+                valid=isinstance(facts,list) and all(isinstance(f,dict) and isinstance(f.get("answer"),str) and
+                    type(f.get("excerpt")) is int and isinstance(f.get("quote"),str) for f in facts)
+            elif valid and base=="paper_query":valid=isinstance(value.get("query"),str) and bool(value["query"].strip())
+            elif valid and base in {"bind_arguments","repair_arguments"}:valid=isinstance(value.get("arguments"),dict)
+            if not valid:
+                row["error"]="schema_error"
+                exc=ModelCallError("Model object does not satisfy the role schema: "+base,"schema_error")
+                exc.diagnostic={"category":"schema_error","response":json.dumps(value,ensure_ascii=False)[:12000]}
+                raise exc
             row["status"] = "returned"
             return value
         except BudgetError:
@@ -165,7 +183,7 @@ class Meter:
                 usage=usage,
                 model=rec.get("model", model),
                 seconds=round(time.monotonic() - start, 3),
-                error=rec.get("error_code"),
+                error=rec.get("error_code") or row.get("error"),parse_failure=rec.get("parse_failure"),finish_reason=rec.get("finish_reason"),
             )
             charged, basis = usage_cost(usage, reserve, value, cap)
             row.update(accounted_tokens=charged, accounting_basis=basis)
@@ -192,7 +210,9 @@ class Meter:
                 if c.get("accounting_basis") == "estimated_bytes"
             ),
             unknown_usage_calls=sum(c.get("accounting_basis") == "unknown" for c in self.calls),
-            search_requests=self.searches,
+            search_requests=self.searches,query_rounds=self.search_rounds,discovery_requests=self.discovery_requests,
+            fulltext_attempts=self.fulltext_attempts,provider_http_requests=self.wire_requests,provider_events=self.provider_events,
+            search_budget_unit="provider dispatch or online acquisition attempt; cache/cooldown skips are free",
             papers_read=self.reads,
             seconds=round(time.monotonic() - self.started, 3),
             limits=self.limit,

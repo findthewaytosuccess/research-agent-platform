@@ -316,9 +316,19 @@ def _live_client(provider, *, max_tokens=1200, thinking=None, timeout_seconds=35
                     choice=decoded['choices'][0]
                 content=choice['message']['content']
                 record.update(model=decoded.get('model') or model,finish_reason=choice.get('finish_reason'),usage=decoded.get('usage'))
-                if choice.get('finish_reason')=='length':raise ModelCallError('provider completion truncated by token limit','output_truncated')
+                if choice.get('finish_reason')=='length':
+                    exc=ModelCallError('provider completion truncated by token limit','output_truncated')
+                    record['parse_failure']="output_truncated";exc.diagnostic=dict(category="output_truncated",finish_reason="length",usage=record["usage"],response=str(content)[:12000])
+                    raise exc
                 if not isinstance(content,str):raise ValueError()
-                result=json.loads(content)
+                try:
+                    result=json.loads(content)
+                except json.JSONDecodeError as issue:
+                    record["parse_failure"]="trailing_content" if issue.msg=="Extra data" else "invalid_json"
+                    err=ModelCallError("Provider JSON contains trailing content" if issue.msg=="Extra data" else "Provider returned malformed JSON","invalid_json")
+                    err.diagnostic={"category":record["parse_failure"],"position":issue.pos,"response":content[:12000],
+                                    "finish_reason":choice.get("finish_reason"),"usage":decoded.get("usage")}
+                    raise err from None
             except ModelCallError:raise
             except (ValueError,IndexError,KeyError,TypeError):raise ModelCallError('provider returned invalid JSON or an incomplete completion','invalid_json') from None
             record['status']='completed';return result

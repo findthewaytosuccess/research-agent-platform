@@ -207,20 +207,41 @@ def discover(query, meter, remaining, store, *, probe_topic=None):
 
     found = []
     status = []
-    for provider in ("crossref", "europepmc", "arxiv", "openalex"):
-        if meter.searches >= meter.limit["search_requests"] or meter.remaining() < 20:
-            break
-        meter.consume("search_requests")
+    from ..provider_health import gateway,scope,measured
+    if getattr(meter,"search_rounds",0)>=meter.limit.get("query_rounds",60):
+        from .model import BudgetError
+        raise BudgetError("query_rounds")
+    gates=gateway(_search_one)
+    meter.search_rounds=getattr(meter,"search_rounds",0)+1
+    names=["crossref","europepmc","arxiv","openalex"]
+    if re.search(r"algorithm|language model|transformer|physics|molecular dynamics|computational",query,re.I):
+        names=["arxiv","openalex","crossref","europepmc"]
+    if re.search(r"clinical|patients?|medical|cells?|cortex|cancer",query,re.I):
+        names=["europepmc","openalex","crossref","arxiv"]
+    remaining_budget=meter.limit["search_requests"]-meter.searches
+    # Reserve one alternative provider query on the first search when possible.
+    allowance=max(1,remaining_budget-1) if meter.search_rounds==1 else remaining_budget
+    start=meter.searches
+    events=[]
+    for provider in gates.rank(names):
+        if meter.searches-start>=allowance or meter.searches>=meter.limit["search_requests"] or meter.remaining()<1:break
+        def sent():
+            meter.consume("search_requests")
+            meter.discovery_requests=getattr(meter,"discovery_requests",0)+1
+        before=meter.searches
         try:
-            batch = _search_one(provider, query, min(24,max(remaining,remaining*3)))
-            found += batch
-            status.append([provider, len(batch)])
-        except (ValueError, OSError) as e:
-            status.append([provider, getattr(e, "status", "unavailable")])
+            with measured(meter):
+                batch,origin=gates.query(provider,query,min(24,remaining*3),_search_one,scope=scope(),before_send=sent,timeout=min(25,meter.remaining()))
+            found+=batch;status.append([provider,len(batch)])
+            events.append(dict(provider=provider,status="ok" if batch else "no_results",route=origin,sent=meter.searches-before,count=len(batch)))
+        except (ValueError,OSError) as err:
+            reason=getattr(err,"status","unavailable");status.append([provider,reason])
+            events.append(dict(provider=provider,status=reason,sent=meter.searches-before,retry_after=getattr(err,"retry_after",None)))
+    if hasattr(meter,"provider_events"):meter.provider_events.extend(events)
     docs = []
     from .model import save
     selected, screening = screen_discovery(found, query)
-    receipt = dict(query=query,provider_responses=status,raw_results=len(found),eligible=len(selected),
+    receipt = dict(query=query,query_round=meter.search_rounds,provider_events=events,provider_responses=status,raw_results=len(found),eligible=len(selected),
                    excluded=screening.get("excluded",[])[:12],access_attempts=[])
     if probe_topic and len(selected)<remaining:
         leads=acquisition_leads(found,selected,probe_topic,min(2,remaining-len(selected)))
@@ -232,11 +253,13 @@ def discover(query, meter, remaining, store, *, probe_topic=None):
         if (
             d["provider"] in ("arxiv", "europepmc")
             and meter.remaining() >= 25
-            and meter.searches < meter.limit["search_requests"]
+            and getattr(meter,"fulltext_attempts",0)<meter.limit.get("fulltext_acquisitions",60)
+            and meter.searches < meter.limit["search_requests"]-(1 if meter.search_rounds==1 else 0)
         ):
             meter.consume("search_requests")
+            meter.fulltext_attempts=getattr(meter,"fulltext_attempts",0)+1
             try:
-                native = _fetch_provider_paper(d, store)
+                with measured(meter):native = _fetch_provider_paper(d, store)
                 if _verified_provider_result(native, d):
                     body = native["text"]
                     level = "fulltext"

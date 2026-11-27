@@ -145,6 +145,10 @@ def compare_saved_slice(previous, dataset, columns, current, registry):
 
 
 def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpoint=None, selected_id=None):
+    from ..literature_answer import selected_sources_only
+    if selected_sources_only(req["question"]) or selected_sources_only(req.get("constraints",{}).get("followup","")):
+        req={**req,"corpus_mode":"provided"}
+    s["effective_source_scope"]=req["corpus_mode"]
     cat = Catalog(root)
     cfg = req.get("harness", {})
     dataset = cfg.get("dataset")
@@ -176,7 +180,7 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
     skills = {}
     observations = []
     tried = set()
-    transient_retries=set()
+    transient_retries=set((checkpoint or {}).get("retried_read_intents",[]))
     performed = []
     records = []
     work = dest / "experiment"
@@ -274,24 +278,33 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
         for skill in checkpoint["skills"]:
             if skill in entries:use_skill(skill)
     from ..literature_answer import options as offered_options, INSTRUCTION, decision as answer_choice
-    from ..literature_answer import question_stem, SEARCH_INSTRUCTION
-    choices = offered_options(instruction or goal)
-    paper_question = question_stem(instruction or goal) if choices else instruction or goal
+    from ..literature_answer import SEARCH_INSTRUCTION
+    from .. import research_question, paper_qa
+    from . import actions as action_contract
+    raw_goal=instruction or goal
+    qa_spec=research_question.task(raw_goal)
+    choices=qa_spec["choices"]
+    paper_question=qa_spec["question"] or raw_goal
+    focused_qa=research_question.paper_fact(qa_spec,raw_goal, bool(pool))
+    contract_failure=None
     literature_goal = bool(re.search(r"文献|论文|literature|scientific publications|research papers",instruction or goal,re.I))
-    literature_work = not meta and all(k in {"research.search","research.acquire","research.read"} for k in opts) and not preferred and (literature_goal or choices)
+    literature_work = not meta and all(k in {"research.search","research.acquire","research.read"} for k in opts) and not preferred and (literature_goal or focused_qa)
+    focused_qa=bool(focused_qa and literature_work and not req.get("pilot_dataset"))
     available = list((checkpoint or {}).get("available",discover(entries, prompt_goal)))
     if literature_work:
         available = list(dict.fromkeys([k for k in ("research.search","research.acquire","research.read") if k in entries]+available))
     controls = list((checkpoint or {}).get("controls",[]))
     stalls = (checkpoint or {}).get("stalls",0)
     answer = None
+    pending_effect=(checkpoint or {}).get("pending_effect")
 
     def save_checkpoint(next_step):
         if not (dest/"checkpoint-materials.json").exists():
             save(dest/"checkpoint-materials.json",pool)
         save(dest/"harness-checkpoint.json",dict(state=s,records=records,performed=performed,tried=sorted(tried),
              skills=list(skills),project_pending=project_pending,usage=meter.summary(),saved_at=time.time(),
-             next_step=next_step,available=available,controls=controls,stalls=stalls))
+             next_step=next_step,available=available,controls=controls,stalls=stalls,
+             retried_read_intents=sorted(transient_retries),pending_effect=pending_effect))
 
     def control(kind,detail,gained):
         nonlocal stalls
@@ -319,7 +332,11 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
     try:
         step_limit=max(meter.limit["model_calls"],len(simple_reads)+1)
         first_step = checkpoint["next_step"] if checkpoint is not None else 1
+        if pending_effect:
+            contract_failure={"code":"effect_outcome_unknown","detail":"A dispatched side effect has no committed receipt; reconcile it before another submission.","attempt":pending_effect}
+            gaps.append(contract_failure["detail"])
         for step in range(first_step, step_limit + 1):
+            if contract_failure:break
             if meter.remaining()<=0:raise ValueError("Research wall-time limit reached")
             if hasattr(meter,"boundary"):meter.boundary()
             if (dest.parent / "pause.request").exists():
@@ -393,15 +410,28 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                                                       records[-1]["arguments"]["columns"], observed, reg)
                 done=True
                 break
-            elif choices and literature_work:
+            elif focused_qa:
                 from .literature import next_evidence_action
                 can_search="research.search" in entries and meter.searches<meter.limit["search_requests"]
+                acquisition_budget=can_search and not (getattr(meter,"search_rounds",0)==1 and meter.limit["search_requests"]-meter.searches<=1)
                 acquirable={p["id"] for p in pool if p.get("public") and
-                            (can_search or ((mirror:=reading.mirror_path(p,root)) and mirror.is_file()))}
+                            (acquisition_budget or ((mirror:=reading.mirror_path(p,root)) and mirror.is_file()))}
                 plan,bound_args=next_evidence_action(paper_question,pool,s["papers"],records,can_search,
-                                      max(0,meter.limit["papers_to_read"]-meter.reads),reviewed_evidence,acquirable)
+                                      max(0,meter.limit["papers_to_read"]-meter.reads),reviewed_evidence,acquirable,finite=req["corpus_mode"]=="provided")
             else:
                 plan = meter.call("next_action", CONTRACT, context, 620)
+            paper_ids={p["id"] for p in pool}
+            try:
+                plan=action_contract.normalize(plan,entries,paper_ids)
+            except action_contract.ContractError as invalid:
+                controls.append(dict(step=step,action="contract_repair",error=invalid.detail))
+                repaired=meter.call("repair_action","Repair the single action object only. Use kind=tool_call, tool_id and arguments, or kind=finish. Source IDs may occur only inside source arguments. Return one JSON object.",
+                       dict(error=invalid.detail,tools=list(entries),papers=sorted(paper_ids),request=paper_question),650)
+                try:plan=action_contract.normalize(repaired,entries,paper_ids)
+                except action_contract.ContractError as err:
+                    contract_failure=dict(code="tool_contract_error",**err.detail)
+                    gaps.append(err.detail["message"]);save_checkpoint(step+1);break
+            if isinstance(plan.get("arguments"),dict):bound_args=plan["arguments"]
             choice = plan.get("action")
             if choice == "search_papers" and "research.search" in entries:
                 choice = "use"
@@ -418,6 +448,33 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                 and entries[plan["skill"]]["kind"] == "skill"
             ):
                 use_skill(plan["skill"])
+            if choice=="finish" and focused_qa:
+                from ..research_runtime import evidence as source_evidence
+                reviewed_papers=[]
+                for p in pool:
+                    card=s["papers"].get(p["id"],{})
+                    art=card.get("source_ref") or next((v.get("artifact_ref") for v in card.get("facts",{}).values()),None)
+                    if not art or card.get("sha256")!=hashlib.sha256(p["text"].encode()).hexdigest():continue
+                    reviewed_papers.append({**p,"source_ref":art,"sha256":card["sha256"],
+                                            "read_spans":[(f["start"],f["end"]) for f in card.get("facts",{}).values()]})
+                def register(p,a,b):
+                    with reg.db(True) as db:
+                        ev=source_evidence.register(reg,db,p["source_ref"],dict(type="text_span",char_start=a,char_end=b))["evidence"]
+                    key=ev["evidence_id"]
+                    s["papers"][p["id"]]["facts"].setdefault("cited-"+key,dict(value=p["text"][a:b],quote=p["text"][a:b],
+                        start=a,end=b,evidence_id=key,artifact_ref=p["source_ref"],origin="source_explicit"))
+                    return dict(evidence_id=key,artifact_ref=p["source_ref"])
+                answer=paper_qa.resolve(qa_spec,reviewed_papers,finite=req["corpus_mode"]=="provided" and len(reviewed_papers)==len(pool),
+                    call=meter.call,register=register,capacity=min(27000,meter.window,
+                        meter.limit["total_tokens"]-meter.tokens))
+                done=answer["stance"] in {"answered","unanswerable"}
+                conclusion=answer["text"]
+                if not done:
+                    gaps.append(answer["gap"] or str(plan.get("remaining") or "Open evidence gap"))
+                    fingerprint=tuple(r["ref"] for r in records if r.get("ref"))
+                    if fingerprint and fingerprint not in reviewed_evidence and meter.reads<meter.limit["papers_to_read"] and len(meter.calls)+2<meter.limit["model_calls"]:
+                        reviewed_evidence.add(fingerprint);observations.append(dict(review_requests=gaps[-1]));continue
+                break
             if choice == "finish":
                 conclusion = str(plan.get("conclusion", ""))[:2400]
                 if plan.get("remaining"):
@@ -591,6 +648,15 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                 )["arguments"]
             from jsonschema import Draft202012Validator
 
+            if key in {"research.read","research.acquire","research.search"}:
+                try:action_contract.validate_arguments(key,args,entries,paper_ids)
+                except action_contract.ContractError as err:
+                    repaired=meter.call("repair_arguments","Return one JSON object {arguments:object} repairing only the typed parameters. Use an authorized source ID. Do not change the tool or task.",
+                        dict(tool_id=key,schema=spec["input_schema"],papers=sorted(paper_ids),error=err.detail),600)
+                    args=repaired.get("arguments") if isinstance(repaired,dict) else None
+                    try:action_contract.validate_arguments(key,args,entries,paper_ids)
+                    except action_contract.ContractError as second:
+                        contract_failure=dict(code="tool_contract_error",**second.detail);gaps.append(str(second));save_checkpoint(step+1);break
             if key=="table.inspect" and snapshot:
                 from ..conversation_protocol import table_slice
                 args={**args,**table_slice(instruction or goal)}
@@ -647,6 +713,9 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                         "Arguments do not match schema: " + issue.message[:180]
                     )
                 kind = spec["kind"]
+                if kind in {"mcp","python","project"}:
+                    pending_effect=dict(step=step,tool=key,intent=hashlib.sha256(stamp.encode()).hexdigest())
+                    save_checkpoint(step+1)
                 pending = None
                 if key in {"research.study", "study.select"} or (key == "research.retrieval" and s.get("study")):
                     pending = study.stage(s)
@@ -658,7 +727,9 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                     data = {}
                     for paper in selected(args["papers"]):
                         pid = paper["id"]
-                        data[pid] = reading.acquire(paper,root,attempt,meter,req["corpus_mode"]!="provided")
+                        from ..provider_health import measured
+                        with measured(meter):
+                            data[pid] = reading.acquire(paper,root,attempt,meter,req["corpus_mode"]!="provided")
                         old = s["papers"].get(pid)
                         if old and not old.get("facts") and old.get("sha256")!=hashlib.sha256(paper["text"].encode()).hexdigest():
                             del s["papers"][pid]
@@ -769,6 +840,7 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                         meter,
                         req["budget"]["pilot_queries"],
                         adaptive=cfg.get("adaptive_rerank", False),
+                        **({"retrieval_policy":cfg["retrieval_policy"]} if cfg.get("retrieval_policy") else {}),
                     )
                     experiment_result = result_state["pilot"]
                     data = experiment_result["update"]
@@ -1009,18 +1081,24 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                 OSError,
                 subprocess.TimeoutExpired,
             ) as exc:
-                retryable=key in {"research.read","result.read","table.inspect"} and getattr(exc,"code",None) in {"transport","rate_limit"} and stamp not in transient_retries
+                code=getattr(exc,"code",None)
+                if key=="research.read" and code and getattr(exc,"diagnostic",None) and all(p.get("public") for p in pool):
+                    save(attempt/"failed-reader-response.json",exc.diagnostic)
+                retryable=key in {"research.read","result.read","table.inspect"} and code in {"transport","rate_limit","invalid_json","output_truncated","schema_error"} and stamp not in transient_retries
                 if isinstance(exc, UnresolvedCondition):
                     s["forecast_blocker"] = str(exc)
                     gaps.append(str(exc))
                 if retryable:
                     tried.discard(stamp);transient_retries.add(stamp)
-                record = dict(tool=key,status="failed",reason=str(exc)[:320],arguments=args,retryable=retryable)
+                record = dict(tool=key,status="failed",failure_code=code or "tool_error",reason=str(exc)[:320],arguments=args,retryable=retryable,step=step)
+                if focused_qa and key=="research.read" and code and not retryable:
+                    contract_failure={"code":code,"detail":str(exc)[:250]}
             record.update(
                 seconds=round(time.monotonic() - start, 3), folder=attempt.name
             )
             observations.append(record)
             records.append(record)
+            pending_effect=None
             if (not checkpoint and len(records)==1) or key in {"research.search","research.acquire"}:
                 save(dest/"checkpoint-materials.json",pool)
             if record["status"]=="observed":
@@ -1044,6 +1122,8 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                 record,
                 "研究目标与上次观察",
             )
+            if contract_failure:
+                break
             if stalls >= 2:
                 repeated_failure=(len(records)>1 and record["status"]=="failed" and not record.get("retryable")
                                   and records[-2]["tool"]==key and records[-2].get("arguments")==record.get("arguments"))
@@ -1056,6 +1136,7 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
         if checkpoint is not None:
             # Leave the accepted checkpoint available to the workbench for retry.
             raise
+        s["failure_code"]=getattr(exc,"code","budget_exhausted" if type(exc).__name__=="BudgetError" else "execution_error")
         s["errors"].append(type(exc).__name__ + ": " + str(exc)[:250])
     s["harness"] = dict(
         actions=records,
@@ -1079,13 +1160,21 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
         gaps.append("研究尚未确认完成；检查动作回执、来源与剩余预算。")
     if s.get("study"):
         claims = [*s["study"]["claims"], *claims]
-    if choices:
-        answer = answer or answer_choice(choices,{"stance":"abstained","gap":next((g for g in gaps if g),"缺少可定位的决定性原文。")}, {})
-        done = done and answer["stance"]=="answered"
-        conclusion = answer["text"]
-        s["decision"] = answer
+    if focused_qa:
+        failure=contract_failure or ({"code":s.get("failure_code","execution_error"),"detail":s["errors"][-1]} if s["errors"] else None)
+        if answer is None or failure:
+            answer=paper_qa.result(qa_spec,"failed" if failure else "abstained",
+                gap=failure.get("detail",failure.get("message","Research action failed.")) if failure else next(iter(gaps),"Insufficient evidence."),failure=failure)
+        done=done and answer["stance"] in {"answered","unanswerable"}
+        conclusion=answer["text"];s["decision"]=answer
+    elif choices:
+        answer=answer or answer_choice(choices,{},{});done=done and answer["stance"]=="answered"
+        conclusion=answer["text"];s["decision"]=answer
     s["status"] = "completed" if done else "partial"
-    s["goal_status"] = answer["stance"] if choices else s["status"]
+    s["goal_status"] = answer["stance"] if answer else ("answered" if done else "partial")
+    s["execution_status"]=answer["execution_status"] if answer and "execution_status" in answer else ("failed" if s["errors"] else "completed")
+    if contract_failure:
+        s.update(failure=contract_failure,execution_status="failed",goal_status="failed")
     s["evidence_funnel"] = dict(search_calls=sum(r["tool"]=="research.search" for r in records),candidates=len(pool),
                     readable=sum(bool(p.get("text")) and p["access_level"]!="metadata" for p in pool),
                     papers_read=len(s["papers"]),verified_excerpts=sum(len(c["facts"]) for c in s["papers"].values()))

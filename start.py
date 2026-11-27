@@ -350,6 +350,8 @@ def main():
             result = evaluate(ROOT, args.out, args.provider, args.max_actions, args.max_experiments)
             rc = 0
         elif args.command in ("serve", "serve-auth"):
+            import os
+            os.environ.setdefault("REPROPROOF_PROVIDER_HEALTH_DB",str(Path(args.out).resolve()/".provider-health.sqlite"))
             if args.no_local_models:
                 import os
                 os.environ["REPROPROOF_NO_LOCAL_MODELS"] = "1"

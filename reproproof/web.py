@@ -71,9 +71,11 @@ def chat_answer(result, study, report_text):
     """Keep audit details in artifacts; show task-level answers in the conversation."""
     from .project_tasks import metric_summary
     tasks=result.get("project_tasks") or []
+    if result.get("decision") and len(tasks)<=2:
+        return result["decision"]["text"]
     labels={"review":"资料取证","experiment":"实验核验","report":"研究报告"}
     if len(tasks)>2:
-        lines=["**研究任务进度**"]
+        lines=([result["decision"]["text"],""] if result.get("decision") else [])+["**研究任务进度**"]
         for task in tasks:
             lines.append("- "+labels.get(task["task"],task["task"])+" · "+task["status"]+(" · "+task["reason"] if task.get("reason") else ""))
         lines.extend(["","**报告摘录**"])
@@ -409,7 +411,7 @@ class Workbench:
             if manuscript:
                 result['manuscript_run']=Path(manuscript['run_dir']).relative_to(self.out).as_posix()
             if arguments.get("assistant_message_id"):
-                history_result = {k: result[k] for k in ("status", "scientific_status", "provider", "study_dir", "report", "stop_reason",'private_input','manuscript_run','project_tasks','project_id') if k in result}
+                history_result = {k: result[k] for k in ("status", "scientific_status", "workflow_status", "goal_status", "decision", "evidence_funnel", "provider", "study_dir", "report", "stop_reason",'private_input','manuscript_run','project_tasks','project_id') if k in result}
                 research_state = arguments.get("research_state") or {}
                 if "project_memory" in research_state:
                     from .project_memory import dependencies

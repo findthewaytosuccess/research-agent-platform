@@ -134,6 +134,8 @@ def is_collection(request):
 
 
 def chat_answer(state):
+    if state.get("decision"):
+        return state["decision"]["text"]
     answer = state.get("findings", {}).get("answer") or "本次资料仍不足。"
     method_review = state.get("method_review") or {}
     if method_review.get("comparison") and not state.get("pilot"):

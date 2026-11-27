@@ -75,13 +75,16 @@ def run(dataset, folder, reg, meter, pilot_limit, *, adaptive=False):
     # Freeze IDs, inputs and declared evaluation before any query generation.
     spec = dict(
         handler="retrieval_ablation.v1",
+        ranker_version=2,
         queries=[q["id"] for q in queries],
         input_hashes={k: hashlib.sha256(raw).hexdigest() for k, raw in data.items()},
         documents=len(corpus),
         bm25={"k1": 1.5, "b": 0.75, "chunk_chars": 1200, "overlap": 150, "document_score": "max chunk"},
         rrf_k=60,
         candidate_count=50,
-        snippet_chars=260,
+        discovery_depth=100,
+        rerank_visible_limit=28 if adaptive else 32,
+        snippet_chars=520,
         adaptive_rerank=adaptive,
         primary="macro ndcg10 V2 minus V1",
         missing="zero per failed arm/query",

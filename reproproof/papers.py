@@ -510,7 +510,28 @@ def _search_one(provider, query, limit):
     return papers
 
 
-def discover_papers(query: str, limit: int = 5, providers: tuple = PROVIDERS, *, topic=None) -> dict:
+def acquisition_leads(raw, accepted, subject, limit=2):
+    """Near matches may be fetched for a specific question. Metadata alone cannot answer it."""
+    from collections import Counter
+    import math
+    ignored=set("answer paper research study result question which following effect affect use found range approximately average speed percent percentage contained initially implement implementing how what when many value large strongest change common scientific literature physical".split())
+    wanted={w for w in _topic_terms(subject)-ignored if len(w)>2}
+    docs=deduplicate(raw,subject)
+    known={p["id"] for p in accepted}
+    titles=[_topic_terms(p["title"]) for p in docs]
+    frequency=Counter(w for words in titles for w in words)
+    scored=[]
+    for p,title in zip(docs,titles):
+        matches=title & wanted
+        if p["id"] in known or not matches:continue
+        if len(matches)<2 and not any(len(w)>=5 and frequency[w]<=max(2,len(docs)//8) for w in matches):continue
+        score=sum(math.log1p(len(docs)/frequency[w]) for w in matches)
+        scored.append((score,p))
+    return [{**p,"discovery_stage":"provisional","topic_title_matches":sorted(wanted & _topic_terms(p["title"]))}
+            for _,p in sorted(scored,key=lambda pair:(-pair[0],pair[1]["id"]))[:limit]]
+
+
+def discover_papers(query: str, limit: int = 5, providers: tuple = PROVIDERS, *, topic=None, probe_topic=None) -> dict:
     if not isinstance(query, str) or not 1 <= len(query.strip()) <= 600:
         raise PaperError("query must contain 1–600 characters")
     if type(limit) is not int or not 1 <= limit <= 12:
@@ -519,18 +540,19 @@ def discover_papers(query: str, limit: int = 5, providers: tuple = PROVIDERS, *,
             or any(p not in PROVIDERS for p in providers) or len(set(providers)) != len(providers)):
         raise PaperError("providers must be unique reviewed source names")
     papers, errors, outcomes = [], [], []
+    depth=min(24,limit*3) if probe_topic else limit
     attempts = dict.fromkeys(providers, 0)
 
     def search(name):
         # Each worker owns one source. Retry only an interrupted, read-only query.
         attempts[name] = 1
         try:
-            return _search_one(name, query.strip(), limit)
+            return _search_one(name, query.strip(), depth)
         except ValueError as exc:
             if getattr(exc, "status", None) != "connection_error":
                 raise
         attempts[name] = 2
-        return _search_one(name, query.strip(), limit)
+        return _search_one(name, query.strip(), depth)
 
     with ThreadPoolExecutor(max_workers=len(providers)) as pool:
         pending = [(name, pool.submit(search, name)) for name in providers]
@@ -547,6 +569,10 @@ def discover_papers(query: str, limit: int = 5, providers: tuple = PROVIDERS, *,
                 errors.append(detail)
                 outcomes.append({"provider": name, "status": status, "count": 0, "attempts": attempts[name]})
     selected, relevance = screen_discovery(papers, topic or query)
+    if probe_topic and len(selected)<limit:
+        leads=acquisition_leads(papers,selected,probe_topic,min(2,limit-len(selected)))
+        selected.extend(leads)
+        relevance.update(raw_results=len(papers),provisional_ids=[p["id"] for p in leads])
     if errors:
         status = "failed" if len(errors) == len(providers) else "partial"
     else:

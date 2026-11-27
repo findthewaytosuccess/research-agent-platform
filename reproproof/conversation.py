@@ -505,6 +505,10 @@ class Conversation:
                     if x["revision"]
                 ][-16:]
                 instruction = ROUTE
+                if pack.get("recall"):
+                    instruction += (" For an answer about prior dialogue use action=read, read.message_ids=[up to five "
+                                    "actual visible raw message IDs] when chronology, multiple sessions or a longer "
+                                    "supporting sentence is needed. Project notes use read.project_memory_id instead.")
                 if pack.get("project_memory"):
                     instruction += (
                         ' To quote an earlier decision or observation from another chat, return '
@@ -563,6 +567,30 @@ class Conversation:
                             else "start",
                             target=None,
                         )
+                from . import history_answer
+                from .literature_answer import requests_search,selected_sources_only
+                if requests_search(q) and decision.get("action") in {"respond","clarify","research"} and not opts.get("edit"):
+                    restricted=opts.get("source_scope")=="selected" or selected_sources_only(q)
+                    has_inputs=any(opts.get(k) for k in ("paper_refs","sources","upload_ids","dataset"))
+                    if opts.get("network") and not restricted and decision["action"]!="research":
+                        decision.update(action="research",operation="continue" if tasks and re.search(r"继续|continue",q,re.I) else "start")
+                    elif not has_inputs and not tasks and (restricted or not opts.get("network")):
+                        reason = "本轮限定使用所选资料。" if restricted else "本轮未启用联网检索。"
+                        decision.update(action="clarify",reply=reason+"请先选择或提供要核对的文献。")
+                selection = decision.get("read") or {}
+                requested_ids = selection.get("message_ids") if isinstance(selection,dict) else None
+                if (requested_ids is None and decision.get("action") in {"respond","read","clarify"}
+                        and history_answer.wants_read(q) and pack["recall"] and not decision.get("changes")
+                        and not (isinstance(selection,dict) and selection.get("project_memory_id"))):
+                    requested_ids = [v["message_id"] for v in pack["recall"][:5]]
+                if requested_ids is not None and decision.get("action") in {"respond","read","clarify"} and not decision.get("changes"):
+                    reply, proof = history_answer.answer(self.mem,chat,pack,requested_ids,m,t["user_id"])
+                    if pack.get("project_memory") and proof.get("read_message_ids"):
+                        from .project_memory import context_dependencies
+                        used={**pack,"recall":pack["recall"]+[{"message_id":x} for x in proof["read_message_ids"]]}
+                        with self.mem.db() as db:
+                            t["project_memory_reads"]=context_dependencies(db,chat,used)
+                    decision.update(action="respond",reply=reply,evidence=proof)
                 if decision.get("action") == "read":
                     if "上一版" in q or "previous revision" in q.lower():
                         decision.setdefault("read", {})["revision"] = "previous"
@@ -949,6 +977,7 @@ class Conversation:
             or any(not x.startswith("library:") for x in opts.get("paper_refs", []))
         ) and not opts.get("dataset")
 
+        from .literature_answer import selected_sources_only
         state, project = self.mem.current(chat, q)
         snap = dict(
             chat_id=chat,
@@ -969,7 +998,7 @@ class Conversation:
             parent=bool(parent),
             selected=opts.get("selected_hypothesis"),
             snapshot=snap,
-            network=opts.get("network", False),
+            network=bool(opts.get("network") and opts.get("source_scope")!="selected" and not selected_sources_only(q)),
         )
         if opts.get("_explicit_study"):
             legacy = False
@@ -1370,6 +1399,7 @@ class Conversation:
                     artifacts=art,
                     result=dict(
                         status=status,
+                        **{k:s[k] for k in ("workflow_status","goal_status","decision","evidence_funnel") if k in s},
                         session_id=sid,
                         revision=revision,
                         state_version=row["state_version"],

@@ -809,6 +809,8 @@ def _execute(req, root, sid, previous=None, instruction="", selected=None, progr
 
 def _publish(s, folder, dest, reg, pool):
     revision = s["revision"]
+    s["workflow_status"] = "report_written"
+    s.setdefault("goal_status",s["status"])
     if s.get("method_review"):
         save(dest / "method-comparison.json", s["method_review"])
     save(dest / "corpus.json", pool)

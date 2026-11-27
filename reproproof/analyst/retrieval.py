@@ -14,6 +14,7 @@ class BM25:
     def __init__(self, corpus):
         self.docs = {}
         self.postings = defaultdict(list)
+        self.titles = defaultdict(list)
         self.parts = []
         self.lengths = []
         for d in corpus:
@@ -21,6 +22,10 @@ class BM25:
             if not isinstance(ident, str) or ident in self.docs:
                 raise ValueError("Duplicate or invalid document ID")
             self.docs[ident] = d
+            title_terms = Counter(_tokens(d["title"]))
+            title_length = sum(title_terms.values())
+            for term,tf in title_terms.items():
+                self.titles[term].append((ident, tf / (tf + .5 + .03 * title_length)))
             for part in chunk_text(d["title"] + "\n" + d["text"]):
                 i = len(self.parts)
                 terms = Counter(_tokens(part["text"]))
@@ -48,6 +53,39 @@ class BM25:
         return ranked, {d: best.get(d, (0, self.docs[d]["text"]))[1] for d in ranked}
 
 
+def candidate_pool(index, question, expansions, *, promote_titles=False):
+    """Fuse original full-text and title rankings; preserve a separate depth-100 recall diagnostic."""
+    first,snips = index.rank(question,100)
+    terms = set(_tokens(question))
+    title_scores = defaultdict(float)
+    for term in sorted(terms):
+        hits = index.titles.get(term,())
+        idf = math.log1p((len(index.docs)-len(hits)+.5)/(len(hits)+.5))
+        for doc,tf in hits:
+            title_scores[doc] += idf*tf
+    titles = sorted(title_scores,key=lambda d:(-title_scores[d],d))[:100]
+    ranks = [(first,1.5),(titles,.8)]
+    original_ranks=[first[:50]]
+    for expansion in expansions:
+        ranked,more = index.rank(expansion,100)
+        original_ranks.append(ranked[:50])
+        overlap = len(set(first[:20]) & set(ranked[:20])) / max(1,min(20,len(first)))
+        if overlap or terms.intersection(_tokens(expansion)):
+            ranks.append((ranked,.35+.65*overlap))
+            for doc,snippet in more.items():
+                snips.setdefault(doc,snippet)
+    scores=defaultdict(float)
+    for rank,weight in ranks:
+        for position,doc in enumerate(rank,1):
+            scores[doc] += weight/(60+position)
+    broad=sorted(scores,key=lambda d:(-scores[d],d))
+    head=[] if promote_titles else fuse(original_ranks)
+    ids=list(dict.fromkeys(head+broad))[:100]
+    for doc in ids:
+        snips.setdefault(doc,index.docs[doc]["text"])
+    return ids,snips
+
+
 def fuse(ranks):
     scores = defaultdict(float)
     for ranking in ranks:
@@ -66,22 +104,45 @@ def metrics(ranking, positive):
     return dict(recall10=len(hits) / len(positive), mrr10=1 / hits[0] if hits else 0.0, ndcg10=dcg / ideal)
 
 
-def rerank(candidates, docs, snips, query, first, meter, adaptive=False):
+def rerank(candidates, docs, snips, query, first, meter, adaptive=False, *, version=1, audit=None):
     agreement = len(set(first[:10]) & set(candidates[:10]))
     count, chars = (50, 260) if not adaptive else ((16, 160) if agreement >= 7 else (28, 210))
+    if version==2:
+        from ..memory_retrieval import passage
+        count, chars = min(count,32), 520
+        weights = dict.fromkeys(_tokens(query),1)
     visible = candidates[:count]
-    pool = [{"id": d, "title": docs[d]["title"][:140], "snippet": snips[d][:chars]} for d in visible]
-    order = meter.call(
+    pool = [{"id": d, "title": docs[d]["title"][:140],
+             "snippet":passage(docs[d]["text"],weights,chars)[0] if version==2 else snips[d][:chars]} for d in visible]
+    result = meter.call(
         "rerank", 'Select and order the most relevant up to 10 unique IDs from these candidates for this query. Return {"promote":[string IDs]}. Remaining candidates keep RRF order. Do not answer the scientific question.',
-        {"query": query, "candidates": pool}, 450
-    )["promote"]
-    if (not isinstance(order, list) or not 1 <= len(order) <= min(10, len(visible))
-            or any(type(k) is not str or k not in visible for k in order) or len(set(order)) != len(order)):
+        {"query": query, "candidates": pool}, 450)
+    order=result.get("promote") if isinstance(result,dict) else None
+    def valid(values):
+        return (isinstance(values,list) and 1<=len(values)<=min(10,len(visible))
+                and all(isinstance(k,str) and k in visible for k in values) and len(set(values))==len(values))
+    if audit is not None:
+        audit.update(valid_first_pass=valid(order),visible=len(visible),repaired=False)
+    if not valid(order) and version==2:
+        if audit is not None:
+            audit["invalid_promotions"]=order[:12] if isinstance(order,list) else None
+        repair=meter.call("rerank.invalid_id_repair",
+            'The previous ranking contained missing, repeated or unknown IDs. Return {"positions":[one-based integers]} '
+            'in descending relevance, up to ten distinct positions from the given candidate list.',
+            dict(query=query,invalid=order,candidates=[dict(position=i+1,**c) for i,c in enumerate(pool)]),450)
+        positions=repair.get("positions") if isinstance(repair,dict) else None
+        if isinstance(positions,list) and all(type(i) is int and 1<=i<=len(visible) for i in positions):
+            order=[visible[i-1] for i in positions]
+        if audit is not None:
+            audit["repaired"]=valid(order)
+    if not valid(order):
         raise ValueError("invalid_ranking")
-    return order + [d for d in candidates if d not in order], [len(p["snippet"]) for p in pool]
+    ranked = order + [d for d in candidates if d not in order]
+
+    return ranked, [len(p["snippet"]) for p in pool]
 
 
-def rank_queries(corpus, queries, meter, checkpoint=None, *, adaptive=False):
+def rank_queries(corpus, queries, meter, checkpoint=None, *, adaptive=False, version=2):
     index = BM25(corpus)
     rows = []
     for q in queries:
@@ -104,15 +165,21 @@ def rank_queries(corpus, queries, meter, checkpoint=None, *, adaptive=False):
             ):
                 raise ValueError("invalid_expansion")
             row["expansions"] = list(dict.fromkeys(x.strip() for x in ext if x.strip() != q["question"]))
-            ranks = [first]
-            for text in row["expansions"]:
-                rank, extra = index.rank(text)
-                ranks.append(rank)
-                snips.update(extra)
-            candidates = fuse(ranks)
-            row.update(V1=candidates, retrievals=len(ranks))
+            if version==2:
+                pool,snips = candidate_pool(index,q["question"],row["expansions"])
+                row["candidate_ids"] = pool
+                candidates=pool[:50]
+            else:
+                ranks = [first]
+                for text in row["expansions"]:
+                    rank, extra = index.rank(text)
+                    ranks.append(rank)
+                    snips.update(extra)
+                candidates = fuse(ranks)
+            row.update(V1=candidates,ranker_version=version,retrievals=1+len(row["expansions"]))
+            row["rerank_check"]={}
             row["V2"], row["snippet_chars"] = rerank(
-                candidates, index.docs, snips, q["question"], first, meter, adaptive
+                candidates, index.docs, snips, q["question"], first, meter, adaptive,version=version,audit=row["rerank_check"]
             )
         except (ValueError, KeyError, TypeError, OSError) as e:
             row["error"] = type(e).__name__
@@ -198,6 +265,16 @@ def evaluate_frozen(ranks, labels, protocol, corpus, queries):
             raise ValueError("BM25 replay differs")
         if "V1" in row:
             ext = row["expansions"]
-            if len(ext) > 2 or row["V1"] != fuse([first, *[index.rank(v)[0] for v in ext]]):
+            version=protocol.get("ranker_version",row.get("ranker_version",1))
+            if version not in (1,2) or version!=row.get("ranker_version",1):
+                raise ValueError("Frozen ranker version differs")
+            if version==2:
+                expected,_=candidate_pool(index,q["question"],ext)
+                if expected!=row.get("candidate_ids"):
+                    raise ValueError("Candidate pool replay differs")
+                expected=expected[:50]
+            else:
+                expected=fuse([first,*[index.rank(v)[0] for v in ext]])
+            if len(ext) > 2 or row["V1"] != expected:
                 raise ValueError("RRF replay differs")
     return score(ranks, labels)

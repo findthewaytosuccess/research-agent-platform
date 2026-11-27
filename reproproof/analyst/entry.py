@@ -65,6 +65,6 @@ def command(a):
         if a.export:
             with a.export.open("xb") as f:
                 f.write(service.export_research(a.out, a.session))
-    return {k: r[k] for k in ("session_id", "revision", "status", "report", "errors", "usage")}, int(
+    return {k: r[k] for k in ("session_id","revision","status","workflow_status","goal_status","decision","report","errors","usage") if k in r}, int(
         r["status"] != "completed"
     )

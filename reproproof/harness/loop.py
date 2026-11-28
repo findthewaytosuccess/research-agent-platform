@@ -1168,6 +1168,9 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                 gap=failure.get("detail",failure.get("message","Research action failed.")) if failure else next(iter(gaps),"Insufficient evidence."),failure=failure)
         done=done and answer["stance"] in {"answered","unanswerable"}
         conclusion=answer["text"];s["decision"]=answer
+        if answer["stance"]=="unanswerable":
+            # The paper cards retain every reading; background alone is not a research finding.
+            claims = []
     elif choices:
         answer=answer or answer_choice(choices,{},{});done=done and answer["stance"]=="answered"
         conclusion=answer["text"];s["decision"]=answer

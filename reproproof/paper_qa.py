@@ -101,6 +101,144 @@ def fingerprint(question, choices):
     ).hexdigest()
 
 
+def _explicit_source_limit(question, citation, paper):
+    """A topical excerpt is supporting evidence only if that excerpt states the relevant limit."""
+    raw = paper.get("text") or ""
+    a, b = citation.get("start"), citation.get("end")
+    if not (
+        type(a) is int
+        and type(b) is int
+        and 0 <= a < b <= len(raw)
+        and raw[a:b] == citation.get("quote")
+        and citation.get("sha256") == hashlib.sha256(raw.encode()).hexdigest()
+    ):
+        return False
+    generic = {
+        "what",
+        "which",
+        "how",
+        "much",
+        "many",
+        "they",
+        "their",
+        "paper",
+        "author",
+        "authoring",
+        "study",
+        "result",
+        "method",
+        "question",
+        "does",
+        "did",
+        "were",
+        "was",
+        "has",
+        "have",
+        "would",
+        "with",
+        "that",
+        "the",
+        "data",
+    }
+
+    def content(text):
+        return {
+            t[:-1] if len(t) > 4 and t.endswith("s") else t for t in _tokens(text)
+        } - generic
+
+    question_terms = content(question)
+    for sentence in re.split(r"(?<=[.!?。！？])\s+|\n\s*\n", raw[a:b]):
+        if not question_terms.intersection(content(sentence)):
+            continue
+        if re.search(
+            r"\b(?:previous|prior|earlier) (?:work|studies|papers?)\b", sentence, re.I
+        ):
+            continue
+        if re.search(
+            r"\b(?:not|never)\s+(?:been\s+)?(?:measured|reported|evaluated|assessed|tested|available|included|collected|provided|compared|quantified)\b|"
+            r"\b(?:did|do|does|could|can)\s+not\s+(?:measure|report|evaluate|assess|test|include|collect|provide|compare|quantify)\b|"
+            r"\b(?:no|without)\s+(?:[\w-]+\s+){0,4}(?:measurements?|observations?|comparison|data|results?)\b|"
+            r"未(?:测量|报告|评估|比较|收集)|没有.{0,8}(?:数据|测量结果)",
+            sentence,
+            re.I,
+        ):
+            return True
+    return False
+
+
+def citation_view(spec, decision, papers):
+    """Preserve reviewed passages separately from evidence for a finite source's missing answer."""
+    checks = decision.get("evidence_checks") or {}
+    if (
+        decision.get("stance") != "unanswerable"
+        or spec.get("choices")
+        or not checks.get("finite_scope")
+        or not checks.get("complete_text")
+        or not checks.get("label_supported")
+    ):
+        return decision
+    sources = {p["id"]: p for p in papers}
+    recorded = checks.get("source_hashes") or {}
+    actual = {
+        key: hashlib.sha256(p["text"].encode()).hexdigest()
+        for key, p in sources.items()
+        if p.get("text")
+    }
+    if (
+        len(sources) != len(papers)
+        or not recorded
+        or recorded != actual
+        or set(decision.get("reviewed_sources", [])) != set(actual)
+    ):
+        raise ValueError("Reviewed source snapshot differs from the recorded version")
+    support = []
+    context = []
+    for item in [*decision.get("citations", []), *decision.get("review_context", [])]:
+        key = item.get("paper_id") or item.get("source")
+        p = sources.get(key, {})
+        a, b = item.get("start"), item.get("end")
+        if (
+            not p
+            or type(a) is not int
+            or type(b) is not int
+            or not 0 <= a < b <= len(p["text"])
+            or item.get("sha256") != recorded.get(key)
+            or p["text"][a:b] != item.get("quote")
+        ):
+            raise ValueError(
+                "Stored review citation cannot be rebound to its original span"
+            )
+        if _explicit_source_limit(spec["question"], item, p):
+            support.append({**item, "role": "explicit_source_limitation"})
+        else:
+            context.append({**item, "role": "review_context"})
+    documents = [
+        {
+            k: sources[key].get(k)
+            for k in ("id", "title", "url", "version", "access_level")
+        }
+        for key in decision.get("reviewed_sources", [])
+        if key in sources
+    ]
+    rendered = result(
+        spec,
+        decision["stance"],
+        short=decision["answer"]["text"],
+        citations=support,
+        review_context=context,
+        reviewed_documents=documents,
+        reviewed=decision["reviewed_sources"],
+        checks={
+            **checks,
+            "supporting_span_count": len(support),
+            "context_span_count": len(context),
+            "answer_basis": "finite_scope_review",
+        },
+        gap=decision.get("gap", ""),
+    )
+    return {**decision, **rendered}
+
+
 def result(
     spec,
     stance,
@@ -108,6 +246,8 @@ def result(
     label=None,
     short="",
     citations=(),
+    review_context=(),
+    reviewed_documents=(),
     reviewed=(),
     checks=None,
     gap="",
@@ -145,6 +285,19 @@ def result(
     pieces = [main]
     if citations:
         pieces.append(" · ".join(reference(c) for c in citations))
+    if reviewed_documents and review_context:
+        names = []
+        for i, p in enumerate(reviewed_documents, 1):
+            label = (
+                "审阅来源 " if spec["language"] == "Chinese" else "Reviewed source "
+            ) + str(i)
+            url = p.get("url") or ""
+            names.append(
+                f"[{label}]({urlquote(url, safe=':/?#=&@+%')})"
+                if re.fullmatch(r"https?://[^\s<>]+", url, re.I)
+                else label
+            )
+        pieces.append(" · ".join(names))
     if terminal and (spec["final_line"] or opts):
         pieces.append(
             ("最终答案：" if spec.get("final_prefix") == "zh" else "Final answer: ")
@@ -170,7 +323,11 @@ def result(
             )
             if letter and stance == "answered"
             else None,
-            text=short if usable or stance == "partial" else "",
+            text=terminal
+            if stance == "unanswerable"
+            else short
+            if usable or stance == "partial"
+            else "",
         ),
         evidence_checks=checks
         or dict(source_located=False, scope_reviewed=False, label_supported=False),
@@ -180,6 +337,14 @@ def result(
         failure=failure,
         gap=gap,
         text="\n\n".join(filter(None, pieces)),
+        **(
+            {
+                "review_context": list(review_context),
+                "reviewed_documents": list(reviewed_documents),
+            }
+            if reviewed_documents
+            else {}
+        ),
     )
 
 
@@ -202,7 +367,8 @@ def resolve(spec, papers, *, finite, call, register=None, capacity=18000):
     )
 
     def finish(stance, **k):
-        return result(spec, stance, reviewed=reviewed, checks=checks, **k)
+        decision = result(spec, stance, reviewed=reviewed, checks=checks, **k)
+        return citation_view(spec, decision, papers)
 
     if not selected:
         return finish("abstained", gap="没有取得可核对的来源正文。")
@@ -225,18 +391,18 @@ def resolve(spec, papers, *, finite, call, register=None, capacity=18000):
     ]
     from .context_assembler import estimated_input, encoded, SYSTEM
 
-    def bound():
+    def input_cost(packet):
         return (
             estimated_input(
                 [
                     {"role": "system", "content": SYSTEM + INSTRUCTION},
-                    {"role": "user", "content": encoded(payload)},
+                    {"role": "user", "content": encoded(packet)},
                 ]
             )
             + 1600
         )
 
-    while selected and bound() > capacity:
+    while selected and input_cost(payload) > capacity:
         dropped = selected.pop()
         by_id.pop(dropped["id"])
         payload["quotes"].pop()
@@ -266,10 +432,33 @@ def resolve(spec, papers, *, finite, call, register=None, capacity=18000):
             )
         )
 
-    if finite and not complete and missing(verdict):
+    def valid_review(value):
+        return (
+            isinstance(value, dict)
+            and isinstance(value.get("citations"), list)
+            and type(value.get("scope_match")) is bool
+            and type(value.get("conflict")) is bool
+            and value.get("stance")
+            in {"answered", "partial", "abstained", "unanswerable"}
+        )
+
+    def gap_only(value):
+        return (
+            valid_review(value)
+            and not value["conflict"]
+            and (
+                value["stance"] in {"unanswerable", "abstained"}
+                or (
+                    value["stance"] == "partial" and value.get("evidence_kind") == "gap"
+                )
+            )
+        )
+
+    if finite and not complete and valid_review(verdict) and missing(verdict):
         all_windows, _ = windows(spec, papers, 10**9)
         sent = set(by_id)
         last = verdict
+        only_gaps = gap_only(verdict)
         for wave in range(2):
             available = getattr(call, "__self__", None)
             cap = min(
@@ -299,27 +488,32 @@ def resolve(spec, papers, *, finite, call, register=None, capacity=18000):
                 "complete_text": False,
                 "previous_gap": str(last.get("gap") or "")[:220],
             }
-            if (
-                estimated_input(
-                    [
-                        {"role": "system", "content": SYSTEM + INSTRUCTION},
-                        {"role": "user", "content": encoded(supplemental)},
-                    ]
-                )
-                + 1600
-                > cap
-            ):
+            while batch and input_cost(supplemental) > cap:
+                batch.pop()
+                supplemental["quotes"].pop()
+            if not batch:
                 break
             last = call(
                 "verify_conclusion/other_sections", INSTRUCTION, supplemental, 1400
             )
-            if not isinstance(last, dict) or not isinstance(
-                last.get("citations"), list
-            ):
+            if not valid_review(last):
+                checks["supplemental_review_error"] = "invalid_verdict_schema"
                 break
-            sent.update(w["id"] for w in batch)
+            allowed = {w["id"] for w in batch}
+            if any(
+                not isinstance(ref, dict)
+                or not isinstance(ref.get("id"), str)
+                or ref["id"] not in allowed
+                for ref in last["citations"]
+            ):
+                checks["supplemental_review_error"] = "citation_outside_reviewed_batch"
+                break
+            only_gaps = only_gaps and gap_only(last)
+            sent.update(allowed)
             by_id.update({w["id"]: w for w in batch})
             reviewed = sorted({w["source"] for w in by_id.values()})
+            complete = len(sent) == len(all_windows)
+            checks["complete_text"] = complete
             if (
                 last.get("stance") == "answered"
                 and not missing(last)
@@ -327,13 +521,16 @@ def resolve(spec, papers, *, finite, call, register=None, capacity=18000):
             ):
                 verdict = last
                 break
-            if last.get("stance") == "partial" and last["citations"]:
+            if (
+                last.get("stance") == "partial"
+                and last["citations"]
+                and (gap_only(verdict) or not gap_only(last))
+            ):
                 verdict = last
-            if len(sent) == len(all_windows):
-                complete = True
-                checks["complete_text"] = True
+            if complete:
                 if (
                     not spec["choices"]
+                    and only_gaps
                     and missing(verdict)
                     and last.get("stance") in {"unanswerable", "abstained"}
                 ):
@@ -346,14 +543,7 @@ def resolve(spec, papers, *, finite, call, register=None, capacity=18000):
                         "scope_match": True,
                     }
                 break
-    typed = (
-        isinstance(verdict, dict)
-        and isinstance(verdict.get("citations"), list)
-        and type(verdict.get("scope_match")) is bool
-        and type(verdict.get("conflict")) is bool
-        and verdict.get("stance")
-        in {"answered", "partial", "abstained", "unanswerable"}
-    )
+    typed = valid_review(verdict)
     if not typed:
         old = (verdict.get("decision") or {}) if isinstance(verdict, dict) else {}
         label = old.get("choice")

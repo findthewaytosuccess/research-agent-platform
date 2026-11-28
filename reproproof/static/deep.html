@@ -19,6 +19,18 @@ if(s.workflow_status==='report_written' && s.goal_status){
 el('p',s.findings.answer||'本轮证据不足',box);el('p',s.usage.model_calls+' 次模型调用 · '+s.usage.charged_tokens+' tokens · '+s.usage.seconds+' 秒',box).className='muted';
 if(s.usage.query_rounds!=null){el('p','查询 '+s.usage.query_rounds+' 轮 · 后端实际发出 '+(s.usage.discovery_requests||0)+' 次检索 · 学术接入层记录 '+(s.usage.provider_http_requests||0)+' 次 HTTP 请求 · 正文获取 '+(s.usage.fulltext_attempts||0)+' 次 · 阅读 '+s.usage.papers_read+' 次',box).className='muted';}
 if(s.execution_status==='failed' && s.decision?.failure){el('p','执行失败 · '+s.decision.failure.code,box);}
+if(s.decision?.review_context?.length){
+  const checked=el('details',null,box);
+  el('summary','核对过的背景段落（'+s.decision.review_context.length+'）',checked);
+  for(const span of s.decision.review_context){
+    const row=el('p',span.quote,checked);
+    if(span.evidence_id){
+      const link=el('a','查看原文 '+span.start+'–'+span.end,row);
+      link.href='#e-'+span.evidence_id;
+      link.onclick=()=>{const target=$('e-'+span.evidence_id);if(target){target.open=true;target.parentElement.open=true}};
+    }
+  }
+}
 
 let sub=el('details',null,box);el('summary','研究子问题与行动（'+s.actions.length+'）',sub);for(const q of s.brief.subquestions||[])el('p',q,sub);for(const a of s.actions)el('p',a.action+' · '+a.expected+' · '+a.reason,sub);
 function cites(keys,parent){for(let key of keys||[]){let i=key.lastIndexOf('.'),c=s.papers[key.slice(0,i)],f=c?.facts[key.slice(i+1)];if(!f)continue;let a=el('a','出处 · '+c.title,parent);a.href='#e-'+f.evidence_id;a.onclick=()=>{let n=$('e-'+f.evidence_id);if(n){n.open=true;n.parentElement.open=true}};parent.append(' ')}}

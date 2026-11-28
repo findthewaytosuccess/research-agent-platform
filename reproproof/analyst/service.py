@@ -247,6 +247,18 @@ def _render(state):
         "",
     ]
 
+    decision=state.get("decision") or {}
+    if decision.get("stance")=="unanswerable" and decision.get("reviewed_documents"):
+        lines+=["","## 审阅范围",""]
+        for paper in decision["reviewed_documents"]:
+            lines.append("- "+str(paper.get("title") or paper["id"])+" · "+str(paper.get("access_level") or ""))
+        for field,label in (("citations","作者明确说明的限制"),("review_context","核对过的背景段落")):
+            for span in decision.get(field,[]):
+                eid=span.get("evidence_id")
+                source=f"[原文](evidence.md#e-{eid})" if eid else str(span["source"])
+                lines.append(f"- {label} · {source} · 字符 {span['start']}–{span['end']}")
+        lines.append("")
+
     if state.get("study"):
         origin = state["study"]
         lines += [f"[原始文献研究 · {origin['revision']}](../../{origin['session_id']}/{origin['revision']}/research_report.md)", ""]

@@ -1,0 +1,247 @@
+"""Validate source coverage, published citations and unchanged positive evidence at the regular entry points."""
+
+import hashlib
+import io
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import time
+import unittest
+from unittest.mock import patch
+import uuid
+import zipfile
+
+from fastapi.testclient import TestClient
+from reproproof import paper_qa, research_question
+from reproproof.analyst.model import Meter
+from reproproof.api import create_app
+
+
+def verdict(stance, answer, kind, citations):
+    return dict(
+        stance=stance,
+        answer=answer,
+        relation="uncertain" if stance == "unanswerable" else "supports",
+        scope_match=True,
+        conflict=False,
+        evidence_kind=kind,
+        conditions="The supplied source",
+        gap="The source gives no duration." if stance != "answered" else "",
+        citations=citations,
+    )
+
+
+class PaperEvidenceRoles(unittest.TestCase):
+    def setUp(self):
+        self.question = "Only use the provided paper. Answer in English. End with one line: Final answer: <short answer>.\nHow long was the duration of the pilot study?"
+        self.spec = research_question.task(self.question)
+
+    def check(
+        self, body, quoted, stance="unanswerable", kind="gap", answer="Unanswerable"
+    ):
+        paper = dict(
+            id="p",
+            title="Pilot study",
+            url="https://example.org/pilot",
+            text=body,
+            access_level="fulltext",
+        )
+
+        def call(role, task, ctx, maximum):
+            return verdict(
+                stance, answer, kind, [dict(id=ctx["windows"][0]["id"], quote=quoted)]
+            )
+
+        return paper_qa.resolve(
+            self.spec,
+            [paper],
+            finite=True,
+            call=call,
+            register=lambda p, a, b: {
+                "evidence_id": f"ev-{a}-{b}",
+                "artifact_ref": "original@1",
+            },
+        ), paper
+
+    def test_context_remains_recoverable_without_becoming_an_answer_citation(self):
+        text = "Three gauges were installed for the pilot study."
+        d, p = self.check(text, text)
+        self.assertEqual(d["answer"]["text"], "Unanswerable")
+        self.assertTrue(d["text"].endswith("Final answer: Unanswerable"))
+        self.assertEqual(d["evidence"], [])
+        self.assertEqual(d["citations"], [])
+        span = d["review_context"][0]
+        self.assertNotIn(span["evidence_id"], d["text"])
+        self.assertIn("https://example.org/pilot", d["text"])
+        self.assertEqual(span["quote"], p["text"][span["start"] : span["end"]])
+        self.assertEqual(span["sha256"], hashlib.sha256(text.encode()).hexdigest())
+        self.assertEqual(d["reviewed_sources"], ["p"])
+        self.assertEqual(d["evidence_checks"]["supporting_span_count"], 0)
+        self.assertEqual(paper_qa.citation_view(self.spec, d, [p]), d)
+
+    def test_actual_limit_and_positive_results_keep_their_citations(self):
+        limitation = "The pilot study duration was not measured."
+        d, _ = self.check(limitation, limitation, kind="explicit_absence")
+        self.assertTrue(d["citations"])
+        self.assertFalse(d["review_context"])
+        self.assertIn(d["citations"][0]["evidence_id"], d["text"])
+        text = "The pilot study lasted 19 days."
+        positive, _ = self.check(
+            text, text, stance="answered", kind="direct", answer="19 days"
+        )
+        self.assertIn("19 days", positive["text"])
+        self.assertEqual(positive["citations"][0]["quote"], text)
+
+    def test_scope_and_document_version_are_checked_on_replay(self):
+        text = "Three gauges were installed."
+        d, p = self.check(text, text)
+        old = {**d, "citations": d["review_context"]}
+        del old["review_context"]
+        with self.assertRaisesRegex(ValueError, "snapshot"):
+            paper_qa.citation_view(self.spec, d, [p, {**p, "id": "new"}])
+        with self.assertRaisesRegex(ValueError, "snapshot"):
+            paper_qa.citation_view(self.spec, old, [{**p, "text": "Altered paper."}])
+        with self.assertRaisesRegex(ValueError, "original span"):
+            paper_qa.citation_view(
+                self.spec,
+                {**old, "citations": [{**old["citations"][0], "quote": "Invented"}]},
+                [p],
+            )
+
+    def multiwindow(self, mode):
+        text = "".join(
+            f"Station {i:02d} measures a distinct north or south sample at a calibrated location. "
+            for i in range(55)
+        )
+        paper = dict(id="p", title="Farm survey", access_level="fulltext", text=text)
+        seen = []
+
+        def call(role, system, ctx, maximum):
+            ids = [v["id"] for v in ctx["windows"]]
+            self.assertFalse(set(ids).intersection(i for batch in seen for i in batch))
+            seen.append(ids)
+            if len(seen) == 1:
+                return verdict(
+                    "partial",
+                    "Station samples were measured, and a duration is still missing.",
+                    "direct",
+                    [{"id": ids[0]}],
+                )
+            if mode == "bad_schema":
+                return {"citations": []}
+            if mode == "wrong_batch":
+                return verdict("answered", "19 days", "direct", [{"id": seen[0][0]}])
+            return verdict("unanswerable", "", "gap", [])
+
+        d = paper_qa.resolve(self.spec, [paper], finite=True, call=call, capacity=6500)
+        self.assertGreater(len(seen), 1)
+        return d
+
+    def test_last_section_cannot_erase_an_already_supported_partial_answer(self):
+        d = self.multiwindow("valid")
+        self.assertEqual(d["goal_status"], "partial")
+        self.assertTrue(d["evidence_checks"]["complete_text"])
+        self.assertIn("Station samples", d["answer"]["text"])
+        self.assertTrue(d["citations"])
+
+    def test_invalid_supplemental_schema_and_unseen_id_do_not_certify_coverage(self):
+        for mode, code in (
+            ("bad_schema", "invalid_verdict_schema"),
+            ("wrong_batch", "citation_outside_reviewed_batch"),
+        ):
+            with self.subTest(mode):
+                d = self.multiwindow(mode)
+                self.assertEqual(d["stance"], "partial")
+                self.assertFalse(d["evidence_checks"]["complete_text"])
+                self.assertEqual(
+                    d["evidence_checks"]["supplemental_review_error"], code
+                )
+
+    def test_http_chat_report_and_archive_preserve_the_same_evidence_roles(self):
+        with TemporaryDirectory() as tmp:
+            app = create_app(out=Path(tmp), auth_required=False)
+            with TestClient(
+                app,
+                base_url="http://localhost:8765",
+                headers={"Origin": "http://localhost:8765"},
+            ) as client:
+                quote = "Three gauges were installed for the pilot study."
+                lib = app.state.workbench.library
+                pid = lib.ingest(
+                    [
+                        dict(
+                            title="Public synthetic pilot",
+                            provider="crossref",
+                            public=True,
+                            access_level="abstract",
+                            url="https://example.org/pilot",
+                            abstract=quote,
+                        )
+                    ]
+                )["paper_ids"][0]
+                chat = client.post("/api/chats", json={}).json()["id"]
+
+                def policy(meter, role, system, ctx, maximum):
+                    if role.endswith("locate_evidence"):
+                        return {"facts": []}
+                    if role == "verify_conclusion":
+                        return verdict(
+                            "unanswerable",
+                            "",
+                            "gap",
+                            [{"id": ctx["windows"][0]["id"], "quote": quote}],
+                        )
+                    raise AssertionError(role)
+
+                with patch.object(Meter, "_once", policy):
+                    result = client.post(
+                        "/api/conversation-study",
+                        json=dict(
+                            chat_id=chat,
+                            request_id=uuid.uuid4().hex,
+                            request=dict(
+                                question=self.question,
+                                model_profile="deepseek",
+                                mode="harness",
+                                corpus_mode="provided",
+                                materials=["library:" + pid],
+                            ),
+                        ),
+                    )
+                    self.assertEqual(result.status_code, 202, result.text)
+                    until = time.monotonic() + 10
+                    while time.monotonic() < until:
+                        job = client.get("/api/jobs/" + result.json()["id"]).json()
+                        if job["status"] in {"completed", "cancelled", "failed"}:
+                            break
+                        time.sleep(0.05)
+                    self.assertEqual(job["status"], "completed", job)
+                msg = client.get("/api/chats/" + chat).json()["messages"][-1]
+                meta = msg["result"]
+                route = "/api/deep/" + meta["session_id"]
+                state = client.get(
+                    route + "/state", params={"revision": meta["revision"]}
+                ).json()
+                d = state["decision"]
+                self.assertEqual(meta["decision"], d)
+                self.assertEqual(msg["content"], d["text"])
+                self.assertFalse(d["citations"])
+                self.assertFalse(state["findings"]["claims"])
+                span = d["review_context"][0]
+                eid = span["evidence_id"]
+                archive = client.get(
+                    route + "/export", params={"revision": meta["revision"]}
+                )
+                self.assertEqual(archive.status_code, 200)
+                with zipfile.ZipFile(io.BytesIO(archive.content)) as z:
+                    self.assertEqual(
+                        json.loads(z.read("research_summary.json"))["decision"], d
+                    )
+                    self.assertIn('id="e-' + eid + '"', z.read("evidence.md").decode())
+                    self.assertIn(
+                        "evidence.md#e-" + eid, z.read("research_report.md").decode()
+                    )
+                    self.assertEqual(
+                        json.loads(z.read("papers.json"))[span["paper_id"]]["sha256"],
+                        span["sha256"],
+                    )

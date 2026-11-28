@@ -27,11 +27,9 @@ def eligible(text):
     )
 
 
-def freeze(source, out, closed_after=None):
+def freeze(source, out, closed_after=None, qasper_after=()):
     if out.resolve().is_relative_to(source.resolve()):
         raise ValueError("Freeze into an independent output tree")
-    import pyarrow.parquet as pq
-
     old = source.parent / "benchmark-evaluation-20261127"
     ds = source / "datasets"
     stage(source, out, {k: [] for k in FAMILIES})
@@ -47,6 +45,10 @@ def freeze(source, out, closed_after=None):
         ].items():
             for ids in cohort.values():
                 used[family].update(ids)
+    for prior in qasper_after:
+        used["qasper"].update(
+            row["id"] for row in read(prior / "datasets/qasper-inputs.json")
+        )
     all_ir = used["scifact"] | used["claim"]
     cohorts = {}
 
@@ -67,6 +69,8 @@ def freeze(source, out, closed_after=None):
         seen.update(
             r["paper_id"] for r in read(closed_after / "datasets/qasper-inputs.json")
         )
+    for prior in qasper_after:
+        seen.update(r["paper_id"] for r in read(prior / "datasets/qasper-inputs.json"))
     allq = {}
     for pid, p in raw.items():
         if pid in seen:
@@ -143,9 +147,34 @@ def freeze(source, out, closed_after=None):
             )
             seen.add(pid)
             take += 1
-            if take == (2 if closed_after else 4):
+            if take == (3 if qasper_after else 2 if closed_after else 4):
                 break
     put("qasper", rows, keys)
+    if qasper_after:
+        write(
+            out / "sampling-freeze.json",
+            dict(
+                seed=SEED,
+                paired=0,
+                new=len(rows),
+                cohorts=cohorts,
+                selection="Three questions per original annotation type; all articles disjoint from the listed earlier cohorts. Same source corpus for both arms.",
+                excluded_cohorts=[str(p.resolve()) for p in qasper_after],
+                input_hashes={
+                    "qasper-inputs.json": digest(out / "datasets/qasper-inputs.json")
+                },
+                metrics=[
+                    "official Answer F1",
+                    "official Evidence F1",
+                    "answerable-subset Evidence F1",
+                    "empty-evidence baseline",
+                ],
+            ),
+        )
+        print(f"Froze {len(rows)} disjoint paper questions")
+        return
+    import pyarrow.parquet as pq
+
     pub = read(ds / "pubmedqa-original.json")
     test = set(read(ds / "pubmedqa-test-ids.json"))
     rows = []
@@ -465,7 +494,15 @@ if __name__ == "__main__":
         type=Path,
         help="Fresh provided-source QASPER, PubMedQA and claim cases after this earlier cohort",
     )
+    p.add_argument(
+        "--qasper-after",
+        nargs="+",
+        type=Path,
+        help="Only freeze disjoint papers after these earlier cohorts",
+    )
     a = p.parse_args()
+    if a.qasper_after and (a.fresh_memory_after or a.closed_after):
+        p.error("Specify one type of confirmation cohort")
     if a.fresh_memory_after:
         fresh_memory(
             a.source.resolve(), a.out.resolve(), a.fresh_memory_after.resolve()
@@ -475,4 +512,5 @@ if __name__ == "__main__":
             a.source.resolve(),
             a.out.resolve(),
             a.closed_after.resolve() if a.closed_after else None,
+            [p.resolve() for p in a.qasper_after or ()],
         )

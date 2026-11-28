@@ -183,6 +183,31 @@ class PaperEvidenceRoles(unittest.TestCase):
         )
         self.assertEqual(check("4%", "The result was 4 seconds."), "unverified")
 
+    def test_count_of_another_entity_does_not_answer_a_missing_measurement(self):
+        self.spec = research_question.task("How many layers are in the neural network?")
+        quote = "The network consists of two cascaded components."
+        answer = "The paper does not state a total number of layers; it describes two cascaded components."
+        d, _ = self.check(quote, quote, stance="answered", kind="direct", answer=answer)
+        self.assertEqual(d["stance"], "unanswerable")
+        self.assertFalse(d["citations"])
+        self.assertTrue(d["review_context"])
+        self.assertNotIn("numeric_support", d["evidence_checks"])
+        # An unrelated limitation does not invalidate the requested measurement.
+        d, _ = self.check(
+            "The network has five layers.",
+            "The network has five layers.",
+            stance="answered",
+            kind="direct",
+            answer="The paper does not report latency, but the network has five layers.",
+        )
+        self.assertEqual(d["stance"], "answered")
+        self.assertEqual(d["evidence_checks"]["numeric_support"]["status"], "direct")
+        self.assertTrue(
+            paper_qa.answer_reports_gap(
+                "网络有多少层？", "作者未报告网络层数，但提到两个子模块。"
+            )
+        )
+
     def test_scalar_can_be_recomputed_only_from_bound_operands_for_an_arithmetic_question(
         self,
     ):

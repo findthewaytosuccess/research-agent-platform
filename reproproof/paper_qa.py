@@ -358,6 +358,59 @@ def result(
     )
 
 
+_GAP_LEAD = re.compile(
+    r"^(?:unanswerable\b|not\s+(?:given|reported|specified|stated)\b|"
+    r"(?:the\s+(?:paper|text|authors?|study)|it)\s+(?:does not|do not|did not|never)\s+"
+    r"(?:explicitly\s+)?(?:mention|provide|report|specify|state|give|indicate)\b|"
+    r"(?:论文|文章|文中|作者|研究)(?:中)?(?:没有|并未|未)(?:明确)?(?:说明|报告|给出|提供))",
+    re.I,
+)
+
+
+def answer_reports_gap(question, answer):
+    """A missing target can be followed by a true count of something else."""
+    parts = re.split(
+        r";|；|。|\.(?:\s+|$)|,\s*(?:but|however|whereas)\b|[，,]?但(?:是)?",
+        answer.strip(),
+        maxsplit=1,
+        flags=re.I,
+    )
+    match = _GAP_LEAD.match(parts[0])
+    if not match:
+        return False
+    if len(parts) == 1 or not parts[1].strip():
+        return True
+    # A disclaimer about an unrelated measurement must not suppress a positive answer.
+    stop = {
+        "this",
+        "that",
+        "were",
+        "with",
+        "their",
+        "from",
+        "which",
+        "paper",
+        "study",
+        "research",
+        "value",
+        "total",
+        "number",
+        "exact",
+        "data",
+    }
+
+    def terms(s):
+        return {
+            t.casefold().rstrip("s")
+            for t in _tokens(s)
+            if (len(t) >= 4 or re.search(r"[\u3400-\u9fff]", t))
+            and t.casefold() not in stop
+        }
+
+    subject = terms(parts[0][match.end() :])
+    return not subject or bool(subject & terms(question))
+
+
 def resolve(spec, papers, *, finite, call, register=None, capacity=18000):
     first = _review(
         spec, papers, finite=finite, call=call, register=register, capacity=capacity
@@ -494,13 +547,7 @@ def _review(spec, papers, *, finite, call, register, capacity, numeric_hint=None
             v.get("stance") in {"partial", "abstained", "unanswerable"}
             or (
                 not spec["choices"]
-                and bool(
-                    re.search(
-                        r"^(?:not (?:given|reported|specified)|(?:the (?:paper|text|authors?)|it) (?:does not|do not|did not|never) (?:mention|provide|report|specify)|unanswerable)",
-                        str(v.get("answer") or ""),
-                        re.I,
-                    )
-                )
+                and answer_reports_gap(spec["question"], str(v.get("answer") or ""))
             )
         )
 

@@ -222,6 +222,170 @@ def evidence_controls(run, source, root):
     )
 
 
+def saved_failures(run, source, root):
+    """Inject parser failures at the read boundary on the two original public cases."""
+    from reproproof.analyst.service import start_research
+    from reproproof.analyst.model import Meter
+    from reproproof.library import LiteratureLibrary
+    from reproproof.planner import ModelCallError
+    from reproproof.paper_qa import resolve
+    from reproproof.research_question import task
+    import tempfile
+    from pathlib import Path
+
+    items = {x["id"]: x for x in run.load(source / "datasets/pubmedqa-inputs.json")}
+    rows = []
+    for key in ("11411430", "19103915"):
+        item = items[key]
+        for persistent in (False, True):
+            with tempfile.TemporaryDirectory() as work:
+                p = Path(work)
+                with LiteratureLibrary(p / "library.sqlite") as lib:
+                    ids = lib.ingest(item["papers"])["paper_ids"]
+                m = Meter(
+                    "deepseek", dict(model_calls=8, papers_to_read=4, search_requests=0)
+                )
+                attempts = []
+
+                def client(role, *args):
+                    if role.endswith("locate_evidence"):
+                        attempts.append(role)
+                        if persistent or len(attempts) == 1:
+                            raise ModelCallError(
+                                "Injected original parse failure", "invalid_json"
+                            )
+                        return {"facts": []}
+                    if role == "verify_conclusion":
+                        return dict(
+                            stance="partial",
+                            choice=None,
+                            relation="",
+                            answer="",
+                            scope_match=False,
+                            conflict=False,
+                            evidence_kind="gap",
+                            gap="Control tests recovery, not scientific answers.",
+                            citations=[],
+                        )
+                    raise ValueError("Unexpected control action")
+
+                m.call = m._once = client
+                state = start_research(
+                    dict(
+                        question=item["question"] + "\n" + "\n".join(item["choices"]),
+                        mode="harness",
+                        corpus_mode="provided",
+                        model_profile="deepseek",
+                        materials=["library:" + k for k in ids],
+                        budget=m.limit,
+                    ),
+                    p,
+                    meter=m,
+                )
+                rec = state["harness"]["actions"]
+                rows.append(
+                    dict(
+                        id=key,
+                        control="persistent" if persistent else "transient",
+                        attempts=len(attempts),
+                        statuses=[v["status"] for v in rec],
+                        same_arguments=len(rec) >= 2
+                        and rec[0]["arguments"] == rec[1]["arguments"],
+                        failure=state["decision"].get("failure"),
+                        source_scope=state["effective_source_scope"],
+                    )
+                )
+    orig = next((source / "litqa").glob("22306bd7-*.json"))
+    case = run.load(orig)
+    corpus = run.load(
+        source
+        / "litqa"
+        / ("workspace-" + case["id"])
+        / "deep-research"
+        / case["session_id"]
+        / case["revision"]
+        / "corpus.json"
+    )
+    by = {p["id"]: p for p in corpus}
+    truncated = []
+    for p in case["papers"]:
+        for fact in (p.get("facts") or {}).values():
+            quote = fact["quote"]
+            if not quote.rstrip().endswith("were d"):
+                continue
+            actual = by[p["id"]]["text"]
+            start = fact["start"]
+            end = fact["end"]
+            src = actual[max(0, start - 20) : min(len(actual), end + 90)]
+
+            def choose(role, instruction, ctx, maximum):
+                return dict(
+                    stance="answered",
+                    choice="A",
+                    answer="first",
+                    relation="supports",
+                    conflict=False,
+                    scope_match=True,
+                    evidence_kind="explicit_absence",
+                    conditions="Fixed control",
+                    gap="",
+                    citations=[{"id": ctx["windows"][0]["id"], "quote": quote}],
+                )
+
+            check = resolve(
+                task("Which item was NOT detected?\n(A) First\n(B) Second"),
+                [
+                    dict(
+                        id="saved",
+                        title="Archived span boundary",
+                        access_level="fulltext",
+                        text=src,
+                    )
+                ],
+                finite=True,
+                call=choose,
+            )
+            truncated.append(
+                dict(
+                    start=start,
+                    end=end,
+                    verified_original=actual[start:end] == quote,
+                    next_character_alphabetic=end < len(actual)
+                    and actual[end].isalpha(),
+                    accepted=check["evidence_checks"]["label_supported"],
+                )
+            )
+    other = next((source / "litqa").glob("20980744-*.json"))
+    result = run.load(other)
+    ref = run.load(source / "datasets/litqa-judge.json")[result["id"]]
+    seen = run.load(
+        source
+        / "litqa"
+        / ("workspace-" + result["id"])
+        / "deep-research"
+        / result["session_id"]
+        / result["revision"]
+        / "corpus.json"
+    )
+    run.save(
+        root / "control-results" / "recovery-and-scope.json",
+        dict(
+            read_faults=rows,
+            truncated_saved_span=truncated,
+            scope_diagnostic=dict(
+                id=result["id"],
+                read_sources=[
+                    {k: p.get(k) for k in ("id", "doi", "version", "url")}
+                    for p in seen
+                    if p["id"] in {x["id"] for x in result["papers"]}
+                ],
+                reference_sources_after_inference=ref.get("sources", []),
+                live_reacquisition=False,
+            ),
+        ),
+    )
+
+
 def rank_controls(run, source, root):
     from reproproof.analyst.retrieval import BM25, candidate_pool, metrics, rerank
     from reproproof.analyst.model import Meter

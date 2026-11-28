@@ -27,7 +27,7 @@ def eligible(text):
     )
 
 
-def freeze(source, out, closed_after=None, qasper_after=()):
+def freeze(source, out, closed_after=None, qasper_after=(), qasper_per_type=3):
     if out.resolve().is_relative_to(source.resolve()):
         raise ValueError("Freeze into an independent output tree")
     old = source.parent / "benchmark-evaluation-20261127"
@@ -147,7 +147,7 @@ def freeze(source, out, closed_after=None, qasper_after=()):
             )
             seen.add(pid)
             take += 1
-            if take == (3 if qasper_after else 2 if closed_after else 4):
+            if take == (qasper_per_type if qasper_after else 2 if closed_after else 4):
                 break
     put("qasper", rows, keys)
     if qasper_after:
@@ -158,7 +158,7 @@ def freeze(source, out, closed_after=None, qasper_after=()):
                 paired=0,
                 new=len(rows),
                 cohorts=cohorts,
-                selection="Three questions per original annotation type; all articles disjoint from the listed earlier cohorts. Same source corpus for both arms.",
+                selection=f"{qasper_per_type} questions per original annotation type; all articles disjoint from the listed earlier cohorts. Same source corpus for both arms.",
                 excluded_cohorts=[str(p.resolve()) for p in qasper_after],
                 input_hashes={
                     "qasper-inputs.json": digest(out / "datasets/qasper-inputs.json")
@@ -500,6 +500,7 @@ if __name__ == "__main__":
         type=Path,
         help="Only freeze disjoint papers after these earlier cohorts",
     )
+    p.add_argument("--qasper-per-type", type=int, choices=range(1, 11), default=3)
     a = p.parse_args()
     if a.qasper_after and (a.fresh_memory_after or a.closed_after):
         p.error("Specify one type of confirmation cohort")
@@ -513,4 +514,5 @@ if __name__ == "__main__":
             a.out.resolve(),
             a.closed_after.resolve() if a.closed_after else None,
             [p.resolve() for p in a.qasper_after or ()],
+            a.qasper_per_type,
         )

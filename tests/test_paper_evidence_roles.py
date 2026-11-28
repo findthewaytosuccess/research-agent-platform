@@ -157,6 +157,101 @@ class PaperEvidenceRoles(unittest.TestCase):
                     d["evidence_checks"]["supplemental_review_error"], code
                 )
 
+    def test_scalar_checks_respect_scale_units_and_exclude_references(self):
+        from reproproof.paper_quantities import scalar_check
+
+        def check(value, text, question="What was the size?"):
+            return scalar_check(
+                question,
+                value,
+                [{"source": "p", "quote": text, "start": 0, "end": len(text)}],
+            )["status"]
+
+        self.assertEqual(
+            check("8k", "Experiment #8 compares 32k and 64k settings."), "unverified"
+        )
+        self.assertEqual(check("8k", "The chosen size was 8,000 tokens."), "direct")
+        self.assertEqual(check("5", "There were five observations."), "direct")
+        self.assertEqual(check("250 ms", "The delay was 0.25 seconds."), "direct")
+        self.assertEqual(
+            check(
+                "250",
+                "The measured delay was 250 seconds.",
+                "How many milliseconds did it take?",
+            ),
+            "unverified",
+        )
+        self.assertEqual(check("4%", "The result was 4 seconds."), "unverified")
+
+    def test_scalar_can_be_recomputed_only_from_bound_operands_for_an_arithmetic_question(
+        self,
+    ):
+        from reproproof.paper_quantities import scalar_check
+
+        def span(ref, text):
+            return dict(window_id=ref, source=ref, quote=text, start=0, end=len(text))
+
+        cites = [
+            span("a", "The revised delay was 9 ms."),
+            span("b", "The prior delay was 5 ms."),
+        ]
+        d = dict(
+            operation="difference",
+            operands=[dict(id="a", value="9 ms"), dict(id="b", value="5 ms")],
+        )
+        self.assertEqual(
+            scalar_check("What was the difference?", "4 ms", cites, d)["status"],
+            "recomputed",
+        )
+        self.assertEqual(
+            scalar_check("What was the optimum setting?", "4 ms", cites, d)["status"],
+            "unverified",
+        )
+        self.assertEqual(
+            scalar_check("What was the difference?", "4 seconds", cites, d)["status"],
+            "unverified",
+        )
+        d["operands"][1] = {"id": "other", "value": "5 ms"}
+        self.assertEqual(
+            scalar_check("What was the difference?", "4 ms", cites, d)["status"],
+            "unverified",
+        )
+
+    def test_unsupported_numeric_answer_reads_again_and_preserves_only_verified_result(
+        self,
+    ):
+        q = research_question.task("What size worked best in the paper?")
+        text = "Experiments #8 and #6 compared several sizes. In the selected run, the size was 8,000 tokens."
+        paper = dict(
+            id="p", title="Public test note", access_level="fulltext", text=text
+        )
+        for repair in (False, True):
+            calls = []
+
+            def decide(role, instruction, ctx, maximum):
+                calls.append(role)
+                item = ctx["windows"][0]
+                quote = (
+                    text.split(". ")[0] + "."
+                    if len(calls) == 1 or not repair
+                    else text.split(". ")[1]
+                )
+                return verdict(
+                    "answered", "8k", "direct", [dict(id=item["id"], quote=quote)]
+                )
+
+            d = paper_qa.resolve(q, [paper], finite=True, call=decide)
+            self.assertEqual(calls, ["verify_conclusion", "verify_numeric_evidence"])
+            self.assertEqual(d["stance"], "answered" if repair else "partial")
+            if repair:
+                self.assertEqual(
+                    d["evidence_checks"]["numeric_support"]["status"], "direct"
+                )
+            else:
+                self.assertNotIn("8k", d["text"])
+                self.assertFalse(d["citations"])
+                self.assertTrue(d["review_context"])
+
     def test_http_chat_report_and_archive_preserve_the_same_evidence_roles(self):
         with TemporaryDirectory() as tmp:
             app = create_app(out=Path(tmp), auth_required=False)

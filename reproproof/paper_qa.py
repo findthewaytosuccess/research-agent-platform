@@ -9,7 +9,7 @@ from .rag import _tokens
 from .literature_answer import supported_option
 
 
-def windows(spec, papers, capacity=18000):
+def windows(spec, papers, capacity=18000, *, quantity_hint=None):
     """Select whole blocks. Coverage refers to the exact characters sent for independent review."""
     terms = set(_tokens(spec["question"]))
     groups = []
@@ -24,6 +24,16 @@ def windows(spec, papers, capacity=18000):
         for i, (a, b) in enumerate(blocks(text, 1500)):
             body = text[a:b]
             priority = sum(1 for t in set(_tokens(body)) if t in terms)
+            if quantity_hint is not None:
+                from .paper_quantities import scalar_check
+
+                found = scalar_check(
+                    spec["question"],
+                    quantity_hint,
+                    [dict(source=paper["id"], quote=body, start=a, end=b)],
+                )
+                if found and found["status"] == "direct":
+                    priority += 20
             if any(x < b and y > a for x, y in paper.get("read_spans", [])):
                 priority += 16
             sections.append((priority, i, a, b, body))
@@ -349,7 +359,61 @@ def result(
 
 
 def resolve(spec, papers, *, finite, call, register=None, capacity=18000):
-    selected, complete = windows(spec, papers, capacity)
+    first = _review(
+        spec, papers, finite=finite, call=call, register=register, capacity=capacity
+    )
+    check = first["evidence_checks"].get("numeric_support") or {}
+    if check.get("status") != "unverified":
+        return first
+    meter = getattr(call, "__self__", None)
+    available = (
+        min(capacity, meter.limit["total_tokens"] - meter.tokens)
+        if hasattr(meter, "limit")
+        else capacity
+    )
+    if (
+        available < 4200
+        or (hasattr(meter, "remaining") and meter.remaining() <= 1)
+        or (hasattr(meter, "available_calls") and meter.available_calls() < 1)
+    ):
+        check["followup"] = "insufficient_budget"
+        return first
+    try:
+        second = _review(
+            spec,
+            papers,
+            finite=finite,
+            call=call,
+            register=register,
+            capacity=available,
+            numeric_hint=check["value"],
+        )
+    except (ValueError, OSError) as exc:
+        check["followup"] = getattr(exc, "code", type(exc).__name__)
+        return first
+    second_check = second["evidence_checks"].get("numeric_support") or {}
+    if second["stance"] == "answered" and second_check.get("status") not in {
+        "direct",
+        "recomputed",
+    }:
+        check["followup"] = "no_checked_measurement"
+        return first
+    second["evidence_checks"]["numeric_followup"] = {
+        "initial": check["value"],
+        "outcome": second["stance"],
+    }
+    return second
+
+
+def _review(spec, papers, *, finite, call, register, capacity, numeric_hint=None):
+    search_spec = (
+        spec
+        if numeric_hint is None
+        else {**spec, "question": spec["question"] + " " + numeric_hint}
+    )
+    selected, complete = windows(
+        search_spec, papers, capacity, quantity_hint=numeric_hint
+    )
     by_id = {w["id"]: w for w in selected}
     docs = {p["id"]: p for p in papers}
     reviewed = sorted({w["source"] for w in selected})
@@ -385,6 +449,13 @@ def resolve(spec, papers, *, finite, call, register=None, capacity=18000):
         ],
         windows=selected,
     )
+    if numeric_hint is not None:
+        payload["numeric_check"] = {
+            "unverified_value": numeric_hint,
+            "requirement": "Re-read the original for the actual requested quantity and its setting. A number from a figure label, experiment index or a neighboring method is insufficient. Cite the value and its scope. "
+            "If the question asks for an arithmetic comparison, cite the raw operands and optionally return derivation:{operation:difference|ratio|percentage|percent_change,operands:[{id:window ID,value:original quantity},{id:window ID,value:original quantity}]}. Use new value then reference value for percent_change. "
+            "Never infer an optimum from a trend alone. Give a gap if the source lacks the required value.",
+        }
     # Legacy verifier clients can identify an original span using the same window ID.
     payload["quotes"] = [
         dict(evidence=w["id"], title=docs[w["source"]]["title"]) for w in selected
@@ -415,7 +486,8 @@ def resolve(spec, papers, *, finite, call, register=None, capacity=18000):
             "partial",
             gap="Available context cannot hold an adequate original evidence window.",
         )
-    verdict = call("verify_conclusion", INSTRUCTION, payload, 1400)
+    role = "verify_conclusion" if numeric_hint is None else "verify_numeric_evidence"
+    verdict = call(role, INSTRUCTION, payload, 1400)
 
     def missing(v):
         return isinstance(v, dict) and (
@@ -454,7 +526,13 @@ def resolve(spec, papers, *, finite, call, register=None, capacity=18000):
             )
         )
 
-    if finite and not complete and valid_review(verdict) and missing(verdict):
+    if (
+        numeric_hint is None
+        and finite
+        and not complete
+        and valid_review(verdict)
+        and missing(verdict)
+    ):
         all_windows, _ = windows(spec, papers, 10**9)
         sent = set(by_id)
         last = verdict
@@ -689,6 +767,7 @@ def resolve(spec, papers, *, finite, call, register=None, capacity=18000):
         citation = dict(
             source=p["id"],
             paper_id=p["id"],
+            window_id=w["id"],
             version=p.get("version"),
             start=a,
             end=b,
@@ -765,6 +844,36 @@ def resolve(spec, papers, *, finite, call, register=None, capacity=18000):
         except ValueError as err:
             valid = False
             gap = str(err)
+    if valid and stance == "answered" and not spec["choices"]:
+        from .paper_quantities import scalar_check
+
+        numeric = scalar_check(
+            spec["question"], short, citations, verdict.get("derivation")
+        )
+        if numeric:
+            checks["numeric_support"] = numeric
+            if numeric["status"] == "unverified":
+                checks["label_supported"] = False
+                gap = (
+                    "The cited passages do not establish the requested value for this setting."
+                    if spec["language"] != "Chinese"
+                    else "已读原文尚未给出该条件下可核对的数值。"
+                )
+                return result(
+                    spec,
+                    "partial",
+                    gap=gap,
+                    reviewed=reviewed,
+                    checks=checks,
+                    review_context=[{**c, "role": "review_context"} for c in citations],
+                    reviewed_documents=[
+                        {
+                            k: docs[key].get(k)
+                            for k in ("id", "title", "url", "version", "access_level")
+                        }
+                        for key in reviewed
+                    ],
+                )
     if stance in {"answered", "unanswerable"} and not valid:
         stance = "partial" if selected else "abstained"
     checks["label_supported"] = bool(valid and stance in {"answered", "unanswerable"})

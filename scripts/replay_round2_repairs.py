@@ -132,6 +132,11 @@ def live(args):
         run.install_metering()
         exercise(run, root, product)
         return
+    if args.operation == "saved-failures":
+        from round2_evidence_controls import saved_failures
+
+        saved_failures(run, source, root)
+        return
     if args.operation in {"evidence-controls", "rank-controls"}:
         from round2_evidence_controls import evidence_controls, rank_controls
 
@@ -231,11 +236,38 @@ def live(args):
             p.relative_to(product).as_posix() + ":" + digest(p) + "\n" for p in files
         ).encode()
     ).hexdigest()
+    revision = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=product, text=True
+    ).strip()
+    if args.product_revision:
+        import re
+
+        if not re.fullmatch("[0-9a-f]{7,40}", args.product_revision):
+            raise ValueError("Expected a hexadecimal commit ID")
+        revision = subprocess.check_output(
+            ["git", "rev-parse", "--verify", args.product_revision + "^{commit}"],
+            cwd=PROJECT,
+            text=True,
+        ).strip()
+        tree = subprocess.check_output(
+            ["git", "ls-tree", "-r", "-z", revision, "--", "reproproof"], cwd=PROJECT
+        ).split(b"\0")
+        expected = {}
+        for entry in filter(None, tree):
+            meta, path = entry.split(b"\t", 1)
+            if path.endswith(b".py"):
+                expected[path.decode()] = meta.split()[2].decode()
+        actual = {}
+        for file in files:
+            data = file.read_bytes()
+            actual[file.relative_to(product).as_posix()] = hashlib.sha1(
+                b"blob " + str(len(data)).encode() + b"\0" + data
+            ).hexdigest()
+        if actual != expected:
+            raise ValueError("Solver code differs from declared commit")
     stamp = root / ("implementation-" + args.family + ".json")
     protocol = dict(
-        commit=subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], cwd=product, text=True
-        ).strip(),
+        commit=revision,
         source_hash=signature,
         solver_root=str(product),
         phase=root.name,
@@ -318,6 +350,7 @@ if __name__ == "__main__":
             "prepare",
             "run",
             "score",
+            "saved-failures",
             "evidence-controls",
             "rank-controls",
             "http",
@@ -326,6 +359,10 @@ if __name__ == "__main__":
     p.add_argument("--source", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--product-root", type=Path, default=PROJECT)
+    p.add_argument(
+        "--product-revision",
+        help="Verify solver Python blobs against this commit (including archived checkouts)",
+    )
     p.add_argument("--manifest", type=Path)
     p.add_argument("--family", choices=FAMILIES, default="qasper")
     p.add_argument("--workers", type=int, default=3)

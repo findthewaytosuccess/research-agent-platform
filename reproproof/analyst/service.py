@@ -248,7 +248,7 @@ def _render(state):
     ]
 
     decision=state.get("decision") or {}
-    if decision.get("stance")=="unanswerable" and decision.get("reviewed_documents"):
+    if decision.get("reviewed_documents"):
         lines+=["","## 审阅范围",""]
         for paper in decision["reviewed_documents"]:
             lines.append("- "+str(paper.get("title") or paper["id"])+" · "+str(paper.get("access_level") or ""))

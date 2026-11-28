@@ -208,6 +208,37 @@ class PaperEvidenceRoles(unittest.TestCase):
             )
         )
 
+    def test_complete_scoped_author_limitation_can_resolve_a_partial_gap(self):
+        self.spec = research_question.task("How many questions does CedarBench contain? Final answer: <short answer>.")
+        quote = "The authors did not report the number of questions in CedarBench."
+        for stance in ("partial", "unanswerable", "abstained"):
+            with self.subTest(stance=stance):
+                good, _ = self.check(quote, quote, stance=stance, kind="explicit_absence", answer="Not reported")
+                self.assertEqual(good["stance"], "unanswerable")
+                self.assertEqual(good["citations"][0]["quote"], quote)
+        unrelated = "The authors did not report wind speed."
+        bad, _ = self.check(unrelated, unrelated, stance="partial", kind="explicit_absence", answer="Not reported")
+        self.assertEqual(bad["stance"], "partial")
+
+    def test_formatted_count_matches_the_requested_object_and_original_sentence(self):
+        self.spec = research_question.task("How many questions does AtlasBench contain? End with one line: Final answer: <short answer>.")
+        for text, expected in (("AtlasBench contains 31 questions.", "answered"),
+                               ("AtlasBench contains 31 participants who answered questions.", "partial"),
+                               ("AtlasBench's training split contains 31 questions.", "partial"),
+                               ("OtherBench contains 31 questions; AtlasBench contains 52 questions.", "partial")):
+            with self.subTest(source=text):
+                result, _ = self.check(text, text, stance="answered", kind="direct", answer="31")
+                self.assertEqual(result["stance"], expected)
+                self.assertEqual(bool(result["citations"]), expected == "answered")
+
+    def test_formatted_count_accepts_a_spelled_out_quantity_in_its_own_sentence(self):
+        self.spec = research_question.task("How many questions does CedarBench contain? Final answer: <short answer>.")
+        quote = "CedarBench contains five questions."
+        result, _ = self.check(quote, quote, stance="answered", kind="direct", answer="5")
+        self.assertEqual(result["stance"], "answered")
+        proof = result["evidence_checks"]["numeric_support"]["count_evidence"]
+        self.assertEqual(proof["quote"], quote)
+
     def test_scalar_can_be_recomputed_only_from_bound_operands_for_an_arithmetic_question(
         self,
     ):

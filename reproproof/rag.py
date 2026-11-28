@@ -278,7 +278,7 @@ class RagStore:
             raise ValueError("search scope exceeds 20000 chunks; restrict document_ids")
         return rows
 
-    def search(self, query: str, limit=8, document_ids: list | None = None):
+    def search(self, query: str, limit=8, document_ids: list | None = None, *, read_single_excerpt=False):
         if not isinstance(query, str) or not query.strip() or len(query) > 2000:
             raise ValueError("query must contain 1–2000 characters")
         if type(limit) is not int or not 1 <= limit <= 50:
@@ -320,6 +320,11 @@ class RagStore:
             dense_rank = sorted(range(len(rows)), key=lambda i: (-vector_scores[i], rows[i]["chunk_id"]))
             for rank, idx in enumerate(dense_rank, 1):
                 fusion[idx] = fusion.get(idx, 0) + 1 / (60 + rank)
+        mode = self.retrieval_mode
+        if read_single_excerpt and not fusion and document_ids and len(document_ids) == len(rows) == 1:
+            # The complete explicitly selected source fits in one passage, even with no shared words.
+            fusion[0] = 0.0
+            mode = "explicit_single_excerpt"
         ordered = sorted(fusion, key=lambda i: (-fusion[i], rows[i]["chunk_id"]))
         hits, included = [], set()
         for idx in ordered:
@@ -332,7 +337,7 @@ class RagStore:
                                        "char_start", "char_end", "source_line_start", "source_line_end", "paragraph_start", "paragraph_end")}
             hit.update({k: metadata.get(k) for k in ("title", "authors", "doi", "arxiv_id", "url", "provider", "year", "license")})
             hit.update(score=fusion[idx], bm25_score=bm25[idx], vector_score=vector_scores[idx],
-                       retrieval_mode=self.retrieval_mode, embedding_model=self.model if self.embedding == "fastembed" else None)
+                       retrieval_mode=mode, embedding_model=self.model if self.embedding == "fastembed" else None)
             hits.append(hit)
             if len(hits) == limit:
                 break

@@ -502,6 +502,12 @@ def _review(spec, papers, *, finite, call, register, capacity, numeric_hint=None
         ],
         windows=selected,
     )
+    count_target = None
+    if not spec["choices"] and (spec["final_line"] or spec["unanswerable"]):
+        from .count_answer import COUNT_REVIEW, count_question
+        count_target = count_question(spec["question"])
+        if count_target:
+            payload["count_check"] = COUNT_REVIEW + " Use the supplied window ID as source."
     if numeric_hint is not None:
         payload["numeric_check"] = {
             "unverified_value": numeric_hint,
@@ -829,8 +835,16 @@ def _review(spec, papers, *, finite, call, register, capacity, numeric_hint=None
         citations.append(citation)
     checks["source_located"] = bool(citations)
     neutral = spec["relations"] and relation == "uncertain"
+    declared_gap = stance == "unanswerable" or (stance in {"partial", "abstained"} and answer_reports_gap(spec["question"], short))
+    stated_absence = (not spec["choices"] and declared_gap and finite and complete
+                      and not bad and verdict["scope_match"] and not verdict["conflict"]
+                      and verdict.get("evidence_kind") == "explicit_absence"
+                      and any(_explicit_source_limit(spec["question"], c, docs[c["paper_id"]]) for c in citations))
+    if stated_absence:
+        stance = "unanswerable"
+        gap = gap or "The supplied source explicitly states that the requested detail was not reported."
     gap_answer = (stance == "unanswerable" and not spec["choices"]) or neutral
-    unmeasured = verdict.get("evidence_kind") == "explicit_absence" and any(
+    unmeasured = stated_absence or verdict.get("evidence_kind") == "explicit_absence" and any(
         re.search(
             r"\b(?:no|without)\b[^.;]{0,80}\b(?:observations?|measurements?|data|evidence|information)\b|\b(?:not|never)\s+(?:measured|studied|evaluated|assessed|examined|reported)\b|未(?:测量|报告|研究)|没有.{0,8}数据",
             docs[c["paper_id"]]["text"][c["context_start"] : c["context_end"]],
@@ -897,6 +911,9 @@ def _review(spec, papers, *, finite, call, register, capacity, numeric_hint=None
         numeric = scalar_check(
             spec["question"], short, citations, verdict.get("derivation")
         )
+        if count_target and numeric and numeric.get("count_value") is not None:
+            from .count_answer import check_cited_value
+            numeric = check_cited_value(count_target, numeric, citations, docs, by_id, verdict.get("count_evidence"))
         if numeric:
             checks["numeric_support"] = numeric
             if numeric["status"] == "unverified":

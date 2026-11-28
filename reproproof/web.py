@@ -154,7 +154,7 @@ def chat_answer(result, study, report_text):
                 lines += ["  - 独立核验指标：" + metric_summary(claim.get("metrics",{}))]
         lines += ["", "结论仅适用于本轮输入、方法和容差；完整协议与回执可在“证据”中查看。"]
         return "\n".join(lines)
-    if result.get("answer") and result.get("intent", {}).get("intent") == "literature_review":
+    if result.get("answer") and result.get("intent", {}).get("intent") in {"literature_review", "evidence_review"}:
         return result["answer"]
     path = study / "synthesis.json"
     if path.is_file():

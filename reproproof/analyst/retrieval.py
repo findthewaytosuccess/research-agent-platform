@@ -1,6 +1,8 @@
 """Document-level retrieval ablation. The ranker has no qrels argument."""
 
 from collections import Counter, defaultdict
+from contextlib import closing, contextmanager
+import sqlite3
 import math
 import time
 
@@ -53,9 +55,41 @@ class BM25:
         return ranked, {d: best.get(d, (0, self.docs[d]["text"]))[1] for d in ranked}
 
 
-def candidate_pool(index, question, expansions, *, promote_titles=False, depth=100, channel="baseline"):
-    """Preserve the established head and test additional corpus-only candidates at depth."""
-    if type(depth) is not int or not 1<=depth<=200 or channel not in {"baseline","entity","latent"}:
+def default_ranker_version():
+    with closing(sqlite3.connect(":memory:")) as db:
+        enabled = db.execute("SELECT sqlite_compileoption_used('ENABLE_FTS5')").fetchone()[0]
+    return 3 if enabled else 2
+
+
+@contextmanager
+def document_index(corpus, enabled=True):
+    """Build one in-memory, document-length BM25 index for all queries in this run."""
+    if not enabled:
+        yield None
+        return
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.execute("CREATE VIRTUAL TABLE paper USING fts5(id UNINDEXED, body, tokenize='porter unicode61')")
+        db.executemany("INSERT INTO paper VALUES(?, ?)", (
+            (doc["id"], " ".join(_tokens(doc["title"] + "\n" + doc["text"]))) for doc in corpus
+        ))
+        yield db
+
+
+def order_documents(db, question, candidates):
+    # _tokens emits only alphanumeric tokens and Han characters. Quote every literal for FTS.
+    terms = sorted(set(_tokens(question)))
+    if not terms:
+        return candidates
+    expression = " OR ".join(f'"{term}"' for term in terms)
+    rows = db.execute("SELECT id FROM paper WHERE paper MATCH ? ORDER BY rank, id LIMIT 100", (expression,))
+    positions = {doc_id: i for i, (doc_id,) in enumerate(rows)}
+    # Stable sort preserves the existing order of candidates outside the document ranking.
+    return sorted(candidates, key=lambda doc: positions.get(doc, len(positions)))
+
+
+def candidate_pool(index, question, expansions, *, promote_titles=False, document_db=None, depth=100, channel="baseline"):
+    """Build the requested candidate set, then optionally reorder the unexpanded query within it."""
+    if type(depth) is not int or not 1 <= depth <= 200 or channel not in {"baseline", "entity", "latent"}:
         raise ValueError("Invalid candidate strategy or depth")
     first,snips = index.rank(question,100)
     terms = set(_tokens(question))
@@ -93,6 +127,8 @@ def candidate_pool(index, question, expansions, *, promote_titles=False, depth=1
             alternate=list(dict.fromkeys(v for pair in zip_longest(alternate,index.auxiliary.semantic(question,depth)) for v in pair if v is not None))
         broad=list(dict.fromkeys(v for pair in zip_longest(broad,alternate) for v in pair if v is not None))
     ids=list(dict.fromkeys(head+broad))[:depth]
+    if document_db is not None and not expansions:
+        ids = order_documents(document_db, question, ids)
     for doc in ids:
         snips.setdefault(doc,index.docs[doc]["text"])
     return ids,snips
@@ -119,7 +155,7 @@ def metrics(ranking, positive):
 def rerank(candidates, docs, snips, query, first, meter, adaptive=False, *, version=1, audit=None, visible_limit=None, snippet_chars=None, strategy="model"):
     agreement = len(set(first[:10]) & set(candidates[:10]))
     count, chars = (50, 260) if not adaptive else ((16, 160) if agreement >= 7 else (28, 210))
-    if version==2:
+    if version in (2, 3):
         from ..memory_retrieval import passage
         count, chars = min(count,32), 520
         weights = dict.fromkeys(_tokens(query),1)
@@ -129,7 +165,7 @@ def rerank(candidates, docs, snips, query, first, meter, adaptive=False, *, vers
         raise ValueError("Invalid rerank policy")
     visible = candidates[:count]
     pool = [{"id": d, "title": docs[d]["title"][:140],
-             "snippet":passage(docs[d]["text"],weights,chars)[0] if version==2 else snips[d][:chars]} for d in visible]
+             "snippet":passage(docs[d]["text"],weights,chars)[0] if version in (2, 3) else snips[d][:chars]} for d in visible]
     result = meter.call(
         "rerank", 'Select and order the most relevant up to 10 unique IDs from these candidates for this query. Return {"promote":[string IDs]}. Remaining candidates keep RRF order. Do not answer the scientific question.',
         {"query": query, "candidates": pool}, 450)
@@ -139,7 +175,7 @@ def rerank(candidates, docs, snips, query, first, meter, adaptive=False, *, vers
                 and all(isinstance(k,str) and k in visible for k in values) and len(set(values))==len(values))
     if audit is not None:
         audit.update(valid_first_pass=valid(order),visible=len(visible),repaired=False)
-    if not valid(order) and version==2:
+    if not valid(order) and version in (2, 3):
         if audit is not None:
             audit["invalid_promotions"]=order[:12] if isinstance(order,list) else None
         repair=meter.call("rerank.invalid_id_repair",
@@ -166,15 +202,29 @@ def rerank(candidates, docs, snips, query, first, meter, adaptive=False, *, vers
     return ranked, [len(p["snippet"]) for p in pool]
 
 
-def rank_queries(corpus, queries, meter, checkpoint=None, *, adaptive=False, version=2, candidate_depth=100, candidate_channel="baseline",visible_limit=None,snippet_chars=None, strategy="model"):
-    index = BM25(corpus)
+def rank_queries(corpus, queries, meter, checkpoint=None, *, adaptive=False, version=None,
+                 candidate_depth=100, candidate_channel="baseline", visible_limit=None, snippet_chars=None, strategy="model"):
+    version = default_ranker_version() if version is None else version
+    if version not in (1, 2, 3):
+        raise ValueError("Unsupported retrieval ranker version")
+    with document_index(corpus, version == 3) as doc_db:
+        return _rank_queries(BM25(corpus), queries, meter, checkpoint, adaptive, version, doc_db,
+                             candidate_depth, candidate_channel, visible_limit, snippet_chars, strategy)
+
+
+def _rank_queries(index, queries, meter, checkpoint, adaptive, version, doc_db,
+                  candidate_depth, candidate_channel, visible_limit, snippet_chars, strategy):
     rows = []
     for q in queries:
         started = time.monotonic()
         calls = len(meter.calls)
         tokens = meter.tokens
         first, snips = index.rank(q["question"])
-        row = dict(id=q["id"], question=q["question"], V0=first, retrievals=1)
+        baseline = first
+        if doc_db is not None:
+            pool, _ = candidate_pool(index, q["question"], [], document_db=doc_db)
+            baseline = pool[:50]
+        row = dict(id=q["id"], question=q["question"], V0=baseline, ranker_version=version, retrievals=1)
         try:
             ext = meter.call(
                 "expand",
@@ -189,9 +239,10 @@ def rank_queries(corpus, queries, meter, checkpoint=None, *, adaptive=False, ver
             ):
                 raise ValueError("invalid_expansion")
             row["expansions"] = list(dict.fromkeys(x.strip() for x in ext if x.strip() != q["question"]))
-            if version==2:
-                pool,snips = candidate_pool(index,q["question"],row["expansions"],depth=candidate_depth,channel=candidate_channel)
-                row.update(candidate_ids=pool,candidate_depth=candidate_depth,candidate_channel=candidate_channel)
+            if version in (2, 3):
+                pool, snips = candidate_pool(index, q["question"], row["expansions"], document_db=doc_db,
+                                             depth=candidate_depth, channel=candidate_channel)
+                row.update(candidate_ids=pool, candidate_depth=candidate_depth, candidate_channel=candidate_channel)
                 candidates=pool[:50]
             else:
                 ranks = [first]
@@ -282,21 +333,38 @@ def evaluate_frozen(ranks, labels, protocol, corpus, queries):
     if len(queries) != len(ranks) or len(corpus) != protocol.get("documents"):
         raise ValueError("Frozen corpus mismatch")
     index = BM25(corpus)
+    needs_document_index = protocol.get("ranker_version") == 3 or any(r.get("ranker_version") == 3 for r in ranks)
+    with document_index(corpus, needs_document_index) as doc_db:
+        _verify_rankings(index, queries, ranks, protocol, doc_db)
+    return score(ranks, labels)
+
+
+def _verify_rankings(index, queries, ranks, protocol, doc_db):
     for q, row in zip(queries, ranks):
         if q["id"] != row["id"] or q["question"] != row["question"]:
             raise ValueError("Frozen question mismatch")
-        first = index.rank(q["question"])[0]
+        version = protocol.get("ranker_version", row.get("ranker_version", 1))
+        if version not in (1, 2, 3) or (
+            ("V1" in row or "ranker_version" in row or version == 3)
+            and version != row.get("ranker_version", 1)
+        ):
+            raise ValueError("Frozen ranker version differs")
+        if version == 3:
+            baseline, _ = candidate_pool(index, q["question"], [], document_db=doc_db)
+            first = baseline[:50]
+        else:
+            first = index.rank(q["question"])[0]
         if first != row["V0"]:
             raise ValueError("BM25 replay differs")
         if "V1" in row:
             ext = row["expansions"]
-            version=protocol.get("ranker_version",row.get("ranker_version",1))
-            if version not in (1,2) or version!=row.get("ranker_version",1):
-                raise ValueError("Frozen ranker version differs")
-            if version==2:
-                depth=protocol.get("candidate_depth",row.get("candidate_depth",100));channel=protocol.get("candidate_channel",row.get("candidate_channel","baseline"))
-                if (depth,channel)!=(row.get("candidate_depth",100),row.get("candidate_channel","baseline")):raise ValueError("Frozen candidate policy differs")
-                expected,_=candidate_pool(index,q["question"],ext,depth=depth,channel=channel)
+            if version in (2, 3):
+                depth = protocol.get("candidate_depth", 100)
+                channel = protocol.get("candidate_channel", "baseline")
+                if (depth, channel) != (row.get("candidate_depth", 100), row.get("candidate_channel", "baseline")):
+                    raise ValueError("Frozen candidate policy differs")
+                expected, _ = candidate_pool(index, q["question"], ext, depth=depth, channel=channel,
+                                             document_db=doc_db if version == 3 else None)
                 if expected!=row.get("candidate_ids"):
                     raise ValueError("Candidate pool replay differs")
                 expected=expected[:50]
@@ -304,4 +372,3 @@ def evaluate_frozen(ranks, labels, protocol, corpus, queries):
                 expected=fuse([first,*[index.rank(v)[0] for v in ext]])
             if len(ext) > 2 or row["V1"] != expected:
                 raise ValueError("RRF replay differs")
-    return score(ranks, labels)

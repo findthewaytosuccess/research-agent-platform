@@ -10,10 +10,30 @@ from pathlib import Path
 from ..papers import fetch_paper
 from ..rag import _tokens
 from ..research_runtime import evidence
+from ..count_answer import count_question
+from ..evidence_grounding import source_sentences
 
 
 def identity(paper):
     return paper.get("arxiv_id") or paper.get("doi") or paper["id"]
+
+
+def registered_passages(cards, pool):
+    """Expose only already-read quotations whose offsets still match the paper."""
+    texts = {p["id"]: p.get("text") or "" for p in pool}
+    for pid, card in cards.items():
+        text = texts.get(pid, "")
+        if not text or (card.get("sha256") and card["sha256"] != hashlib.sha256(text.encode()).hexdigest()):
+            continue
+        for fact in card["facts"].values():
+            start, end = fact["start"], fact["end"]
+            if not (0 <= start < end <= len(text)) or text[start:end] != fact["quote"]:
+                continue
+            prefix = text[:start]
+            yield dict(text=fact["quote"], chunk_id=fact["evidence_id"], title=card["title"],
+                       url=card.get("url"), access_level=card.get("access_level"), char_start=start,
+                       begins_at_boundary=not prefix.strip() or bool(re.search(r"(?:[.!?。！？]|\n\s*\n)\s*$", prefix)),
+                       ends_mid_token=end < len(text) and text[end].isalnum())
 
 
 def mirror_path(paper,root):
@@ -110,10 +130,12 @@ def passages(text, focus, limit=20, seen=()):
 
 def read(paper, goal, focus, meter, reg, dest, previous=None):
     meter.consume("papers_to_read")
-    seen = (previous or {}).get("inspected", [])
-    excerpts = passages(paper["text"], goal + " " + focus, seen=seen)
     text = paper["text"]
     digest = hashlib.sha256(text.encode()).hexdigest()
+    if previous and previous.get("sha256") != digest:
+        previous = None
+    seen = (previous or {}).get("inspected", [])
+    excerpts = passages(text, goal + " " + focus, seen=seen)
     card = {
         k: paper.get(k)
         for k in (
@@ -137,6 +159,8 @@ def read(paper, goal, focus, meter, reg, dest, previous=None):
         inspected=seen + [[a, a + len(t)] for a, t in excerpts],
     )
     if not excerpts:
+        if previous and previous.get("source_ref"):
+            card["source_ref"] = previous["source_ref"]
         card["unknown"] = [] if card["facts"] else ["already_inspected_sections" if text and seen else "no_readable_text"]
         return card
     from ..research_question import scientific
@@ -161,6 +185,7 @@ def read(paper, goal, focus, meter, reg, dest, previous=None):
            not isinstance(f.get("quote"),str) for f in result["facts"]):
         from ..planner import ModelCallError
         raise ModelCallError("Evidence fact requires answer, integer excerpt and literal quote","schema_error")
+    count_target = count_question(goal)
     path = dest / (digest + ".txt")
     path.write_bytes(text.encode())
     art = reg.register(
@@ -187,6 +212,19 @@ def read(paper, goal, focus, meter, reg, dest, previous=None):
             pos,finish=span
             quote=chunk[pos:finish]
             offset = start + pos
+            if count_target:
+                # Bind the receipt to the complete source sentence when the reader selected a fragment.
+                # Keep the source wording even when the model attached an unsupported numerical answer.
+                left = max(0, offset - 600)
+                right = min(len(text), offset + len(quote) + 600)
+                window = dict(text=text[left:right], char_start=left,
+                              ends_mid_token=right < len(text) and text[right].isalnum())
+                for relative, sentence in source_sentences(window, min_length=5):
+                    at = left + relative
+                    if at <= offset and offset + len(quote) <= at + len(sentence):
+                        offset, quote = at, sentence
+                        break
+                answer = quote
             ev = evidence.register(
                 reg,
                 db,

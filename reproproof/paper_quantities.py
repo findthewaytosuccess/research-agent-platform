@@ -49,7 +49,7 @@ _SCALES = {
     "万": 10000,
     "亿": 100000000,
 }
-_SMALL = dict(
+SMALL_COUNTS = dict(
     zip(
         "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split(),
         range(21),
@@ -66,7 +66,7 @@ _VALUE = re.compile(
     r"(?<![\w#])(?P<num>[+-]?(?:"
     + _FLOAT
     + r")|"
-    + _alts(_SMALL)
+    + _alts(SMALL_COUNTS)
     + r")(?P<scale>\s*(?:"
     + _alts(_SCALES)
     + r")(?![a-zA-Z]))?(?:\s*(?P<unit>"
@@ -88,6 +88,11 @@ _RATIO = re.compile(
 )
 
 
+def is_physical_unit(word):
+    unit = _UNITS.get(word.casefold())
+    return bool(unit and unit[0] != "count")
+
+
 def _clean(s):
     s = unicodedata.normalize("NFKC", s).replace("−", "-").replace("$", "")
     return re.sub(
@@ -99,7 +104,7 @@ def _clean(s):
 
 def _parsed(match):
     num = match["num"].casefold().replace(",", "")
-    value = Decimal(_SMALL[num]) if num in _SMALL else Decimal(num)
+    value = Decimal(SMALL_COUNTS[num]) if num in SMALL_COUNTS else Decimal(num)
     scale = (match["scale"] or "").strip().casefold()
     unit = (match["unit"] or "").casefold()
     dimension, factor = _UNITS.get(unit, ("count" if scale else "", Decimal(1)))
@@ -164,6 +169,8 @@ def scalar_check(question, answer, citations, derivation=None):
                 source=c.get("evidence_id", c["source"]),
                 start=c["start"],
                 end=c["end"],
+                **({"count_value": format(target[0].to_integral_value(), "f")}
+                   if target[1] in {"", "count"} and target[0] >= 0 and target[0] == target[0].to_integral_value() else {}),
             )
     failed = dict(status="unverified", value=answer)
     if not isinstance(derivation, dict):

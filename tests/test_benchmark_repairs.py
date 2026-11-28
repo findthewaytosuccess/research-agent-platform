@@ -25,6 +25,48 @@ class BenchmarkRepairTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
 
+    def test_selected_choices_reach_the_attached_document_without_task_keywords(self):
+        paper = self.root / "observation.txt"
+        paper.write_text("The telescope used a glass prism to split the light.", encoding="utf-8")
+        question = "Which instrument?\n(A) Prism\n(B) Mirrors"
+        result = run_agent(question, self.root / "out", sources=[paper], source_scope="selected",
+                           provider="offline", intent_provider="offline", network=False, embedding="lexical")
+        self.assertEqual(result["intent"]["intent"], "evidence_review")
+        self.assertGreater(result["retrieved_chunks"], 0)
+        self.assertEqual(result["decision"]["stance"], "abstained")
+        import json
+        hits = json.loads((Path(result["study_dir"]) / "retrieval.json").read_bytes())
+        self.assertEqual(hits[0]["retrieval_mode"], "explicit_single_excerpt")
+        self.assertEqual(hits[0]["bm25_score"], 0)
+
+    def test_repeated_source_session_keeps_both_dates_and_legacy_ids(self):
+        import uuid
+        from scripts.evaluate_benchmark_repairs import import_history
+
+        store = ChatStore(self.root / "repeated.sqlite")
+        memory = Memory(store)
+        def session_on(date, text):
+            return {"id": "repeated", "date": date, "turns": [{"role": "user", "content": text}]}
+
+        case = {"id": "test-question", "sessions": [
+            session_on("2024/01/01", "First note."), session_on("2024/03/01", "Later note."),
+        ]}
+        chat, ids = import_history(memory, store, case)
+        retry_chat, retry_ids = import_history(memory, store, case)
+        self.assertNotEqual(chat, retry_chat)
+        self.assertTrue(set(ids).isdisjoint(retry_ids))
+        self.assertEqual(list(retry_ids.values()), list(ids.values()))
+        legacy = uuid.uuid5(uuid.NAMESPACE_URL, "test-question/repeated/0").hex
+        self.assertEqual(ids[legacy], "repeated")
+        self.assertEqual(list(ids.values()), ["repeated", "repeated"])
+        with memory.db() as db:
+            messages = db.execute("SELECT id, content, created_at FROM messages WHERE chat_id=? ORDER BY created_at", (chat,)).fetchall()
+        self.assertEqual(len(messages), 2)
+        self.assertEqual(messages[0]["id"], legacy)
+        self.assertTrue(messages[0]["content"].endswith("First note."))
+        self.assertTrue(messages[1]["content"].endswith("Later note."))
+        self.assertNotEqual(messages[0]["created_at"], messages[1]["created_at"])
+
     def test_real_tools_can_read_after_scholarly_search(self):
         m = Meter("deepseek", dict(model_calls=8, total_tokens=12000))
 
@@ -542,6 +584,74 @@ class BenchmarkRepairTests(unittest.TestCase):
             {"s": QUOTE},
         )
         self.assertNotEqual(out["stance"], "answered")
+
+    @unittest.skipUnless(retrieval.default_ranker_version() == 3, "SQLite FTS5 is unavailable")
+    def test_whole_document_order_replays_without_changing_candidate_membership(self):
+        corpus = [
+            {"id": "a", "title": "Calibration", "text": "A calibration curve."},
+            {"id": "z", "title": "Observations", "text": "Sensors measure winds and transmit readings."},
+            {"id": "b", "title": "Forecast", "text": "Watersheds store rainfall."},
+        ]
+        query = "sensor wind"
+        meter = Meter("deepseek", dict(model_calls=8, total_tokens=12000))
+        def response(role, *args):
+            if role == "expand":
+                return {"queries": ["record field measurements"]}
+            return {"promote": [], "positions": []}
+        meter.call = response
+        questions = [{"id": "q", "question": query}]
+        rankings = {}
+        for version in (2, 3):
+            observed = retrieval.rank_queries(corpus, questions, meter, version=version)
+            row = observed[0]
+            rankings[version] = row
+            protocol = {"handler": "retrieval_ablation.v1", "ranker_version": version,
+                        "queries": ["q"], "documents": len(corpus)}
+            replay = retrieval.evaluate_frozen(observed, {"q": ["z"]}, protocol, corpus, questions)
+            self.assertEqual(replay["denominator"], 1)
+        self.assertEqual(rankings[2]["candidate_ids"], rankings[3]["candidate_ids"])
+        self.assertEqual(rankings[2]["V0"][0], "a")
+        self.assertEqual(rankings[3]["V0"][0], "z")
+        with retrieval.document_index(corpus) as db:
+            self.assertEqual(retrieval.order_documents(db, "!!!", ["b", "a"]), ["b", "a"])
+
+    @unittest.skipUnless(retrieval.default_ranker_version() == 3, "SQLite FTS5 is unavailable")
+    def test_v3_replays_extended_policy_and_rejects_a_changed_protocol(self):
+        corpus = [dict(id=str(i), title=f"Calibration {i}", text="Measured sensor delays " + str(i))
+                  for i in range(125)]
+        queries = [dict(id="q", question="sensor delay")]
+        meter = Meter("deepseek", dict(model_calls=8, total_tokens=12000))
+
+        def respond(role, instruction, context, limit):
+            if role == "expand":
+                return {"queries": [queries[0]["question"]]}
+            return {"promote": [context["candidates"][0]["id"]]}
+
+        meter.call = respond
+        rows = retrieval.rank_queries(corpus, queries, meter, version=3, candidate_depth=112,
+                                      candidate_channel="entity", visible_limit=7, snippet_chars=180, strategy="fused")
+        row = rows[0]
+        self.assertEqual(len(row["candidate_ids"]), 112)
+        self.assertEqual((row["rerank_check"]["visible"], row["rerank_check"]["strategy"]), (7, "fused"))
+        protocol = dict(handler="retrieval_ablation.v1", ranker_version=3, documents=len(corpus),
+                        queries=["q"], candidate_depth=112, candidate_channel="entity")
+        replay = retrieval.evaluate_frozen(rows, {"q": ["7"]}, protocol, corpus, queries)
+        self.assertEqual(replay["denominator"], 1)
+        with self.assertRaisesRegex(ValueError, "candidate policy"):
+            retrieval.evaluate_frozen(rows, {"q": ["7"]}, {**protocol, "candidate_depth":100}, corpus, queries)
+
+    def test_fixed_memory_reread_probe_exposes_its_two_calls(self):
+        from scripts.evaluate_public_evidence import RereadProbe
+        probe = RereadProbe()
+        case = {"passages": [{"message_id": "m1"}]}
+        self.assertEqual(probe.available_calls(), 2)
+        with self.assertRaises(ValueError):
+            probe.call("memory.field_plan", "", {}, 40)
+        for role in ("turn.explain_history", "turn.explain_history.followup"):
+            self.assertEqual(probe.call(role, "", case, 40)["stance"], "abstained")
+        self.assertEqual(probe.available_calls(), 0)
+        with self.assertRaises(ValueError):
+            probe.call("turn.explain_history.followup", "", case, 40)
 
     def test_deeper_candidates_preserve_baseline_head_and_unknown_promotions_fail(self):
         docs = [

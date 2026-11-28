@@ -5,6 +5,8 @@ import unicodedata
 
 
 _PAGE = re.compile(r"\[P\d+:L\d+\]", re.I)
+_SENTENCE_END = re.compile(r"[。！？!?]|[.](?=\s|$)|\r?\n[ \t]*\r?\n")
+_ABBREVIATION = re.compile(r"(?:\b(?:e\.g|i\.e|et al|approx|fig|eq|vs|dr|prof)|\b[A-Z])\.$", re.I)
 _NUMBER = r"(?<![A-Za-z0-9_.])[-+−]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?"
 _UNITS = r"(%|个百分点|ms|milliseconds?|seconds?|sec|s|minutes?|min|hours?|h|mg|kg|g|mm|km|cm|m|kPa|MPa|Pa|kW|W|mL|L|°C|K|Hz)(?![a-zA-Z])"
 _NUM_UNIT = re.compile(r"(" + _NUMBER + r")\s*(?:" + _UNITS + r")?")
@@ -21,6 +23,26 @@ _WORSE = re.compile(_NAME + r"\s*(?:逊于|不如|劣于|is worse than|performed
 
 def _clean(text):
     return _PAGE.sub("", unicodedata.normalize("NFKC", text)).strip()
+
+
+def source_sentences(hit, *, min_length=16):
+    """Yield offsets and verbatim sentences, excluding cut edges and the reference list."""
+    text = hit["text"]
+    start = 0
+    complete_start = hit.get("begins_at_boundary", hit.get("char_start") == 0)
+    for match in _SENTENCE_END.finditer(text):
+        end = match.end()
+        if match.group() == "." and _ABBREVIATION.search(text[max(start, end - 15):end]):
+            continue
+        raw = text[start:end]
+        quote = raw.strip()
+        if re.search(r"(?im)^\s*(?:references|参考文献)\s*$", text[start:end]):
+            break
+        if (complete_start and match.group().strip() and min_length <= len(quote) <= 600
+                and not (end == len(text) and hit.get("ends_mid_token"))):
+            yield start + len(raw) - len(raw.lstrip()), quote
+        start = end
+        complete_start = True
 
 
 def _pairs(text):

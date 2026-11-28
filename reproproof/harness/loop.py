@@ -278,19 +278,27 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
         project_pending=checkpoint["project_pending"]
         for skill in checkpoint["skills"]:
             if skill in entries:use_skill(skill)
-    from ..literature_answer import options as offered_options, INSTRUCTION, decision as answer_choice
+    from ..literature_answer import INSTRUCTION, decision as answer_choice
     from ..literature_answer import SEARCH_INSTRUCTION
+    from ..count_answer import COUNT_REVIEW, answer_count
     from .. import research_question, paper_qa
     from . import actions as action_contract
-    raw_goal=instruction or goal
-    qa_spec=research_question.task(raw_goal)
-    choices=qa_spec["choices"]
-    paper_question=qa_spec["question"] or raw_goal
-    focused_qa=research_question.paper_fact(qa_spec,raw_goal, bool(pool))
-    contract_failure=None
-    literature_goal = bool(re.search(r"文献|论文|literature|scientific publications|research papers",instruction or goal,re.I))
-    literature_work = not meta and all(k in {"research.search","research.acquire","research.read"} for k in opts) and not preferred and (literature_goal or focused_qa)
-    focused_qa=bool(focused_qa and literature_work and not req.get("pilot_dataset"))
+    raw_goal = instruction or goal
+    qa_spec = research_question.task(raw_goal)
+    choices = qa_spec["choices"]
+    paper_question = qa_spec["question"] or raw_goal
+    literature_goal = bool(re.search(r"文献|论文|literature|scientific publications|research papers", raw_goal, re.I))
+    paper_tools_only = not meta and not preferred and all(k in {"research.search", "research.acquire", "research.read"} for k in opts)
+    count_target = None
+    has_conditions = any(item.get("kind") != "goal" or item.get("body", "").strip() != raw_goal.strip()
+                         for item in snapshot.get("items", []))
+    if (paper_tools_only and not has_conditions and not req.get("pilot_dataset") and
+            (pool or literature_goal or re.search(r"证据|\bevidence\b", paper_question, re.I))):
+        count_target = research_question.plain_count(qa_spec, raw_goal)
+    focused_qa = bool(paper_tools_only and not count_target and not req.get("pilot_dataset")
+                      and research_question.paper_fact(qa_spec, raw_goal, bool(pool)))
+    literature_work = paper_tools_only and (literature_goal or focused_qa or count_target)
+    contract_failure = None
     available = list((checkpoint or {}).get("available",discover(entries, prompt_goal)))
     if literature_work:
         available = list(dict.fromkeys([k for k in ("research.search","research.acquire","research.read") if k in entries]+available))
@@ -298,6 +306,7 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
     stalls = (checkpoint or {}).get("stalls",0)
     answer = None
     pending_effect=(checkpoint or {}).get("pending_effect")
+    count_review = None
 
     def save_checkpoint(next_step):
         if not (dest/"checkpoint-materials.json").exists():
@@ -411,7 +420,7 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                                                       records[-1]["arguments"]["columns"], observed, reg)
                 done=True
                 break
-            elif focused_qa:
+            elif focused_qa or count_target:
                 from .literature import next_evidence_action
                 can_search="research.search" in entries and meter.searches<meter.limit["search_requests"]
                 acquisition_budget=can_search and not (getattr(meter,"search_rounds",0)==1 and meter.limit["search_requests"]-meter.searches<=1)
@@ -516,6 +525,8 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                                          "Use supported, partial, contradicted or insufficient; a single dataset cannot establish universal superiority.")
                     if choices:
                         presentation += " In addition, return decision as an object. " + INSTRUCTION
+                    elif count_target:
+                        presentation += " " + COUNT_REVIEW
                     audit = meter.call(
                         "verify_conclusion",
                         'Independently check whether the actual observations or source quotations answer ALL parts of the goal. For questions about what papers did, judge the reported methods against their source passages. Project constraints govern new experiments; use them to grade a paper only when the question asks for that comparison. Discard distractor papers; check numerical value, method variant, order, denominator and forecast metric direction. Do not treat plans as execution. If unsupported set complete false and name the missing evidence. Return {"complete":boolean,"answer":"concise answer in the language of the goal; values in requested order first, attach source IDs where available","gap":"concrete missing element"}. Never claim verification beyond the receipts.' + presentation,
@@ -563,6 +574,13 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                             audit["gap"] = audit.get("gap") or "缺少支持完整主张及其适用范围的原文"
                             if not checks:
                                 conclusion = audit["gap"]
+                    if count_target:
+                        count_review = audit.get("count_evidence") if done else None
+                        grounded = answer_count(count_target, reading.registered_passages(s["papers"], pool), count_review)
+                        conclusion = grounded["text"]
+                        if grounded["gap"]:
+                            done = False
+                            audit["gap"] = grounded["gap"]
                     if not done:
                         missing = str(
                             audit.get("gap") or "Incomplete supporting evidence"
@@ -613,7 +631,7 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                 continue
             tool_schema = spec["input_schema"]
             args = {}
-            if key=="research.search" and choices and bound_args is None:
+            if key=="research.search" and (choices or count_target) and bound_args is None:
                 searches=[r for r in records if r["tool"]=="research.search"]
                 proposed=meter.call("paper_query",SEARCH_INSTRUCTION,dict(question=paper_question,
                     previous=[dict(query=r["arguments"].get("query"),outcome=r.get("summary","")[:1500]) for r in searches]),300)
@@ -781,7 +799,7 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                         ] or card["unknown"]
                 elif key == "research.search":
                     docs, providers = materials.discover(
-                        args["query"], meter, 5, attempt, **({"probe_topic":paper_question} if choices else {})
+                        args["query"], meter, 5, attempt, **({"probe_topic":paper_question} if choices or count_target else {})
                     )
                     from ..analyst.service import merge_document
                     known = {p["id"] for p in pool}
@@ -1092,7 +1110,7 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
                 if retryable:
                     tried.discard(stamp);transient_retries.add(stamp)
                 record = dict(tool=key,status="failed",failure_code=code or "tool_error",reason=str(exc)[:320],arguments=args,retryable=retryable,step=step)
-                if focused_qa and key=="research.read" and code and not retryable:
+                if (focused_qa or count_target) and key=="research.read" and code and not retryable:
                     contract_failure={"code":code,"detail":str(exc)[:250]}
             record.update(
                 seconds=round(time.monotonic() - start, 3), folder=attempt.name
@@ -1157,11 +1175,24 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
         done = False
         if not conclusion or s["forecast_blocker"] not in conclusion:
             conclusion = (conclusion + "\n" + s["forecast_blocker"]).strip()
+    count_failure = count_target and (contract_failure or s["errors"])
+    if count_target and not count_failure:
+        grounded = answer_count(count_target, reading.registered_passages(s["papers"], pool), count_review)
+        conclusion = grounded["text"]
+        done = done and not grounded["gap"]
+        if grounded["gap"] and grounded["gap"] not in gaps:
+            gaps.append(grounded["gap"])
+        fact_keys = {f["evidence_id"]: pid + "." + key for pid, card in s["papers"].items()
+                     for key, f in card["facts"].items()}
+        claims = [dict(text=row["statement"], sources=[fact_keys[ev["chunk_id"]] for ev in row["evidence"]])
+                  for row in grounded["claims"]]
     if not done:
         gaps.append("研究尚未确认完成；检查动作回执、来源与剩余预算。")
     if s.get("study"):
         claims = [*s["study"]["claims"], *claims]
-    if focused_qa:
+    if focused_qa or count_failure:
+        if count_failure:
+            claims = []
         failure=contract_failure or ({"code":s.get("failure_code","execution_error"),"detail":s["errors"][-1]} if s["errors"] else None)
         if answer is None or failure:
             answer=paper_qa.result(qa_spec,"failed" if failure else "abstained",
@@ -1171,14 +1202,21 @@ def execute(req, root, s, dest, reg, pool, meter, action, previous=None, checkpo
         if answer["stance"]=="unanswerable" or (answer.get("review_context") and not answer.get("citations")):
             # The paper cards retain every reading; background alone is not a research finding.
             claims = []
+        elif answer["stance"] == "answered":
+            bound = {fact["evidence_id"]: pid + "." + key for pid, card in s["papers"].items()
+                     for key, fact in card["facts"].items()}
+            refs = list(dict.fromkeys(bound[c["evidence_id"]] for c in answer["citations"] if c.get("evidence_id") in bound))
+            claims = [dict(text=answer["answer"]["text"], sources=refs)] if refs else []
     elif choices:
         answer=answer or answer_choice(choices,{},{});done=done and answer["stance"]=="answered"
         conclusion=answer["text"];s["decision"]=answer
     s["status"] = "completed" if done else "partial"
     s["goal_status"] = answer["stance"] if answer else ("answered" if done else "partial")
-    s["execution_status"]=answer["execution_status"] if answer and "execution_status" in answer else ("failed" if s["errors"] else "completed")
+    if count_target and not count_failure:
+        s["goal_status"] = "completed" if done else ("partial" if claims else "needs_evidence")
+    s["execution_status"] = answer["execution_status"] if answer and "execution_status" in answer else ("failed" if s["errors"] else "completed")
     if contract_failure:
-        s.update(failure=contract_failure,execution_status="failed",goal_status="failed")
+        s.update(failure=contract_failure, execution_status="failed", goal_status="failed")
     s["evidence_funnel"] = dict(search_calls=sum(r["tool"]=="research.search" for r in records),candidates=len(pool),
                     readable=sum(bool(p.get("text")) and p["access_level"]!="metadata" for p in pool),
                     papers_read=len(s["papers"]),verified_excerpts=sum(len(c["facts"]) for c in s["papers"].values()))

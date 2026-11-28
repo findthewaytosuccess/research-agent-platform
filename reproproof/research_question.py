@@ -80,6 +80,14 @@ def task(raw):
     )
 
 
+def plain_count(spec, raw):
+    """Keep ordinary count receipts compatible; formatted paper questions use the typed verifier."""
+    if spec["choices"] or spec["final_line"] or spec["unanswerable"]:
+        return None
+    from .count_answer import count_question
+    return count_question(raw)
+
+
 def paper_fact(spec, raw, supplied):
     if spec["choices"]:
         return True

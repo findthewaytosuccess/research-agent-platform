@@ -359,9 +359,12 @@ def _verify_rankings(index, queries, ranks, protocol, doc_db):
         if "V1" in row:
             ext = row["expansions"]
             if version in (2, 3):
-                depth = protocol.get("candidate_depth", 100)
-                channel = protocol.get("candidate_channel", "baseline")
-                if (depth, channel) != (row.get("candidate_depth", 100), row.get("candidate_channel", "baseline")):
+                observed_depth = row.get("candidate_depth", 100)
+                observed_channel = row.get("candidate_channel", "baseline")
+                # Early v2 runs pinned the optional policy on each ranking row.
+                depth = protocol.get("candidate_depth", observed_depth if version == 2 else 100)
+                channel = protocol.get("candidate_channel", observed_channel if version == 2 else "baseline")
+                if (depth, channel) != (observed_depth, observed_channel):
                     raise ValueError("Frozen candidate policy differs")
                 expected, _ = candidate_pool(index, q["question"], ext, depth=depth, channel=channel,
                                              document_db=doc_db if version == 3 else None)

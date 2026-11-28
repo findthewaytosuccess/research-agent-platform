@@ -639,6 +639,11 @@ class BenchmarkRepairTests(unittest.TestCase):
         self.assertEqual(replay["denominator"], 1)
         with self.assertRaisesRegex(ValueError, "candidate policy"):
             retrieval.evaluate_frozen(rows, {"q": ["7"]}, {**protocol, "candidate_depth":100}, corpus, queries)
+        # Early v2 callers stored optional candidate settings in the ranking row.
+        old = retrieval.rank_queries(corpus, queries, meter, version=2, candidate_depth=112, candidate_channel="entity")
+        legacy = {k:v for k,v in protocol.items() if k not in {"candidate_depth", "candidate_channel"}}
+        legacy["ranker_version"] = 2
+        self.assertEqual(retrieval.evaluate_frozen(old, {"q": ["7"]}, legacy, corpus, queries)["denominator"], 1)
 
     def test_fixed_memory_reread_probe_exposes_its_two_calls(self):
         from scripts.evaluate_public_evidence import RereadProbe

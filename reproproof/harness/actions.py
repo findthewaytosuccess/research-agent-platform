@@ -52,8 +52,17 @@ def normalize(raw, entries, papers):
         args = raw.get("arguments")
         if kind == "paper_search" and "query" in raw:
             args = {"query": raw["query"]}
+        if typed and kind == "tool_call" and not isinstance(args, dict):
+            raise ContractError(
+                "arguments", "A typed tool call requires an arguments object."
+            )
         if args is not None:
-            validate_arguments(key, args, entries, papers)
+            if entries[key].get("kind") == "mcp":
+                if not isinstance(args, dict):
+                    raise ContractError("arguments", "MCP bindings require an object.")
+                # Artifact references are resolved and validated against the registered schema before dispatch.
+            else:
+                validate_arguments(key, args, entries, papers)
         out.update(action="use", id=key)
         if args is not None:
             out["arguments"] = args

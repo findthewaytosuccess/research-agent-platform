@@ -68,6 +68,72 @@ def reviewer(
 
 
 class RoundTwoContracts(unittest.TestCase):
+    def test_r201_failed_action_repair_is_not_scientific_unanswerability(self):
+        with tempfile.TemporaryDirectory() as path:
+            meter = Meter("deepseek", dict(model_calls=5))
+            roles = []
+
+            def invalid(role, *args):
+                roles.append(role)
+                return dict(kind="tool_call", tool_id="absent.source", arguments={})
+
+            meter.call = invalid
+            state = start_research(
+                dict(
+                    question="Identify an installed capability for this workflow.",
+                    mode="harness",
+                    model_profile="deepseek",
+                    corpus_mode="provided",
+                    budget=meter.limit,
+                ),
+                Path(path),
+                meter=meter,
+            )
+            self.assertEqual(roles, ["next_action", "repair_action"])
+            self.assertEqual(
+                (
+                    state["goal_status"],
+                    state["execution_status"],
+                    state["failure"]["code"],
+                ),
+                ("failed", "failed", "tool_contract_error"),
+            )
+            self.assertTrue(
+                (Path(state["report"]).parent / "harness-checkpoint.json").is_file()
+            )
+
+    def test_r205_literal_json_in_question_and_separate_chinese_final_line(self):
+        raw = '文中的 JSON 示例为 {"label":"example"}。实际使用了哪个数据集？\n最终答案：请列在最后一行。'
+        spec = research_question.task(raw)
+        self.assertIn('{"label":"example"}', spec["question"])
+        self.assertNotIn("最后一行", spec["question"])
+        self.assertEqual((spec["final_line"], spec["final_prefix"]), (True, "zh"))
+
+    def test_r215_preference_selection_uses_original_user_positions(self):
+        row = dict(
+            role="user",
+            message_id="m",
+            text="I prefer reference books with worked examples.",
+            time="2023-03-01",
+            start=0,
+        )
+
+        class Model:
+            def call(self, role, instruction, context, maximum):
+                self.context = context
+                return dict(
+                    suggestion="Try a numerical methods workbook.",
+                    why="Its worked examples match your preference.",
+                    preference_ids=[1],
+                )
+
+        reply, proof = history_facts.new_suggestion(
+            "Can you recommend a book?", "chat", {}, [row], {}, Model()
+        )
+        self.assertIn("workbook", reply)
+        self.assertEqual(proof["sources"][0]["quote"], row["text"])
+        self.assertEqual(proof["suggestion"], "Try a numerical methods workbook.")
+
     def test_r206_unacknowledged_external_effect_not_submitted_twice(self):
         import json, uuid
         from reproproof.harness.catalog import Catalog

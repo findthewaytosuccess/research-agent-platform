@@ -277,6 +277,52 @@ class PaperEvidenceRoles(unittest.TestCase):
                 self.assertFalse(d["citations"])
                 self.assertTrue(d["review_context"])
 
+    def test_reader_budget_denial_survives_tool_observation_and_research_result(self):
+        from reproproof.analyst.model import BudgetError
+        from reproproof.analyst.service import start_research
+        from reproproof.library import LiteratureLibrary
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with LiteratureLibrary(root / "library.sqlite") as lib:
+                paper = lib.ingest(
+                    [
+                        dict(
+                            title="Calibration study",
+                            provider="public",
+                            public=True,
+                            url="https://example.org/calibration",
+                            access_level="abstract",
+                            abstract="The study used two instruments.",
+                        )
+                    ]
+                )["paper_ids"][0]
+            meter = Meter(
+                "deepseek", dict(model_calls=8, papers_to_read=4, search_requests=0)
+            )
+            error = BudgetError(
+                "Frozen evaluation allocation reached before sending request"
+            )
+            with patch.object(meter, "_once", side_effect=error) as requests:
+                state = start_research(
+                    dict(
+                        question=self.question,
+                        model_profile="deepseek",
+                        mode="harness",
+                        corpus_mode="provided",
+                        materials=["library:" + paper],
+                    ),
+                    root,
+                    meter=meter,
+                )
+            self.assertEqual(requests.call_count, 1)
+            self.assertEqual(state["decision"]["failure"]["code"], "budget_exhausted")
+            self.assertEqual(state["execution_status"], "failed")
+            self.assertEqual(
+                state["harness"]["actions"][-1]["failure_code"], "budget_exhausted"
+            )
+            self.assertFalse(state["harness"]["actions"][-1]["retryable"])
+
     def test_http_chat_report_and_archive_preserve_the_same_evidence_roles(self):
         with TemporaryDirectory() as tmp:
             app = create_app(out=Path(tmp), auth_required=False)

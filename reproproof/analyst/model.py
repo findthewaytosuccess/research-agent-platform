@@ -14,7 +14,9 @@ subtask_owner = ContextVar("research_subtask_owner", default=None)
 
 
 class BudgetError(ValueError):
-    pass
+    """The host declined this operation before it could obtain further evidence."""
+
+    code = "budget_exhausted"
 
 
 DEFAULTS = dict(

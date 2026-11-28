@@ -98,6 +98,14 @@ def supported_option(option, quote):
     raise ValueError("引文未提供可核对的区间内测量值。")
 
 
+def evidence_reference(source, url):
+    from urllib.parse import quote as encode_url
+
+    if url and re.fullmatch(r"https?://[^\s<>]+", url, re.I):
+        return f"[文献原文]({encode_url(url, safe=':/?#=&@+%')})"
+    return f"[{source}]"
+
+
 def decision(choices, proposed, passages, source_urls=None):
     if not isinstance(proposed, dict):
         proposed = {}
@@ -131,12 +139,8 @@ def decision(choices, proposed, passages, source_urls=None):
             stance = "contradictory" if "方向" in str(exc) else "partial"
             gap = str(exc)
     if stance == "answered":
-        from urllib.parse import quote as encode_url
-
         url = (source_urls or {}).get(source) or ""
-        reference = f"[{source}]"
-        if re.fullmatch(r"https?://[^\s<>]+", url, re.I):
-            reference = f"[文献原文]({encode_url(url, safe=':/?#=&@+%')})"
+        reference = evidence_reference(source, url)
         reply = f"{choices[letter]}\n\n{quote} {reference}\n\nFinal answer: {letter}"
         return dict(
             stance=stance,

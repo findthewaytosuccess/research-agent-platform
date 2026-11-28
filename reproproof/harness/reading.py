@@ -10,10 +10,28 @@ from pathlib import Path
 from ..papers import fetch_paper
 from ..rag import _tokens
 from ..research_runtime import evidence
+from ..count_answer import count_question
+from ..evidence_grounding import source_sentences
 
 
 def identity(paper):
     return paper.get("arxiv_id") or paper.get("doi") or paper["id"]
+
+
+def registered_passages(cards, pool):
+    """Expose only already-read quotations whose offsets still match the paper."""
+    texts = {p["id"]: p.get("text") or "" for p in pool}
+    for pid, card in cards.items():
+        text = texts.get(pid, "")
+        for fact in card["facts"].values():
+            start, end = fact["start"], fact["end"]
+            if not (0 <= start < end <= len(text)) or text[start:end] != fact["quote"]:
+                continue
+            prefix = text[:start]
+            yield dict(text=fact["quote"], chunk_id=fact["evidence_id"], title=card["title"],
+                       url=card.get("url"), access_level=card.get("access_level"), char_start=start,
+                       begins_at_boundary=not prefix.strip() or bool(re.search(r"(?:[.!?。！？]|\n\s*\n)\s*$", prefix)),
+                       ends_mid_token=end < len(text) and text[end].isalnum())
 
 
 def mirror_path(paper,root):
@@ -147,6 +165,7 @@ def read(paper, goal, focus, meter, reg, dest, previous=None):
         ),
         900,
     )
+    count_target = count_question(goal)
     path = dest / (digest + ".txt")
     path.write_bytes(text.encode())
     art = reg.register(
@@ -179,6 +198,19 @@ def read(paper, goal, focus, meter, reg, dest, previous=None):
                 pos = match.start()
                 quote = match.group()
             offset = start + pos
+            if count_target:
+                # Bind the receipt to the complete source sentence when the reader selected a fragment.
+                # Keep the source wording even when the model attached an unsupported numerical answer.
+                left = max(0, offset - 600)
+                right = min(len(text), offset + len(quote) + 600)
+                window = dict(text=text[left:right], char_start=left,
+                              ends_mid_token=right < len(text) and text[right].isalnum())
+                for relative, sentence in source_sentences(window, min_length=5):
+                    at = left + relative
+                    if at <= offset and offset + len(quote) <= at + len(sentence):
+                        offset, quote = at, sentence
+                        break
+                answer = quote
             ev = evidence.register(
                 reg,
                 db,

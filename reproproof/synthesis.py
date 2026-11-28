@@ -6,6 +6,7 @@ import json
 import re
 from .planner import live_client, short_text
 from .evidence_grounding import assess_statement, contains_complete_statement
+from .count_answer import COUNT_REVIEW, answer_count, count_question
 
 
 def validate_synthesis(value, hits):
@@ -160,6 +161,25 @@ def _compare_stated_baseline_rules(question, hits):
 
 
 def synthesize(question, hits, provider="offline", respond=None, audit_path=None):
+    target = count_question(question)
+    if target:
+        count = answer_count(target, hits)
+        calls = []
+        if count["gap"] and hits and (provider != "offline" or respond is not None):
+            if respond is None:
+                _, respond = live_client(provider, max_tokens=650, thinking=False)
+            review = respond([
+                {"role": "system", "content": "Answer from the supplied passages only. " + COUNT_REVIEW},
+                {"role": "user", "content": json.dumps({"question": question, "passages": hits}, ensure_ascii=False)},
+            ])
+            count = answer_count(target, hits, review.get("count_evidence") if isinstance(review, dict) else None)
+            calls = list(getattr(respond, "calls", []))
+            if audit_path:
+                from .analyst.model import save
+                save(audit_path, {"count_review": review, "model_calls": calls})
+        return {"claims": count["claims"], "comparisons": [], "hypotheses": [],
+                "gaps": [count["gap"]] if count["gap"] else [],
+                "answer": count["text"], "model_calls": calls, "mode": "source_count"}
     if not hits:
         return {"claims": [], "comparisons": [], "hypotheses": [],
                 "gaps": ["未检索到正文或摘要片段；需要扩大检索或提供可读取论文。"],
@@ -174,6 +194,10 @@ def synthesize(question, hits, provider="offline", respond=None, audit_path=None
             if pair:
                 return {"claims": [], "comparisons": [pair], "hypotheses": [],
                         "gaps": [pair["grounding"]["scope"]], "model_calls": [], "mode": "offline_extracts"}
+        if not comparisons and re.search(r"多少|几[个道项次名份篇组种台条]|\bhow (?:many|much)\b|\bnumber of\b", question, re.I):
+            gap = "已找到相关资料，尚缺能回答所问数量及其适用范围的原句。"
+            return {"claims": [], "comparisons": [], "hypotheses": [], "gaps": [gap],
+                    "answer": gap, "model_calls": [], "mode": "insufficient_evidence"}
         limits = ("已摘录两份笔记中的汇总口径，实际胜率与优劣须以配对数据核验。"
                   if comparisons else "离线模式列出来源摘录；进一步的语义比较与假设生成需使用模型或人工复核。")
         return {"claims": [{"statement": "来源摘录（未经模型归纳，不是已验证结论）",

@@ -1,6 +1,8 @@
 """Document-level retrieval ablation. The ranker has no qrels argument."""
 
 from collections import Counter, defaultdict
+from contextlib import closing, contextmanager
+import sqlite3
 import math
 import time
 
@@ -53,8 +55,40 @@ class BM25:
         return ranked, {d: best.get(d, (0, self.docs[d]["text"]))[1] for d in ranked}
 
 
-def candidate_pool(index, question, expansions, *, promote_titles=False):
-    """Fuse original full-text and title rankings; preserve a separate depth-100 recall diagnostic."""
+def default_ranker_version():
+    with closing(sqlite3.connect(":memory:")) as db:
+        enabled = db.execute("SELECT sqlite_compileoption_used('ENABLE_FTS5')").fetchone()[0]
+    return 3 if enabled else 2
+
+
+@contextmanager
+def document_index(corpus, enabled=True):
+    """Build one in-memory, document-length BM25 index for all queries in this run."""
+    if not enabled:
+        yield None
+        return
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.execute("CREATE VIRTUAL TABLE paper USING fts5(id UNINDEXED, body, tokenize='porter unicode61')")
+        db.executemany("INSERT INTO paper VALUES(?, ?)", (
+            (doc["id"], " ".join(_tokens(doc["title"] + "\n" + doc["text"]))) for doc in corpus
+        ))
+        yield db
+
+
+def order_documents(db, question, candidates):
+    # _tokens emits only alphanumeric tokens and Han characters. Quote every literal for FTS.
+    terms = sorted(set(_tokens(question)))
+    if not terms:
+        return candidates
+    expression = " OR ".join(f'"{term}"' for term in terms)
+    rows = db.execute("SELECT id FROM paper WHERE paper MATCH ? ORDER BY rank, id LIMIT 100", (expression,))
+    positions = {doc_id: i for i, (doc_id,) in enumerate(rows)}
+    # Stable sort preserves the existing order of candidates outside the document ranking.
+    return sorted(candidates, key=lambda doc: positions.get(doc, len(positions)))
+
+
+def candidate_pool(index, question, expansions, *, promote_titles=False, document_db=None):
+    """Keep the depth-100 candidate set fixed. Document BM25 orders unexpanded queries."""
     first,snips = index.rank(question,100)
     terms = set(_tokens(question))
     title_scores = defaultdict(float)
@@ -81,6 +115,8 @@ def candidate_pool(index, question, expansions, *, promote_titles=False):
     broad=sorted(scores,key=lambda d:(-scores[d],d))
     head=[] if promote_titles else fuse(original_ranks)
     ids=list(dict.fromkeys(head+broad))[:100]
+    if document_db is not None and not expansions:
+        ids = order_documents(document_db, question, ids)
     for doc in ids:
         snips.setdefault(doc,index.docs[doc]["text"])
     return ids,snips
@@ -107,13 +143,13 @@ def metrics(ranking, positive):
 def rerank(candidates, docs, snips, query, first, meter, adaptive=False, *, version=1, audit=None):
     agreement = len(set(first[:10]) & set(candidates[:10]))
     count, chars = (50, 260) if not adaptive else ((16, 160) if agreement >= 7 else (28, 210))
-    if version==2:
+    if version in (2, 3):
         from ..memory_retrieval import passage
         count, chars = min(count,32), 520
         weights = dict.fromkeys(_tokens(query),1)
     visible = candidates[:count]
     pool = [{"id": d, "title": docs[d]["title"][:140],
-             "snippet":passage(docs[d]["text"],weights,chars)[0] if version==2 else snips[d][:chars]} for d in visible]
+             "snippet":passage(docs[d]["text"],weights,chars)[0] if version in (2, 3) else snips[d][:chars]} for d in visible]
     result = meter.call(
         "rerank", 'Select and order the most relevant up to 10 unique IDs from these candidates for this query. Return {"promote":[string IDs]}. Remaining candidates keep RRF order. Do not answer the scientific question.',
         {"query": query, "candidates": pool}, 450)
@@ -123,7 +159,7 @@ def rerank(candidates, docs, snips, query, first, meter, adaptive=False, *, vers
                 and all(isinstance(k,str) and k in visible for k in values) and len(set(values))==len(values))
     if audit is not None:
         audit.update(valid_first_pass=valid(order),visible=len(visible),repaired=False)
-    if not valid(order) and version==2:
+    if not valid(order) and version in (2, 3):
         if audit is not None:
             audit["invalid_promotions"]=order[:12] if isinstance(order,list) else None
         repair=meter.call("rerank.invalid_id_repair",
@@ -142,15 +178,24 @@ def rerank(candidates, docs, snips, query, first, meter, adaptive=False, *, vers
     return ranked, [len(p["snippet"]) for p in pool]
 
 
-def rank_queries(corpus, queries, meter, checkpoint=None, *, adaptive=False, version=2):
-    index = BM25(corpus)
+def rank_queries(corpus, queries, meter, checkpoint=None, *, adaptive=False, version=None):
+    version = default_ranker_version() if version is None else version
+    with document_index(corpus, version == 3) as doc_db:
+        return _rank_queries(BM25(corpus), queries, meter, checkpoint, adaptive, version, doc_db)
+
+
+def _rank_queries(index, queries, meter, checkpoint, adaptive, version, doc_db):
     rows = []
     for q in queries:
         started = time.monotonic()
         calls = len(meter.calls)
         tokens = meter.tokens
         first, snips = index.rank(q["question"])
-        row = dict(id=q["id"], question=q["question"], V0=first, retrievals=1)
+        baseline = first
+        if doc_db is not None:
+            pool, _ = candidate_pool(index, q["question"], [], document_db=doc_db)
+            baseline = pool[:50]
+        row = dict(id=q["id"], question=q["question"], V0=baseline, ranker_version=version, retrievals=1)
         try:
             ext = meter.call(
                 "expand",
@@ -165,8 +210,8 @@ def rank_queries(corpus, queries, meter, checkpoint=None, *, adaptive=False, ver
             ):
                 raise ValueError("invalid_expansion")
             row["expansions"] = list(dict.fromkeys(x.strip() for x in ext if x.strip() != q["question"]))
-            if version==2:
-                pool,snips = candidate_pool(index,q["question"],row["expansions"])
+            if version in (2, 3):
+                pool,snips = candidate_pool(index,q["question"],row["expansions"],document_db=doc_db)
                 row["candidate_ids"] = pool
                 candidates=pool[:50]
             else:
@@ -257,19 +302,33 @@ def evaluate_frozen(ranks, labels, protocol, corpus, queries):
     if len(queries) != len(ranks) or len(corpus) != protocol.get("documents"):
         raise ValueError("Frozen corpus mismatch")
     index = BM25(corpus)
+    needs_document_index = protocol.get("ranker_version") == 3 or any(r.get("ranker_version") == 3 for r in ranks)
+    with document_index(corpus, needs_document_index) as doc_db:
+        _verify_rankings(index, queries, ranks, protocol, doc_db)
+    return score(ranks, labels)
+
+
+def _verify_rankings(index, queries, ranks, protocol, doc_db):
     for q, row in zip(queries, ranks):
         if q["id"] != row["id"] or q["question"] != row["question"]:
             raise ValueError("Frozen question mismatch")
-        first = index.rank(q["question"])[0]
+        version = protocol.get("ranker_version", row.get("ranker_version", 1))
+        if version not in (1, 2, 3) or (
+            ("V1" in row or "ranker_version" in row or version == 3)
+            and version != row.get("ranker_version", 1)
+        ):
+            raise ValueError("Frozen ranker version differs")
+        if version == 3:
+            baseline, _ = candidate_pool(index, q["question"], [], document_db=doc_db)
+            first = baseline[:50]
+        else:
+            first = index.rank(q["question"])[0]
         if first != row["V0"]:
             raise ValueError("BM25 replay differs")
         if "V1" in row:
             ext = row["expansions"]
-            version=protocol.get("ranker_version",row.get("ranker_version",1))
-            if version not in (1,2) or version!=row.get("ranker_version",1):
-                raise ValueError("Frozen ranker version differs")
-            if version==2:
-                expected,_=candidate_pool(index,q["question"],ext)
+            if version in (2, 3):
+                expected,_=candidate_pool(index,q["question"],ext,document_db=doc_db if version == 3 else None)
                 if expected!=row.get("candidate_ids"):
                     raise ValueError("Candidate pool replay differs")
                 expected=expected[:50]
@@ -277,4 +336,3 @@ def evaluate_frozen(ranks, labels, protocol, corpus, queries):
                 expected=fuse([first,*[index.rank(v)[0] for v in ext]])
             if len(ext) > 2 or row["V1"] != expected:
                 raise ValueError("RRF replay differs")
-    return score(ranks, labels)

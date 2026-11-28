@@ -237,7 +237,10 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
     def task_question(state):
         derived=state.get("resolved_question")
         if not research_state:return derived or question
-        return question+("\n指代说明："+derived if derived and derived!=question else "")+"\n本轮有效条件（项目约定作默认值）："+json.dumps(research_state["items"],ensure_ascii=False)
+        prompt = question + ("\n指代说明：" + derived if derived and derived != question else "")
+        if research_state["items"]:
+            prompt += "\n本轮有效条件（项目约定作默认值）：" + json.dumps(research_state["items"], ensure_ascii=False)
+        return prompt
 
     def resolve_context(state):
         if provider == "offline":
@@ -275,6 +278,10 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
         continuing=bool(prior.get("experiment_pending") and project_tasks.can_compute(question))
         if prior.get("review_pending") and intent["intent"]=="clarify":
             intent={**intent,"intent":"evidence_review","query":prior.get("review_question") or question}
+        from .literature_answer import question_stem
+        if intent["intent"] == "clarify" and literature_choices and (sources or paper_refs):
+            intent = {**intent, "intent": "evidence_review", "query": question_stem(question)[:600],
+                      "reason": "用户已提供材料和选项，可以在所选材料中查找回答依据。"}
         if intent["intent"]=="clarify" and (sources or paper_refs or prior.get("documents")) and re.search(r"精读|摘录|阅读|梳理|read|excerpt",question,re.I):
             intent={**intent,"intent":"evidence_review","query":question[:600]}
         table_request=current_compute and (paired_spec is not None or any(term in question for term in ("均值","平均值","配对","CSV","csv")))
@@ -312,8 +319,7 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
                 intent={**intent,'intent':'paper_writing','reason':'先从所选idea生成文稿，再进入skill排版检查。'}
         if intent["intent"] == "literature_organize" and not intent.get("query") and not sources and not paper_refs:
             intent={**intent,"query_preparation_required":True}
-        from .literature_answer import options,question_stem
-        if options(question) and evidence_question and not (sources or paper_refs or refs_from_question or prior.get("documents")):
+        if literature_choices and evidence_question and not (sources or paper_refs or refs_from_question or prior.get("documents")):
             intent = {**intent,"intent":"literature_review","query":question_stem(question)[:600],"query_preparation_required":True}
             tasks=list(dict.fromkeys(["review",*tasks]))
         save(dest / "intent.json", intent)
@@ -524,7 +530,8 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
         ids = [p["id"] for p in state.get("downloaded", [])]
         with RagStore(database, embedding=embedding, cache_dir=ROOT / ".cache" / "embeddings") as store:
             query=review_prompt(state) if prior.get("review_pending") else (state["intent"].get("query") or task_question(state))
-            candidates = store.search(query, limit=24, document_ids=ids)
+            read_excerpt = bool(literature_choices and (sources or paper_refs) and len(ids) == 1)
+            candidates = store.search(query, limit=24, document_ids=ids, read_single_excerpt=read_excerpt)
         # Preserve a relevant passage for each explicitly selected source before filling by global rank.
         pinned=set(state.get("pinned_ids",[]))
         if pinned:
@@ -579,6 +586,12 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
         documents=project_tasks.read_prior_documents(data_out,prior,question)
         hits=project_tasks.load_artifact(data_out,prior,"retrieval.json")
         synthesis=project_tasks.load_artifact(data_out,prior,"synthesis.json")
+        if synthesis.get("mode") == "offline_extracts":
+            from .count_answer import count_question
+            from .synthesis import synthesize
+            original = prior.get("review_question") or prior.get("question", "")
+            if count_question(original):
+                synthesis = synthesize(original, hits, "offline")
         for name,value in (("documents.json",documents),("retrieval.json",hits),("synthesis.json",synthesis)):
             save(dest/name,value)
         return {"downloaded":documents,"hits":hits,"synthesis":synthesis,"pinned_ids":[d["id"] for d in documents]}
@@ -734,8 +747,11 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
                     relative=Path(path).relative_to(dest).as_posix()
                     lines += [f"- [{label}]({relative})"]
         from .resource_reporting import paper_access_lines, web_search_lines
-        public_review_answer = None
-        if (intent.get("intent") == "literature_review" and provider == "offline" and state.get("rounds")
+        synthesis = state.get("synthesis", {})
+        public_review_answer = synthesis.get("answer")
+        if public_review_answer:
+            lines += ["", "## 最终答复", "", public_review_answer]
+        elif (intent.get("intent") == "literature_review" and provider == "offline" and state.get("rounds")
                 and not state.get("pinned_ids") and state.get("tasks") == ["review"] and not state.get("error")):
             from .resource_reporting import offline_search_answer
             public_review_answer = offline_search_answer(
@@ -750,7 +766,6 @@ def run_agent(question, out=Path("runs"), *, provider="auto", sources=(), cases=
             lines += [f"- {p['title']} · {p.get('year', '')} · {p['access_level']} · {p.get('url', '')}"]
             lines += paper_access_lines(p)
             lines += ["  - 获取限制：" + str(error) for error in p.get("errors", [])]
-        synthesis = state.get("synthesis", {})
         docs=state.get("downloaded",[])
         requested_review=bool("review" in state.get("tasks",[]))
         review_question=question

@@ -74,3 +74,30 @@ foreach ($suite in 'memory','judge','ranking','literature','direct') {
 ```powershell
 python -X utf8 scripts/report_benchmark_confirmation.py --original ..\benchmark-evaluation-20261127 --probes runs/benchmark-repairs-20261127 --confirmation runs/benchmark-repairs-confirmed --final-memory runs/benchmark-reread-final --out runs/benchmark-reread-final/acceptance.json
 ```
+
+## 2026-11-28 三个公开题库的逐题复测
+
+团队的首轮报告使用了冻结的 100 题。下面三行覆盖对应公开数据中的 999 个不同题号，各自有评分口径。此次环境缺少首轮完整清单、预测文件和同配置的 DeepSeek 服务，原 100 题的端到端成绩仍待复现。
+
+| 测试条件 | 样本 | 主线 c78e094 | 本次改动 |
+| --- | ---: | ---: | ---: |
+| SciFact，不扩写查询、无模型重排，nDCG@10 | 官方 test 300 题，5,183 篇论文 | 0.6537 | 0.6848 |
+| LongMemEval-S，前七条消息中命中至少一条标注原话 | 全部 500 题中 470 题有答案 | 384/470 | 384/470 |
+| LitQA2，直接提供作者关键段落，该段落进入默认阅读流程 | 全部 199 题中 194 题公开关键段落 | 10/194 | 194/194 |
+| LitQA2，同一附件对照，离线最终选对 | 199 题 | 0/199 | 0/199 |
+
+SciFact 在官方 809 道训练题上比较方案，整篇文档 BM25 由 0.6555 提至 0.6937 后，固定方案测试。两个版本每题的 100 篇候选相同，测试集 Recall@10 由 0.7762 升到 0.8110，Recall@100 均为 0.8759。按 nDCG@10 逐题比较，47 题上升，41 题下降，212 题持平。宏平均差值 +0.0311，按题配对重采样的 95% 区间为 [+0.0080, +0.0546]。新协议将整篇文档 BM25 用于原始查询。含模型改写的查询继续使用原有融合排序，历史 v1/v2 协议可重放。[BEIR 官方数据集](https://github.com/beir-cellar/beir#beir-available-datasets) · [SQLite FTS5](https://sqlite.org/fts5.html)
+
+LongMemEval 的显著进步来自此前的 PR #15。合入前，前七条消息的标注原话命中数为 87/470，支持会话平均召回率为 50.73%。主线和本次修复的对应数字均为 384/470 和 90.95%。旧导入器在 13 个题目中遇到重复的源会话编号。上表统一修复导入后再比较检索。本次改动保留了重复编号的不同日期和消息，还可在同一评测库中重新冷启动这道题。30 道应弃答题均已输入系统，召回率仅以 470 道有支持原话的题为分母。[LongMemEval 官方发布](https://github.com/xiaowu0162/LongMemEval)
+
+在固定的补读对照中，先读排名前五条，然后通过现有阅读工具再补读一次。含任一标注消息的题数由 376 增至 403，读到全部标注消息的题数由 268 增至 304。两次阅读只测量证据是否进入可读范围。另一次仅用此前 60 题的开发试验，把前七条消息分散到更多会话。在其中 56 道有答案的题上，标注消息命中从 43 降为 39，这项改动已淘汰。
+
+LitQA2 使用原题和固定乱序的备选项，关闭联网和模型，按需提供作者关键段落。修复前，194 道有段落的题中有 184 道停在澄清。修复后 194 份段落均进入阅读，余下 5 题的资料范围为空。离线选择题策略要求语义核验，两个版本在这个配置下都弃答 199 次。联网检索能力和真实模型的作答准确率需要另行测量。[LAB-Bench 官方数据卡](https://huggingface.co/datasets/futurehouse/lab-bench)
+
+[逐题结果（999 行 CSV）](public-component-scores-20261128.csv) 中的 `main_evidence_hit` 和 `proposed_evidence_hit` 在记忆题中表示前七条消息有标注原话，在文献选择题中表示所提供的段落进入阅读。空值表示该指标对本题不适用。复测使用官方 SciFact 压缩包、LongMemEval-S cleaned JSON 和 LAB-Bench 修订 `5c77cec648430f30611808808861eb86f81d5eaa` 的 LitQA2 Parquet。读取 Parquet 需要 PyArrow。
+
+```powershell
+python -X utf8 scripts/evaluate_public_scifact.py --archive scifact.zip --out runs/public-audit/scifact.json
+python -X utf8 scripts/evaluate_public_evidence.py memory --input longmemeval_s_cleaned.json --out runs/public-audit/memory.json
+python -X utf8 scripts/evaluate_public_evidence.py litqa --input train-00000-of-00001.parquet --out runs/public-audit/litqa.json
+```

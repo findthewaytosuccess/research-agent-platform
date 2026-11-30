@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 from .evidence_grounding import source_sentences
 from .literature_answer import evidence_reference
+from .paper_quantities import SMALL_COUNTS, is_physical_unit
 
 
 # Bilingual counted objects allow a Chinese question to be answered from an English paper.
@@ -19,7 +20,9 @@ _NOUNS = (
     ("文档", r"文档|\bdocuments?\b"),
 )
 _ASK = re.compile(r"多少|几(?=[个道项次名份篇组种台条])|\bhow many\b|\bwhat (?:is|was) the (?:total )?number of\b", re.I)
-_COUNT = r"(?<![a-z0-9.,/+−–—-])(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?![0-9]|[.,][0-9])"
+_WORDS = "|".join(SMALL_COUNTS)
+_COUNT = rf"(?<![a-z0-9.,/+−–—-])(?:[0-9]{{1,3}}(?:,[0-9]{{3}})+|[0-9]+|(?:{_WORDS})(?![a-z-]))(?![0-9]|[.,][0-9])"
+_COMPOUND_WORD = re.compile(rf"\b(?:{_WORDS}|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|minus|negative|point)\s+(?:and\s+)?$", re.I)
 _MODIFIERS = r"(?:(?:meticulously|carefully|manually|independently|randomly|curated|annotated|selected|verified|distinct|unique|independent|evaluation|benchmark|test)\s+)*"
 _FILLER_EN = set("a an the how many what is was were did does do of are in on for by from this that their its "
                  "our they it with paper study dataset benchmark report reports reported reporting contain contains "
@@ -64,6 +67,8 @@ def _target(core, ask):
     match = re.match(r"\s+([a-z]{3,}s)\b|(?:个|名|份|台|项|条)([\u3400-\u9fff]{2,8})$", core[ask.end():], re.I)
     if match:
         label = match[1] or match[2]
+        if is_physical_unit(label):
+            return None
         return label, r"\b" + re.escape(label) + r"\b" if match[1] else re.escape(label)
     return None
 
@@ -117,6 +122,30 @@ COUNT_REVIEW = (
 )
 
 
+def check_cited_value(target, numeric, citations, papers, windows, review=None):
+    """Use the same counted object and scope for formatted answers and ordinary chat."""
+    passages = []
+    for cite in citations:
+        paper = papers[cite["paper_id"]]
+        window = windows[cite["window_id"]]
+        lo, hi = cite["context_start"], cite["context_end"]
+        if lo < window["start"] or hi > window["end"]:
+            continue
+        original = paper["text"]
+        passages.append(dict(text=original[lo:hi], char_start=lo, begins_at_boundary=True,
+                             ends_mid_token=hi < len(original) and original[hi].isalnum(),
+                             chunk_id=cite["window_id"], title=paper["title"],
+                             url=paper.get("url"), access_level=paper["access_level"]))
+    result = answer_count(target, passages, review)
+    if result.get("value") != numeric["count_value"]:
+        return dict(status="unverified", value=numeric["value"], reason="count_object_or_scope")
+    proof = result["claims"][0]["evidence"][0]
+    cite = next(c for c in citations if c["window_id"] == proof["chunk_id"] and
+                proof["quote"] in papers[c["paper_id"]]["text"][c["context_start"]:c["context_end"]])
+    return {**numeric, "source": cite.get("evidence_id") or cite["source"],
+            "start": cite["start"], "end": cite["end"], "count_evidence": proof}
+
+
 def answer_count(target, hits, review=None):
     """Read a count only when the same object, scope and value have literal evidence."""
     core, label, noun = target.core, target.label, target.noun
@@ -141,7 +170,10 @@ def answer_count(target, hits, review=None):
             if _SUBSET.search(quote) and not _SUBSET.search(core):
                 continue
             for match in binding.finditer(quote):
-                value = match[match.lastgroup].replace(",", "")
+                token = match[match.lastgroup].replace(",", "").casefold()
+                if token in SMALL_COUNTS and _COMPOUND_WORD.search(quote[:match.start(match.lastgroup)]):
+                    continue
+                value = str(SMALL_COUNTS.get(token, token))
                 title = hit.get("title") or ""
                 if _matches_scope(quote, match, context, title):
                     found.setdefault(value, (hit, quote))
@@ -159,5 +191,5 @@ def answer_count(target, hits, review=None):
     statement = f"{label}数量为 {value}。" if re.search(r"[\u3400-\u9fff]", core) else f"The reported count is {value}."
     evidence = {"chunk_id": hit["chunk_id"], "quote": quote}
     reference = evidence_reference(hit["chunk_id"], hit.get("url"))
-    return {"text": f"{statement}\n\n{quote} {reference}", "gap": "",
+    return {"text": f"{statement}\n\n{quote} {reference}", "gap": "", "value": value,
             "claims": [{"statement": statement, "evidence": [evidence]}]}

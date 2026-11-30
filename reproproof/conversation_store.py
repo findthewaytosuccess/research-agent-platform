@@ -330,6 +330,32 @@ class Memory:
                     research_state_version=result.get("state_version") if row["role"]=="assistant" else None))
             return results
 
+    def field_index(self,chat,version,before,asof,*,since=None,preferences=False,include_assistant=False):
+        """Read eligible original user evidence for an explicit preferences/dated-event query."""
+        from .project_memory import dependency_filter
+        where=["chat_id=?","content<>''"];params=[chat]
+        if not include_assistant:where.append("role='user'")
+        if before is not None:where.append("sequence<?");params.append(before)
+        if asof:where.append("created_at<=?");params.append(asof+"T23:59:59.999999Z")
+        if since:where.append("created_at>=?");params.append(since)
+        with self.db() as db:
+            ended=self._ended_sources(db,chat,version);eligible=dependency_filter(db,chat)
+            rows=db.execute("SELECT id,role,sequence,metadata_json,content,created_at FROM messages WHERE "+" AND ".join(where)+" ORDER BY sequence",params)
+            result=[]
+            for row in rows:
+                if self._historical(row,ended,version,eligible):continue
+                raw=row["content"]
+                if preferences:
+                    pattern=r"\b(?:I(?:'m| am) (?:a (?:huge |big )?fan|interested|into)|I (?:really |especially )?(?:love|like|prefer|enjoy|watch|subscribe)|my (?:favorite|favourite|interest|research)|I(?:'ve| have) been (?:watching|reading|studying))\b|我(?:特别|很|比较)?(?:喜欢|偏好|关注|爱看|研究)"
+                    pattern += r"|\b(?:as an? (?:aspiring |professional |amateur )?\w+|I(?:'m| am) looking for|I'd like to|can you recommend|I recently (?:watched|read|tried)|I(?:'ve| have) been (?:binge[- ]watching|learning)|I want to learn)\b"
+                    hits=list(re.finditer(pattern,raw,re.I))
+                    for hit in hits[:3]:
+                        a=max(0,hit.start()-40);b=min(len(raw),hit.end()+230)
+                        result.append(dict(message_id=row["id"],time=row["created_at"],role="user",text=raw[a:b],start=a))
+                else:
+                    result.append(dict(message_id=row["id"],time=row["created_at"],role=row["role"],text=raw,start=0))
+            return result
+
     def neighbors(self,chat,ids,before_mid=None):
         """Locate adjacent original messages within the same dated source session."""
         from .memory_retrieval import session

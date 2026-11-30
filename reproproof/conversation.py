@@ -321,6 +321,8 @@ class Conversation:
                         res.pop("evidence", None)
                     elif marker:
                         metadata.setdefault("result", {})["project_memory_reads"] = marker
+                if kind=="respond" and isinstance(res.get("evidence"),dict) and res["evidence"].get("field_plan"):
+                    metadata.setdefault("result",{})["history_evidence"]=res["evidence"]
                 if t.get("project_memory_command"):
                     row = db.execute("SELECT metadata_json FROM messages WHERE chat_id=? AND id=?",
                                      (t["chat"], t["user_id"])).fetchone()
@@ -1410,7 +1412,7 @@ class Conversation:
                     artifacts=art,
                     result=dict(
                         status=status,
-                        **{k:s[k] for k in ("workflow_status","goal_status","decision","evidence_funnel") if k in s},
+                        **{k:s[k] for k in ("execution_status","workflow_status","goal_status","decision","evidence_funnel") if k in s},
                         session_id=sid,
                         revision=revision,
                         state_version=row["state_version"],

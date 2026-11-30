@@ -56,6 +56,11 @@ def resume(root, sid, revision, request_id, meter, progress):
         meter.tokens = usage["charged_tokens"]
         meter.reads = usage["papers_read"]
         meter.searches = usage["search_requests"]
+        meter.search_rounds=usage.get("query_rounds",0)
+        meter.discovery_requests=usage.get("discovery_requests",0)
+        meter.fulltext_attempts=usage.get("fulltext_attempts",0)
+        meter.wire_requests=usage.get("provider_http_requests",0)
+        meter.provider_events=list(usage.get("provider_events",[]))
         meter.started -= usage["seconds"] + max(0, time.time() - cp["saved_at"])
         if meter.remaining() < 1:
             raise ValueError("Original research deadline expired")

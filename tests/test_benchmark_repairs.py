@@ -615,6 +615,49 @@ class BenchmarkRepairTests(unittest.TestCase):
         with retrieval.document_index(corpus) as db:
             self.assertEqual(retrieval.order_documents(db, "!!!", ["b", "a"]), ["b", "a"])
 
+    @unittest.skipUnless(retrieval.default_ranker_version() == 3, "SQLite FTS5 is unavailable")
+    def test_v3_replays_extended_policy_and_rejects_a_changed_protocol(self):
+        corpus = [dict(id=str(i), title=f"Calibration {i}", text="Measured sensor delays " + str(i))
+                  for i in range(125)]
+        queries = [dict(id="q", question="sensor delay")]
+        meter = Meter("deepseek", dict(model_calls=8, total_tokens=12000))
+
+        def respond(role, instruction, context, limit):
+            if role == "expand":
+                return {"queries": [queries[0]["question"]]}
+            return {"promote": [context["candidates"][0]["id"]]}
+
+        meter.call = respond
+        rows = retrieval.rank_queries(corpus, queries, meter, version=3, candidate_depth=112,
+                                      candidate_channel="entity", visible_limit=7, snippet_chars=180, strategy="fused")
+        row = rows[0]
+        self.assertEqual(len(row["candidate_ids"]), 112)
+        self.assertEqual((row["rerank_check"]["visible"], row["rerank_check"]["strategy"]), (7, "fused"))
+        protocol = dict(handler="retrieval_ablation.v1", ranker_version=3, documents=len(corpus),
+                        queries=["q"], candidate_depth=112, candidate_channel="entity")
+        replay = retrieval.evaluate_frozen(rows, {"q": ["7"]}, protocol, corpus, queries)
+        self.assertEqual(replay["denominator"], 1)
+        with self.assertRaisesRegex(ValueError, "candidate policy"):
+            retrieval.evaluate_frozen(rows, {"q": ["7"]}, {**protocol, "candidate_depth":100}, corpus, queries)
+        # Early v2 callers stored optional candidate settings in the ranking row.
+        old = retrieval.rank_queries(corpus, queries, meter, version=2, candidate_depth=112, candidate_channel="entity")
+        legacy = {k:v for k,v in protocol.items() if k not in {"candidate_depth", "candidate_channel"}}
+        legacy["ranker_version"] = 2
+        self.assertEqual(retrieval.evaluate_frozen(old, {"q": ["7"]}, legacy, corpus, queries)["denominator"], 1)
+
+    def test_fixed_memory_reread_probe_exposes_its_two_calls(self):
+        from scripts.evaluate_public_evidence import RereadProbe
+        probe = RereadProbe()
+        case = {"passages": [{"message_id": "m1"}]}
+        self.assertEqual(probe.available_calls(), 2)
+        with self.assertRaises(ValueError):
+            probe.call("memory.field_plan", "", {}, 40)
+        for role in ("turn.explain_history", "turn.explain_history.followup"):
+            self.assertEqual(probe.call(role, "", case, 40)["stance"], "abstained")
+        self.assertEqual(probe.available_calls(), 0)
+        with self.assertRaises(ValueError):
+            probe.call("turn.explain_history.followup", "", case, 40)
+
     def test_deeper_candidates_preserve_baseline_head_and_unknown_promotions_fail(self):
         docs = [
             dict(id=str(i), title=f"method {i}", text="numerical model " * 3 + str(i))

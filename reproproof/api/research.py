@@ -67,10 +67,11 @@ def research_library(server: Workspace):
 def study_state(server, sid, revision):
     try:
         if revision is None:
-            return service.get_research(server.out, sid)
-        if not re.fullmatch("rev-[0-9a-f]{12}", revision):
-            raise ValueError("Invalid revision")
-        return service.load(service._root(server.out, sid) / revision / "research_summary.json")
+            result=service.get_research(server.out,sid)
+        else:
+            if not re.fullmatch("rev-[0-9a-f]{12}",revision):raise ValueError("Invalid revision")
+            result=service.load(service._root(server.out,sid)/revision/"research_summary.json")
+        return service.result_view(result) if revision is not None else result
     except (ValueError, KeyError, TypeError, OSError):
         raise HTTPException(404, "研究记录或产物不存在")
 

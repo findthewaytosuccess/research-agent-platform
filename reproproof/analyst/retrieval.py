@@ -87,8 +87,10 @@ def order_documents(db, question, candidates):
     return sorted(candidates, key=lambda doc: positions.get(doc, len(positions)))
 
 
-def candidate_pool(index, question, expansions, *, promote_titles=False, document_db=None):
-    """Keep the depth-100 candidate set fixed. Document BM25 orders unexpanded queries."""
+def candidate_pool(index, question, expansions, *, promote_titles=False, document_db=None, depth=100, channel="baseline"):
+    """Build the requested candidate set, then optionally reorder the unexpanded query within it."""
+    if type(depth) is not int or not 1 <= depth <= 200 or channel not in {"baseline", "entity", "latent"}:
+        raise ValueError("Invalid candidate strategy or depth")
     first,snips = index.rank(question,100)
     terms = set(_tokens(question))
     title_scores = defaultdict(float)
@@ -114,7 +116,17 @@ def candidate_pool(index, question, expansions, *, promote_titles=False, documen
             scores[doc] += weight/(60+position)
     broad=sorted(scores,key=lambda d:(-scores[d],d))
     head=[] if promote_titles else fuse(original_ranks)
-    ids=list(dict.fromkeys(head+broad))[:100]
+    if depth>100:
+        broad=list(dict.fromkeys(broad+index.rank(question,depth)[0]))
+    if channel!="baseline":
+        from .candidates import CandidateIndex
+        if not hasattr(index,"auxiliary"):index.auxiliary=CandidateIndex(index.docs)
+        alternate=index.auxiliary.lexical(question,depth)
+        from itertools import zip_longest
+        if channel=="latent":
+            alternate=list(dict.fromkeys(v for pair in zip_longest(alternate,index.auxiliary.semantic(question,depth)) for v in pair if v is not None))
+        broad=list(dict.fromkeys(v for pair in zip_longest(broad,alternate) for v in pair if v is not None))
+    ids=list(dict.fromkeys(head+broad))[:depth]
     if document_db is not None and not expansions:
         ids = order_documents(document_db, question, ids)
     for doc in ids:
@@ -140,13 +152,17 @@ def metrics(ranking, positive):
     return dict(recall10=len(hits) / len(positive), mrr10=1 / hits[0] if hits else 0.0, ndcg10=dcg / ideal)
 
 
-def rerank(candidates, docs, snips, query, first, meter, adaptive=False, *, version=1, audit=None):
+def rerank(candidates, docs, snips, query, first, meter, adaptive=False, *, version=1, audit=None, visible_limit=None, snippet_chars=None, strategy="model"):
     agreement = len(set(first[:10]) & set(candidates[:10]))
     count, chars = (50, 260) if not adaptive else ((16, 160) if agreement >= 7 else (28, 210))
     if version in (2, 3):
         from ..memory_retrieval import passage
         count, chars = min(count,32), 520
         weights = dict.fromkeys(_tokens(query),1)
+    if visible_limit is not None:count=visible_limit
+    if snippet_chars is not None:chars=snippet_chars
+    if type(count) is not int or not 1<=count<=50 or type(chars) is not int or not 80<=chars<=1200 or strategy not in {"model","fused"}:
+        raise ValueError("Invalid rerank policy")
     visible = candidates[:count]
     pool = [{"id": d, "title": docs[d]["title"][:140],
              "snippet":passage(docs[d]["text"],weights,chars)[0] if version in (2, 3) else snips[d][:chars]} for d in visible]
@@ -174,17 +190,30 @@ def rerank(candidates, docs, snips, query, first, meter, adaptive=False, *, vers
     if not valid(order):
         raise ValueError("invalid_ranking")
     ranked = order + [d for d in candidates if d not in order]
+    if audit is not None:
+        from hashlib import sha256
+        import json
+        audit.update(candidate_ids=visible,model_order=order,strategy=strategy,snippet_chars=chars,
+            snippet_sha256=sha256(json.dumps(pool,ensure_ascii=False,sort_keys=True).encode()).hexdigest())
+    if strategy=="fused":
+        origin={d:i for i,d in enumerate(candidates)};model_rank={d:i for i,d in enumerate(ranked)}
+        ranked=sorted(candidates,key=lambda d:-(1/(30+origin[d])+1/(30+model_rank[d])))
 
     return ranked, [len(p["snippet"]) for p in pool]
 
 
-def rank_queries(corpus, queries, meter, checkpoint=None, *, adaptive=False, version=None):
+def rank_queries(corpus, queries, meter, checkpoint=None, *, adaptive=False, version=None,
+                 candidate_depth=100, candidate_channel="baseline", visible_limit=None, snippet_chars=None, strategy="model"):
     version = default_ranker_version() if version is None else version
+    if version not in (1, 2, 3):
+        raise ValueError("Unsupported retrieval ranker version")
     with document_index(corpus, version == 3) as doc_db:
-        return _rank_queries(BM25(corpus), queries, meter, checkpoint, adaptive, version, doc_db)
+        return _rank_queries(BM25(corpus), queries, meter, checkpoint, adaptive, version, doc_db,
+                             candidate_depth, candidate_channel, visible_limit, snippet_chars, strategy)
 
 
-def _rank_queries(index, queries, meter, checkpoint, adaptive, version, doc_db):
+def _rank_queries(index, queries, meter, checkpoint, adaptive, version, doc_db,
+                  candidate_depth, candidate_channel, visible_limit, snippet_chars, strategy):
     rows = []
     for q in queries:
         started = time.monotonic()
@@ -211,8 +240,9 @@ def _rank_queries(index, queries, meter, checkpoint, adaptive, version, doc_db):
                 raise ValueError("invalid_expansion")
             row["expansions"] = list(dict.fromkeys(x.strip() for x in ext if x.strip() != q["question"]))
             if version in (2, 3):
-                pool,snips = candidate_pool(index,q["question"],row["expansions"],document_db=doc_db)
-                row["candidate_ids"] = pool
+                pool, snips = candidate_pool(index, q["question"], row["expansions"], document_db=doc_db,
+                                             depth=candidate_depth, channel=candidate_channel)
+                row.update(candidate_ids=pool, candidate_depth=candidate_depth, candidate_channel=candidate_channel)
                 candidates=pool[:50]
             else:
                 ranks = [first]
@@ -224,7 +254,8 @@ def _rank_queries(index, queries, meter, checkpoint, adaptive, version, doc_db):
             row.update(V1=candidates,ranker_version=version,retrievals=1+len(row["expansions"]))
             row["rerank_check"]={}
             row["V2"], row["snippet_chars"] = rerank(
-                candidates, index.docs, snips, q["question"], first, meter, adaptive,version=version,audit=row["rerank_check"]
+                candidates,index.docs,snips,q["question"],first,meter,adaptive,version=version,
+                audit=row["rerank_check"],visible_limit=visible_limit,snippet_chars=snippet_chars,strategy=strategy
             )
         except (ValueError, KeyError, TypeError, OSError) as e:
             row["error"] = type(e).__name__
@@ -328,7 +359,15 @@ def _verify_rankings(index, queries, ranks, protocol, doc_db):
         if "V1" in row:
             ext = row["expansions"]
             if version in (2, 3):
-                expected,_=candidate_pool(index,q["question"],ext,document_db=doc_db if version == 3 else None)
+                observed_depth = row.get("candidate_depth", 100)
+                observed_channel = row.get("candidate_channel", "baseline")
+                # Early v2 runs pinned the optional policy on each ranking row.
+                depth = protocol.get("candidate_depth", observed_depth if version == 2 else 100)
+                channel = protocol.get("candidate_channel", observed_channel if version == 2 else "baseline")
+                if (depth, channel) != (observed_depth, observed_channel):
+                    raise ValueError("Frozen candidate policy differs")
+                expected, _ = candidate_pool(index, q["question"], ext, depth=depth, channel=channel,
+                                             document_db=doc_db if version == 3 else None)
                 if expected!=row.get("candidate_ids"):
                     raise ValueError("Candidate pool replay differs")
                 expected=expected[:50]

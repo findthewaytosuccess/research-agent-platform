@@ -24,6 +24,14 @@ def answer(memory, chat, pack, ids, model, before_mid=None):
         or not all(isinstance(x, str) and x in visible for x in ids)
     ):
         return "请指定当前可见的历史消息。", dict(stance="invalid", sources=[])
+    from . import history_facts
+    kind=history_facts.requested(pack["current"])
+    if kind and (not hasattr(model,"available_calls") or model.available_calls()>=3):
+        try:
+            structured=history_facts.plan_reads(memory,chat,pack,ids,model,before_mid,kind)
+            if structured:return structured
+        except (ValueError,OSError,TypeError,KeyError) as exc:
+            pack["field_read_error"]=type(exc).__name__
     passages = []
     for mid in dict.fromkeys(ids):
         passages.extend(

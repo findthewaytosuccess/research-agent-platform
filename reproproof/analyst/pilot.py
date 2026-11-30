@@ -64,7 +64,8 @@ def preflight(dataset, remote):
     inputs(dataset, remote)
 
 
-def run(dataset, folder, reg, meter, pilot_limit, *, adaptive=False):
+def run(dataset, folder, reg, meter, pilot_limit, *, adaptive=False, retrieval_policy=None):
+    policy=dict(retrieval_policy or {})
     data = _snapshot(dataset, meter.profile == "deepseek")
     corpus, all_queries = _ranking_inputs(data)
     queries = all_queries[:pilot_limit]
@@ -83,9 +84,10 @@ def run(dataset, folder, reg, meter, pilot_limit, *, adaptive=False):
         bm25={"k1": 1.5, "b": 0.75, "chunk_chars": 1200, "overlap": 150, "document_score": "max chunk"},
         rrf_k=60,
         candidate_count=50,
-        discovery_depth=100,
-        rerank_visible_limit=28 if adaptive else 32,
-        snippet_chars=520,
+        discovery_depth=policy.get("candidate_depth",100),
+        candidate_depth=policy.get("candidate_depth",100),candidate_channel=policy.get("candidate_channel","baseline"),
+        strategy=policy.get("strategy","model"),rerank_visible_limit=policy.get("visible_limit",28 if adaptive else 32),
+        snippet_chars=policy.get("snippet_chars",520),
         adaptive_rerank=adaptive,
         primary="macro ndcg10 V2 minus V1",
         missing="zero per failed arm/query",
@@ -93,7 +95,8 @@ def run(dataset, folder, reg, meter, pilot_limit, *, adaptive=False):
     if ranker_version == 3:
         spec["unexpanded_order"] = "whole-document BM25 with Porter tokenization within the fixed 100 candidates"
     save(folder / "protocol.json", spec)
-    rankings = rank_queries(corpus, queries, meter, lambda rows: save(folder / "rankings.partial.json", rows), adaptive=adaptive, version=ranker_version)
+    rankings = rank_queries(corpus, queries, meter, lambda rows: save(folder / "rankings.partial.json", rows),
+                            adaptive=adaptive, version=ranker_version, **policy)
     from .presentation import cost_rows
     import shutil
 

@@ -41,6 +41,8 @@ def download(url):
     if not key:
         raise SourceError("OpenAlex content requires an API key", "auth_required")
     try:
+        from .provider_health import outbound
+        outbound()
         with request.build_opener(_NoRedirect).open(
             url + "?" + parse.urlencode({"api_key": key}), timeout=20
         ) as reply:

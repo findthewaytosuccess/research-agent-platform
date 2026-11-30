@@ -4,7 +4,7 @@ from ..analyst.materials import paper_priority
 
 
 def next_evidence_action(
-    question, pool, cards, records, can_search, reads_left, reviewed, acquirable
+    question, pool, cards, records, can_search, reads_left, reviewed, acquirable, *, finite=False
 ):
     def use(tool, gap, args=None):
         return {"action": "use", "id": tool, "gap": gap, "reason": gap}, args
@@ -12,7 +12,8 @@ def next_evidence_action(
     ranked = sorted(pool, key=lambda p: paper_priority(p, question), reverse=True)
     searches = [r for r in records if r["tool"] == "research.search"]
     current = tuple(r["ref"] for r in records if r.get("ref"))
-    if any(c.get("facts") for c in cards.values()) and current not in reviewed:
+    read_scope=all(p["id"] in cards for p in ranked if p.get("text") and p["access_level"]!="metadata")
+    if any(c.get("facts") for c in cards.values()) and current not in reviewed and (not finite or read_scope):
         return {
             "action": "finish",
             "conclusion": "Resolve the question from the registered quotations.",

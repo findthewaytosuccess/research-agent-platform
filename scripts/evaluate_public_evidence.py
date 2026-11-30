@@ -26,7 +26,13 @@ class RereadProbe:
     def __init__(self):
         self.rounds = []
 
+    def available_calls(self):
+        # This probe measures one five-message read and one bounded follow-up.
+        return 2 - len(self.rounds)
+
     def call(self, role, instruction, context, limit):
+        if not self.available_calls() or role not in {"turn.explain_history", "turn.explain_history.followup"}:
+            raise ValueError("Unexpected operation in the fixed two-read control")
         self.rounds.append({p["message_id"] for p in context["passages"]})
         return {"stance": "abstained", "gap": "Measure bounded reread coverage"}
 

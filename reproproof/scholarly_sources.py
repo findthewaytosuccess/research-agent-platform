@@ -76,6 +76,8 @@ def _request_json(provider, path, params=None):
         headers["Authorization"] = "Bearer " + key
     try:
         req = request.Request(url, headers=headers)
+        from .provider_health import outbound
+        outbound()
         with request.build_opener(_NoRedirect).open(req, timeout=TIMEOUT) as response:
             length = response.headers.get("Content-Length")
             if length is not None:
@@ -92,7 +94,9 @@ def _request_json(provider, path, params=None):
         # Never include the URL, response body, email, key, or original exception.
         code = exc.code
         exc.close()
-        raise _http_failure(provider, code) from None
+        from .provider_health import retry_seconds
+        failure=_http_failure(provider,code);failure.retry_after=retry_seconds(exc.headers.get("Retry-After") if exc.headers else None)
+        raise failure from None
     except (error.URLError, OSError, TimeoutError, HTTPException):
         raise SourceError(f"{provider}: API connection failed or timed out.", "connection_error") from None
     if len(body) > MAX_BYTES:

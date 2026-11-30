@@ -79,17 +79,35 @@ class CountAnswerTests(unittest.TestCase):
         unfinished = synthesize(QUESTION + "还要解释为什么准确率发生变化。", [hit(QUOTE)])
         self.assertFalse(unfinished["claims"])
 
+    def test_source_replacement_and_measurement_units_do_not_supply_a_count(self):
+        import hashlib
+        from reproproof.count_answer import count_question
+        from reproproof.harness.reading import registered_passages
+        from reproproof.paper_quantities import scalar_check
+
+        self.assertIsNone(count_question("How many milliseconds did the delay take?"))
+        raw = "The delay was 0.25 seconds."
+        check = scalar_check("How many milliseconds did the delay take?", "250",
+                             [dict(source="p", start=0, end=len(raw), quote=raw)])
+        self.assertEqual(check["status"], "direct")
+
+        quote = "AtlasBench contains 31 questions."
+        cards = {"p":dict(title="AtlasBench", access_level="abstract", sha256=hashlib.sha256(quote.encode()).hexdigest(),
+                          facts={"f":dict(start=0, end=len(quote), quote=quote, evidence_id="e1")})}
+        self.assertEqual(len(list(registered_passages(cards, [dict(id="p", text=quote)]))), 1)
+        self.assertFalse(list(registered_passages(cards, [dict(id="p", text=quote + " A later update supersedes this value.")])))
+
     def test_normal_chat_and_frozen_research_agree_on_answer_and_status(self):
         with tempfile.TemporaryDirectory() as temp:
             app = create_app(out=Path(temp), auth_required=False)
             with TestClient(app, base_url="http://localhost:8765", headers={"Origin": "http://localhost:8765"}) as client:
-                for provider, quote, expected in (
-                    ("offline", QUOTE, "completed"),
-                    ("offline", "AtlasBench reports 30% lower accuracy in 2024.", "needs_evidence"),
-                    ("deepseek", QUOTE, "completed"),
-                    ("deepseek", "AtlasBench reports 30% lower accuracy in 2024.", "needs_evidence"),
+                missing = "AtlasBench reports 30% lower accuracy in 2024."
+                for route, provider, quote, expected in (
+                    ("turn", "offline", QUOTE, "completed"), ("turn", "offline", missing, "needs_evidence"),
+                    ("turn", "deepseek", QUOTE, "completed"), ("turn", "deepseek", missing, "needs_evidence"),
+                    ("study", "deepseek", QUOTE, "completed"), ("study", "deepseek", missing, "needs_evidence"),
                 ):
-                    with self.subTest(provider=provider, expected=expected):
+                    with self.subTest(route=route, provider=provider, expected=expected):
                         chat = client.post("/api/chats", json={}).json()["id"]
                         lib = app.state.workbench.library
                         doc = lib.ingest([dict(title="AtlasBench " + uuid.uuid4().hex, abstract=quote,
@@ -105,13 +123,21 @@ class CountAnswerTests(unittest.TestCase):
                             raise AssertionError(role)
 
                         with patch.object(Meter, "_once", model):
-                            resp = client.post("/api/turns", json=dict(
-                                chat_id=chat, request_id=uuid.uuid4().hex, mode="agent", provider=provider,
-                                question=QUESTION, paper_refs=["library:" + doc], source_scope="selected",
-                                sources=[], cases=[], max_actions=8, max_experiments=0, network=False,
-                                embedding="lexical", intent_provider="offline"))
-                            self.assertEqual(resp.status_code, 200, resp.text)
-                            jid = resp.json()["job_id"]
+                            if route == "study":
+                                resp = client.post("/api/conversation-study", json=dict(
+                                    chat_id=chat, request_id=uuid.uuid4().hex, request=dict(
+                                        question=QUESTION, mode="harness", model_profile=provider,
+                                        corpus_mode="provided", materials=["library:"+doc])))
+                                self.assertEqual(resp.status_code, 202, resp.text)
+                                jid = resp.json()["id"]
+                            else:
+                                resp = client.post("/api/turns", json=dict(
+                                    chat_id=chat, request_id=uuid.uuid4().hex, mode="agent", provider=provider,
+                                    question=QUESTION, paper_refs=["library:" + doc], source_scope="selected",
+                                    sources=[], cases=[], max_actions=8, max_experiments=0, network=False,
+                                    embedding="lexical", intent_provider="offline"))
+                                self.assertEqual(resp.status_code, 200, resp.text)
+                                jid = resp.json()["job_id"]
                             deadline = time.monotonic() + 15
                             while time.monotonic() < deadline:
                                 job = client.get("/api/jobs/" + jid).json()
